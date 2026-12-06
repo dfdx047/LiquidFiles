@@ -1,5 +1,11 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — FIX seleção por arraste (v0.1.1.2) validada em aparelho
+- Causa raiz: drag-after-long-press por linha recebia coordenadas locais inconsistentes e pointerInput duplicado; loop morria ~5–28 ms após `onDragStart` (zero `onDrag`).
+- Correção em `FilesScreen.kt`: seleção por arraste movida para a `LazyColumn` (espaço do viewport da lista), eventos consumidos no loop, `userScrollEnabled=false` durante o arraste; highlight com modifiers sempre presentes na cadeia (evita recriação do nó de ponteiro).
+- Validado: gesto 20 s → "4 selecionado(s)" com faixa consecutiva destacada; regressões OK (long-press 1 item, rolagem, toque abre pasta); logs de diagnóstico removidos.
+- Relatório completo em `build/test/relatorio-testes-v0.1.1-beta.md`.
+
 ## 2026-12-06 — Validação em aparelho da v0.1.1-beta (HONOR PTP-N49, Android 17)
 - APK release reinstalado (hash conferido); sessão de testes sem `FATAL` no logcat.
 - Editor 6/6: novo arquivo abre direto em edição com teclado; top bar abaixo da status bar; texto acima do teclado; save/persistência; existente abre em leitura; "Editar" foca+sobe teclado; diálogo "Descartar alterações?" ok.

@@ -26,7 +26,9 @@ import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -1754,6 +1756,40 @@ private fun FileList(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                // v0.1.1.2: seleção por arraste em nível da LISTA — a posição do
+                // ponteiro aqui é o espaço do viewport da lista (mesmo espaço de
+                // visibleItemsInfo.offset), eliminando o mapeamento Y→índice por
+                // linha (que produzia coordenadas locais inconsistentes) e o
+                // pointerInput duplicado por row
+                .pointerInput(items) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                        val startIdx = listState.layoutInfo.visibleItemsInfo
+                            .firstOrNull {
+                                lp.position.y >= it.offset && lp.position.y < it.offset + it.size
+                            }?.index ?: return@awaitEachGesture
+                        onDragStart(startIdx, items[startIdx])
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val tn = ev.type.toString()
+                            val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                            if (tn == "Up" || tn == "Other") break
+                            ch.consume()
+                            selectAtViewportY(ch.position.y)
+                            val h = listHeightPx
+                            val edgePx = with(dragDensity) { 96.dp.toPx() }
+                            if (h > 0) {
+                                when {
+                                    ch.position.y < edgePx -> startAutoScroll(-1)
+                                    ch.position.y > h - edgePx -> startAutoScroll(1)
+                                    else -> stopAutoScroll()
+                                }
+                            }
+                        }
+                        onDragEnd()
+                    }
+                }
                 // Esconde/mostra a barra superior conforme a direção da rolagem
                 .nestedScroll(scrollTracker)
                 // Esmaecimento em vidro fosco nas bordas (tema ativo)
@@ -1762,6 +1798,8 @@ private fun FileList(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             state = listState,
+            // v0.1.1.2: rolagem manual desligada durante o arraste de seleção
+            userScrollEnabled = !dragging,
         ) {
             itemsIndexed(items, key = { _, entry -> entry.path }) { index, entry ->
                 FileRow(
@@ -1773,14 +1811,6 @@ private fun FileList(
                     onMoreClick = { onItemMoreClick(entry) },
                     onTap = { onItemClick(entry) },
                     onLongPress = { onItemLongClick(entry) },
-                    dragModifier = Modifier.pointerInput(entry.path, index) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { onDragStart(index, entry) },
-                            onDrag = { change, _ -> onDragMove(index, change) },
-                            onDragEnd = { onDragEnd() },
-                            onDragCancel = { onDragEnd() },
-                        )
-                    },
                 )
             }
         }
@@ -1816,14 +1846,21 @@ private fun FileRow(
             .fillMaxWidth()
             // Itens mergulham suavemente no vidro fosco ao entrar/sair das bordas
             .frostedItemEdge(listState, index)
-            .then(
-                if (selected) {
-                    Modifier
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                } else {
-                    Modifier
-                }
+            // v0.1.1.1: highlight com modifiers SEMPRE presentes na cadeia
+            // (só os parâmetros mudam). Um `.then(if (selected) …)` alternava a
+            // presença de nós e recriava o pointerInput do arraste a cada
+            // seleção, cancelando o loop em ~5 ms após onDragStart (nenhum
+            // onDrag → a faixa nunca estendia)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+                else Color.Transparent,
+                RoundedCornerShape(18.dp),
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                else Color.Transparent,
+                shape = RoundedCornerShape(18.dp),
             )
             // v0.1.1: segurar + arrastar seleciona continuamente (em paralelo
             // ao toque curto/toque longo simples acima)
