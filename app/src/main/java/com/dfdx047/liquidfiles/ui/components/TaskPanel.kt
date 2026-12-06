@@ -55,7 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.data.tasks.TaskState
-import com.dfdx047.liquidfiles.data.tasks.TaskStatus
+import com.dfdx047.liquidfiles.data.tasks.LegacyTaskStatus
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
@@ -72,7 +72,7 @@ fun TaskPanel(modifier: Modifier = Modifier) {
     // Opacidade do painel controlada em Configurações ("Opacidade da barra de tarefas")
     val settings by SettingsRepository.settings.collectAsStateWithLifecycle()
     val visible = tasks.isNotEmpty()
-    val active = tasks.count { it.status == TaskStatus.RUNNING || it.status == TaskStatus.QUEUED }
+    val active = tasks.count { it.status == LegacyTaskStatus.RUNNING || it.status == LegacyTaskStatus.QUEUED }
     var minimized by remember { mutableStateOf(false) }
 
     AnimatedVisibility(
@@ -168,10 +168,10 @@ fun TaskPanel(modifier: Modifier = Modifier) {
 @Composable
 private fun TaskRow(task: TaskState) {
     val (tint, statusIcon) = when (task.status) {
-        TaskStatus.RUNNING, TaskStatus.QUEUED -> MaterialTheme.colorScheme.primary to null
-        TaskStatus.DONE -> Color(0xFF4ADE80) to Icons.Rounded.CheckCircle
-        TaskStatus.ERROR -> Color(0xFFFF6B7A) to Icons.Rounded.ErrorOutline
-        TaskStatus.CANCELLED -> TextSecondary to Icons.Rounded.Cancel
+        LegacyTaskStatus.RUNNING, LegacyTaskStatus.QUEUED -> MaterialTheme.colorScheme.primary to null
+        LegacyTaskStatus.DONE -> Color(0xFF4ADE80) to Icons.Rounded.CheckCircle
+        LegacyTaskStatus.ERROR -> Color(0xFFFF6B7A) to Icons.Rounded.ErrorOutline
+        LegacyTaskStatus.CANCELLED -> TextSecondary to Icons.Rounded.Cancel
     }
 
     Column(
@@ -227,7 +227,7 @@ private fun TaskRow(task: TaskState) {
                     )
                 }
             }
-            if (task.status == TaskStatus.RUNNING || task.status == TaskStatus.QUEUED) {
+            if (task.status == LegacyTaskStatus.RUNNING || task.status == LegacyTaskStatus.QUEUED) {
                 Text(
                     text = task.percentText.ifBlank { "…" },
                     color = MaterialTheme.colorScheme.primary,
@@ -242,7 +242,7 @@ private fun TaskRow(task: TaskState) {
                     size = 28.dp,
                     tint = Color(0xFFFF8A96),
                 )
-            } else if (task.status == TaskStatus.DONE) {
+            } else if (task.status == LegacyTaskStatus.DONE) {
                 Text(
                     text = "100%",
                     color = Color(0xFF4ADE80),
@@ -250,7 +250,7 @@ private fun TaskRow(task: TaskState) {
                 )
             }
         }
-        if (task.status == TaskStatus.RUNNING || task.status == TaskStatus.QUEUED) {
+        if (task.status == LegacyTaskStatus.RUNNING || task.status == LegacyTaskStatus.QUEUED) {
             Spacer(Modifier.height(7.dp))
             GlassProgressBar(fraction = task.fraction)
         }

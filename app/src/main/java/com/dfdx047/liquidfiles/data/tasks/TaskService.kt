@@ -63,8 +63,8 @@ class TaskService : Service() {
     }
 
     private fun render(tasks: List<TaskState>) {
-        val active = tasks.filter { it.status == TaskStatus.RUNNING || it.status == TaskStatus.QUEUED }
-        val done = tasks.count { it.status == TaskStatus.DONE }
+        val active = tasks.filter { it.status == LegacyTaskStatus.RUNNING || it.status == LegacyTaskStatus.QUEUED }
+        val done = tasks.count { it.status == LegacyTaskStatus.DONE }
         if (active.isEmpty() && done == 0) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -74,9 +74,9 @@ class TaskService : Service() {
     }
 
     private fun buildNotification(tasks: List<TaskState>): Notification {
-        val active = tasks.filter { it.status == TaskStatus.RUNNING || it.status == TaskStatus.QUEUED }
-        val finished = tasks.count { it.status == TaskStatus.DONE }
-        val failed = tasks.count { it.status == TaskStatus.ERROR || it.status == TaskStatus.CANCELLED }
+        val active = tasks.filter { it.status == LegacyTaskStatus.RUNNING || it.status == LegacyTaskStatus.QUEUED }
+        val finished = tasks.count { it.status == LegacyTaskStatus.DONE }
+        val failed = tasks.count { it.status == LegacyTaskStatus.ERROR || it.status == LegacyTaskStatus.CANCELLED }
 
         val contentIntent = PendingIntent.getActivity(
             this, 0,
@@ -97,7 +97,7 @@ class TaskService : Service() {
 
         when {
             active.isNotEmpty() -> {
-                val cur = active.firstOrNull { it.status == TaskStatus.RUNNING } ?: active.first()
+                val cur = active.firstOrNull { it.status == LegacyTaskStatus.RUNNING } ?: active.first()
                 builder
                     .setContentTitle("LiquidFiles — ${active.size} tarefa(s) em andamento")
                     .setContentText(

@@ -28,7 +28,7 @@ enum class TaskKind(val label: String) {
     UNINSTALL("Desinstalando"),
 }
 
-enum class TaskStatus { QUEUED, RUNNING, DONE, ERROR, CANCELLED }
+enum class LegacyTaskStatus { QUEUED, RUNNING, DONE, ERROR, CANCELLED }
 
 /** Snapshot imutável de uma tarefa para a UI. */
 data class TaskState(
@@ -36,7 +36,7 @@ data class TaskState(
     val kind: TaskKind,
     val title: String,
     val detail: String = "",
-    val status: TaskStatus = TaskStatus.QUEUED,
+    val status: LegacyTaskStatus = LegacyTaskStatus.QUEUED,
     val doneBytes: Long = 0,
     val totalBytes: Long = -1,
     val currentFile: String = "",
@@ -122,20 +122,20 @@ object TaskManager {
 
         val job = scope.launch {
             slots.withPermit {
-                if (states[id]?.status == TaskStatus.CANCELLED) return@withPermit
-                states[id] = states.getValue(id).copy(status = TaskStatus.RUNNING)
+                if (states[id]?.status == LegacyTaskStatus.CANCELLED) return@withPermit
+                states[id] = states.getValue(id).copy(status = LegacyTaskStatus.RUNNING)
                 publish()
                 val progress = TaskProgress(this@TaskManager, id)
                 progresses[id] = progress
                 lastProgressAt[id] = System.currentTimeMillis()
                 try {
                     progress.work()
-                    finish(id, TaskStatus.DONE)
+                    finish(id, LegacyTaskStatus.DONE)
                 } catch (_: TaskCancelledException) {
-                    finish(id, TaskStatus.CANCELLED)
+                    finish(id, LegacyTaskStatus.CANCELLED)
                 } catch (t: Throwable) {
                     states[id] = states.getValue(id).copy(
-                        status = TaskStatus.ERROR,
+                        status = LegacyTaskStatus.ERROR,
                         errorMessage = t.message ?: t.javaClass.simpleName,
                     )
                     publish()
@@ -176,8 +176,8 @@ object TaskManager {
         progresses[id]?.cancelled = true
         jobs[id]?.cancel()
         val prev = states[id] ?: return
-        if (prev.status == TaskStatus.QUEUED || prev.status == TaskStatus.RUNNING) {
-            states[id] = prev.copy(status = TaskStatus.CANCELLED, speedBps = 0.0)
+        if (prev.status == LegacyTaskStatus.QUEUED || prev.status == LegacyTaskStatus.RUNNING) {
+            states[id] = prev.copy(status = LegacyTaskStatus.CANCELLED, speedBps = 0.0)
             publish()
         }
     }
@@ -189,7 +189,7 @@ object TaskManager {
     /** Remove tarefas concluídas do painel. */
     fun clearFinished() {
         val removable = _tasks.value.filter {
-            it.status == TaskStatus.DONE || it.status == TaskStatus.ERROR || it.status == TaskStatus.CANCELLED
+            it.status == LegacyTaskStatus.DONE || it.status == LegacyTaskStatus.ERROR || it.status == LegacyTaskStatus.CANCELLED
         }
         if (removable.isEmpty()) return
         removable.forEach {
@@ -199,20 +199,20 @@ object TaskManager {
         publish()
     }
 
-    private fun finish(id: Long, status: TaskStatus) {
+    private fun finish(id: Long, status: LegacyTaskStatus) {
         val prev = states[id] ?: return
-        if (prev.status == TaskStatus.CANCELLED) return
+        if (prev.status == LegacyTaskStatus.CANCELLED) return
         states[id] = prev.copy(
             status = status,
             speedBps = 0.0,
-            doneBytes = if (status == TaskStatus.DONE && prev.totalBytes > 0) prev.totalBytes else prev.doneBytes,
+            doneBytes = if (status == LegacyTaskStatus.DONE && prev.totalBytes > 0) prev.totalBytes else prev.doneBytes,
         )
         publish()
     }
 
     private fun publish() {
         _tasks.value = states.values.sortedWith(
-            compareBy<TaskState> { it.status != TaskStatus.RUNNING && it.status != TaskStatus.QUEUED }
+            compareBy<TaskState> { it.status != LegacyTaskStatus.RUNNING && it.status != LegacyTaskStatus.QUEUED }
                 .thenBy { it.id }
         )
     }
@@ -223,7 +223,7 @@ object TaskManager {
     }
 
     private fun maybeStopService() {
-        val active = _tasks.value.any { it.status == TaskStatus.RUNNING || it.status == TaskStatus.QUEUED }
+        val active = _tasks.value.any { it.status == LegacyTaskStatus.RUNNING || it.status == LegacyTaskStatus.QUEUED }
         if (!active) {
             val ctx = appContext ?: return
             runCatching { ctx.stopService(Intent(ctx, TaskService::class.java)) }

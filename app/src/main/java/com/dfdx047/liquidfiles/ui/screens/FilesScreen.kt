@@ -89,6 +89,7 @@ import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Task
 import androidx.compose.material.icons.rounded.South
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Storage
@@ -142,6 +143,7 @@ import com.dfdx047.liquidfiles.data.isEditableTextName
 import com.dfdx047.liquidfiles.data.settings.AppSettings
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.EditorUi
 import com.dfdx047.liquidfiles.ui.GlobalClipboardState
@@ -198,6 +200,7 @@ fun FilesScreen(
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenTasks: () -> Unit,
 ) {
     val context = LocalContext.current
     val ui = viewModel.uiState
@@ -240,6 +243,10 @@ fun FilesScreen(
 
     // Fase 4: personalizações de UI/UX (opacidade, barra superior, painel duplo, FAB)
     val settings by SettingsRepository.settings.collectAsState()
+
+    // Etapa 3: fila de tarefas em segundo plano — pílula clicável na top bar
+    val queueTasks by TaskQueueManager.tasks.collectAsState()
+    val activeTaskCount = queueTasks.count { it.status.isActive }
     val compact = isCompactHeight()
     val tracker = rememberAutoHideTracker()
     val searchFocus = remember { FocusRequester() }
@@ -366,6 +373,8 @@ fun FilesScreen(
                     onBack = { viewModel.goBack() },
                     onJump = { viewModel.jumpTo(it) },
                     onOpenSettings = onOpenSettings,
+                    activeTaskCount = activeTaskCount,
+                    onOpenTasks = onOpenTasks,
                 )
             }
 
@@ -1010,6 +1019,8 @@ private fun TopBar(
     onBack: () -> Unit,
     onJump: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    activeTaskCount: Int = 0,
+    onOpenTasks: () -> Unit = {},
 ) {
     val hPad = if (compact) 10.dp else 14.dp
     val vPad = if (compact) 3.dp else 8.dp
@@ -1085,6 +1096,35 @@ private fun TopBar(
         }
 
         PrivilegeBadge(tab?.mode)
+
+        // Etapa 3: pílula da fila de tarefas (toque abre TasksScreen) quando há
+        // tarefas em andamento/na fila
+        if (activeTaskCount > 0) {
+            Row(
+                modifier = Modifier
+                    .liquidGlass(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenTasks)
+                    .padding(
+                        horizontal = if (compact) 8.dp else 10.dp,
+                        vertical = if (compact) 7.dp else 9.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Task,
+                    contentDescription = "Tarefas em segundo plano",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "$activeTaskCount",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
 
         // Ícones discretos — sem expandir nada que corte o título
         GlassIconButton(

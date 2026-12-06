@@ -24,24 +24,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,21 +55,35 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.BackendRouter
+import com.dfdx047.liquidfiles.data.backend.FileBackend
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.tasks.ConflictInfo
+import com.dfdx047.liquidfiles.data.tasks.ConflictResolution
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import java.security.MessageDigest
 import java.text.DecimalFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CreateFolderDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
@@ -355,6 +375,157 @@ fun DeleteDialog(
     }
 }
 
+// ---------------------------------------------------------------------- Etapa 3B: conflitos
+
+/**
+ * Diálogo de conflito de destino (Etapa 3B — fila de tarefas): comparação
+ * Origem × Destino (nome, tamanho formatado e data de modificação) e as
+ * decisões **Substituir** (confirmar), **Manter (Pular)**, **Manter ambos** e
+ * **Mesclar** (visível apenas quando o item é pasta), com a opção "Aplicar a
+ * todos os próximos conflitos desta tarefa". Fechar sem decidir cancela a
+ * tarefa ([onCancelTask]).
+ */
+@Composable
+fun ConflictDialog(
+    conflict: ConflictInfo,
+    onResolve: (ConflictResolution, Boolean) -> Unit,
+    onCancelTask: () -> Unit,
+) {
+    var applyToAll by remember { mutableStateOf(false) }
+    GlassDialog(
+        onDismiss = onCancelTask,
+        title = "Conflito no destino",
+        confirmText = "Substituir",
+        onConfirm = { onResolve(ConflictResolution.REPLACE, applyToAll) },
+        dismissText = "Cancelar tarefa",
+    ) {
+        DialogScrollContent {
+            Text(
+                text = "\"${conflict.sourceName}\" já existe no destino. O que deseja fazer?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            // ---- comparação Origem × Destino
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ConflictSide(
+                    label = "Origem",
+                    name = conflict.sourceName,
+                    size = conflict.sourceSize,
+                    modified = conflict.sourceModified,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                ConflictSide(
+                    label = "Destino",
+                    name = conflict.destPath.substringAfterLast('/').ifBlank { conflict.destPath },
+                    size = conflict.destSize,
+                    modified = conflict.destModified,
+                    tint = Color(0xFFFBBF24),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // ---- aplicar a todos os conflitos da mesma tarefa
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlassCheck(
+                    checked = applyToAll,
+                    onClick = { applyToAll = !applyToAll },
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Aplicar a todos os próximos conflitos desta tarefa",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary,
+                    modifier = Modifier.clickable { applyToAll = !applyToAll },
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // ---- decisões alternativas
+            if (conflict.isDirectory) {
+                GlassButton(
+                    text = "Mesclar as pastas",
+                    onClick = { onResolve(ConflictResolution.MERGE, applyToAll) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassButton(
+                    text = "Manter (Pular)",
+                    onClick = { onResolve(ConflictResolution.SKIP, applyToAll) },
+                    modifier = Modifier.weight(1f),
+                )
+                GlassButton(
+                    text = "Manter ambos",
+                    onClick = { onResolve(ConflictResolution.KEEP_BOTH, applyToAll) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/** Metade da comparação Origem × Destino do [ConflictDialog]. */
+@Composable
+private fun ConflictSide(
+    label: String,
+    name: String,
+    size: Long,
+    modified: Long,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(tint.copy(alpha = 0.10f))
+            .border(1.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+            .padding(10.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (size >= 0) formatSize(size) else "tamanho desconhecido",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+        )
+        Text(
+            text = if (modified > 0) formatDate(modified) else "data desconhecida",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+        )
+    }
+}
+
 // ---------------------------------------------------------------------- detalhes v2
 
 @Composable
@@ -371,6 +542,97 @@ fun DetailsDialog(
     }
     var owner by remember { mutableStateOf(entry.owner ?: "") }
     var group by remember { mutableStateOf(entry.group ?: "") }
+
+    val context = LocalContext.current
+    val router = remember { BackendRouter(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+
+    // ---- Etapa 3B: pasta → tamanho total + contagem recursiva (Dispatchers.IO)
+    var folderStats by remember { mutableStateOf<FolderStats?>(null) }
+    var folderLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(entry.path) {
+        folderStats = null
+        folderLoading = false
+        if (entry.isDirectory) {
+            folderLoading = true
+            folderStats = withContext(Dispatchers.IO) {
+                val backend = runCatching {
+                    router.backendFor(router.routeFor(entry.path))
+                }.getOrNull()
+                try {
+                    backend?.let { computeFolderStats(it, entry.path) }
+                } finally {
+                    backend?.close()
+                }
+            }
+            folderLoading = false
+        }
+    }
+
+    // ---- Etapa 3B: arquivo → SHA-256 em blocos de 64 KB com progresso
+    var shaRunning by remember { mutableStateOf(false) }
+    var shaHash by remember { mutableStateOf<String?>(null) }
+    var shaError by remember { mutableStateOf<String?>(null) }
+    val shaProgressFlow = remember { MutableStateFlow<Float?>(null) }
+    val shaProgress by shaProgressFlow.collectAsState()
+    var hashCopied by remember { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
+
+    LaunchedEffect(hashCopied) {
+        if (hashCopied) {
+            delay(1600)
+            hashCopied = false
+        }
+    }
+
+    fun startShaCompute() {
+        if (shaRunning) return
+        shaRunning = true
+        shaHash = null
+        shaError = null
+        shaProgressFlow.value = 0f
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val backend = runCatching {
+                        router.backendFor(router.routeFor(entry.path))
+                    }.getOrNull() ?: error("Backend indisponível para ${entry.path}")
+                    try {
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        val input = backend.openInputStream(entry.path)
+                            ?: error("Falha ao abrir ${entry.path}")
+                        input.use { stream ->
+                            val buffer = ByteArray(64 * 1024)
+                            var processed = 0L
+                            var lastPublish = 0L
+                            while (true) {
+                                val read = stream.read(buffer)
+                                if (read < 0) break
+                                digest.update(buffer, 0, read)
+                                processed += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastPublish >= 150) {
+                                    shaProgressFlow.value = if (entry.size > 0) {
+                                        (processed.toFloat() / entry.size).coerceIn(0f, 1f)
+                                    } else {
+                                        null
+                                    }
+                                    lastPublish = now
+                                }
+                            }
+                        }
+                        digest.digest().joinToString("") { "%02x".format(it) }
+                    } finally {
+                        backend.close()
+                    }
+                }
+            }
+            result.onSuccess { hash -> shaHash = hash }
+                .onFailure { err -> shaError = err.message ?: "Falha ao calcular o SHA-256" }
+            shaRunning = false
+            shaProgressFlow.value = null
+        }
+    }
 
     GlassDialog(
         onDismiss = onDismiss,
@@ -408,6 +670,114 @@ fun DetailsDialog(
             }
             entry.symlinkTarget?.let { target ->
                 DetailRow(label = "Symlink aponta para", value = target)
+            }
+
+            // ---- Etapa 3B: pasta → tamanho total + contagem (recursivo, IO)
+            if (entry.isDirectory) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "Conteúdo da pasta",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(6.dp))
+                when {
+                    folderLoading -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Calculando tamanho e contagem…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                        )
+                    }
+
+                    folderStats != null -> {
+                        val stats = folderStats!!
+                        DetailRow(
+                            label = "Tamanho total",
+                            value = "${df.format(stats.totalBytes)} bytes " +
+                                "(${formatSize(stats.totalBytes)})",
+                        )
+                        DetailRow(label = "Arquivos", value = "${stats.fileCount}")
+                        DetailRow(label = "Subpastas", value = "${stats.folderCount}")
+                    }
+
+                    else -> DetailRow(
+                        label = "Tamanho total",
+                        value = "— (pasta não acessível)",
+                    )
+                }
+            }
+
+            // ---- Etapa 3B: arquivo → SHA-256 (blocos de 64 KB, IO)
+            if (!entry.isDirectory) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "SHA-256",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Verificação de integridade do arquivo.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassButton(
+                        text = if (shaRunning) "Calculando…" else "Calcular SHA-256",
+                        onClick = { startShaCompute() },
+                        enabled = !shaRunning,
+                        icon = Icons.Rounded.Fingerprint,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassButton(
+                        text = if (hashCopied) "Copiado!" else "Copiar hash",
+                        onClick = {
+                            shaHash?.let { clipboardManager.setText(AnnotatedString(it)) }
+                            hashCopied = true
+                        },
+                        enabled = shaHash != null,
+                        icon = if (hashCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (shaRunning && shaProgress != null) {
+                    Spacer(Modifier.height(8.dp))
+                    GlassProgressBar(shaProgress!!)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "${(shaProgress!! * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+                shaHash?.let { hash ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = hash,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                shaError?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFFF8A96),
+                    )
+                }
             }
 
             if (supportsMetadata) {
@@ -631,4 +1001,38 @@ fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
                 .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50)),
         )
     }
+}
+
+// ---------------------------------------------------------------------- Etapa 3B: estatísticas de pasta
+
+/** Resultado da varredura recursiva de uma pasta (tamanho + contagens). */
+private class FolderStats(
+    val totalBytes: Long,
+    val fileCount: Int,
+    val folderCount: Int,
+)
+
+/**
+ * Percorre a pasta [root] somando o tamanho dos arquivos e contando
+ * subpastas. Itens inacessíveis são ignorados (melhor esforço). Chamador deve
+ * executar em [kotlinx.coroutines.Dispatchers.IO].
+ */
+private suspend fun computeFolderStats(backend: FileBackend, root: String): FolderStats {
+    var bytes = 0L
+    var files = 0
+    var folders = 0
+    suspend fun walk(path: String) {
+        val children = runCatching { backend.list(path) }.getOrDefault(emptyList())
+        for (child in children) {
+            if (child.isDirectory) {
+                folders++
+                walk(child.path)
+            } else {
+                files++
+                bytes += child.size.coerceAtLeast(0L)
+            }
+        }
+    }
+    walk(root)
+    return FolderStats(bytes, files, folders)
 }

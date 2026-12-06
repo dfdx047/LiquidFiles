@@ -37,13 +37,16 @@ import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
+import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
 import com.dfdx047.liquidfiles.ui.components.TaskPanel
+import com.dfdx047.liquidfiles.ui.dialogs.ConflictDialog
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
 import com.dfdx047.liquidfiles.ui.screens.SettingsScreen
+import com.dfdx047.liquidfiles.ui.screens.TasksScreen
 import com.dfdx047.liquidfiles.ui.screens.TrashScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
@@ -73,16 +76,20 @@ private fun LiquidRoot() {
     var showSettings by remember { mutableStateOf(false) }
     // Etapa 2: Lixeira em overlay de tela cheia
     var showTrash by remember { mutableStateOf(false) }
+    // Etapa 3: fila de tarefas em overlay de tela cheia
+    var showTasks by remember { mutableStateOf(false) }
     val appsViewModel: AppsViewModel = viewModel()
 
     // Pede POST_NOTIFICATIONS na primeira tarefa (Android 13+) para a fila em segundo plano
+    // (vale para a fila legada da Fase 2 e para a fila da Etapa 3)
     var notifRequested by remember { mutableStateOf(false) }
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* recusa é tolerada: a fila continua no painel in-app */ }
     val tasks by TaskManager.tasks.collectAsState()
-    LaunchedEffect(tasks.isNotEmpty()) {
-        if (tasks.isNotEmpty() && !notifRequested &&
+    val queueTasks by TaskQueueManager.tasks.collectAsState()
+    LaunchedEffect(tasks.isNotEmpty() || queueTasks.isNotEmpty()) {
+        if ((tasks.isNotEmpty() || queueTasks.isNotEmpty()) && !notifRequested &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -96,11 +103,13 @@ private fun LiquidRoot() {
         // Orbes de luz ambiente por trás de todo o conteúdo
         LiquidAmbientBackground()
 
-        // Rede de segurança da pilha de voltar: com Lixeira, Configurações ou
-        // Apps abertos, voltar fecha a camada do topo — nunca sai do aplicativo.
-        // (As telas filhas registram handlers mais específicos e têm prioridade.)
-        BackHandler(enabled = showTrash || showApps || showSettings) {
+        // Rede de segurança da pilha de voltar: com Tarefas, Lixeira,
+        // Configurações ou Apps abertos, voltar fecha a camada do topo — nunca
+        // sai do aplicativo. (As telas filhas registram handlers mais
+        // específicos e têm prioridade.)
+        BackHandler(enabled = showTasks || showTrash || showApps || showSettings) {
             when {
+                showTasks -> showTasks = false
                 showTrash -> showTrash = false
                 showApps -> showApps = false
                 else -> showSettings = false
@@ -123,6 +132,7 @@ private fun LiquidRoot() {
                 onOpenApps = { showApps = true },
                 onOpenSettings = { showSettings = true },
                 onOpenTrash = { showTrash = true },
+                onOpenTasks = { showTasks = true },
             )
 
             // Lixeira Inteligente em overlay de tela cheia: restaurar um item
@@ -138,6 +148,19 @@ private fun LiquidRoot() {
                         onClose = { showTrash = false },
                         onRestored = { viewModel.reloadAllTabs() },
                     )
+                }
+            }
+
+            // Etapa 3: Tela de Tarefas em overlay de tela cheia — espelha a
+            // fila do TaskQueueManager (executada pelo FileOperationService).
+            AnimatedVisibility(
+                visible = showTasks,
+                enter = overlayEnter,
+                exit = overlayExit,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    LiquidAmbientBackground()
+                    TasksScreen(onClose = { showTasks = false })
                 }
             }
         } else {
@@ -172,6 +195,20 @@ private fun LiquidRoot() {
                 LiquidAmbientBackground()
                 SettingsScreen(onClose = { showSettings = false })
             }
+        }
+
+        // Etapa 3: conflito de destino detectado na fila de tarefas → diálogo
+        // global (qualquer tela visível): resolve a tarefa pausada no worker
+        // ou cancela a tarefa.
+        val activeConflict by TaskQueueManager.activeConflict.collectAsState()
+        activeConflict?.let { conflict ->
+            ConflictDialog(
+                conflict = conflict,
+                onResolve = { resolution, applyToAll ->
+                    TaskQueueManager.resolveConflict(conflict.taskId, resolution, applyToAll)
+                },
+                onCancelTask = { TaskQueueManager.cancelTask(conflict.taskId) },
+            )
         }
     }
 }

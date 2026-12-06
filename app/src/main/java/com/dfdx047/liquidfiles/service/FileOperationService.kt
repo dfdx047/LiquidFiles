@@ -1,0 +1,572 @@
+package com.dfdx047.liquidfiles.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.dfdx047.liquidfiles.R
+import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.BackendRouter
+import com.dfdx047.liquidfiles.data.backend.FileBackend
+import com.dfdx047.liquidfiles.data.tasks.ConflictInfo
+import com.dfdx047.liquidfiles.data.tasks.ConflictResolution
+import com.dfdx047.liquidfiles.data.tasks.FileTask
+import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
+import com.dfdx047.liquidfiles.data.tasks.TaskStatus
+import com.dfdx047.liquidfiles.data.tasks.TaskType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * Etapa 3A — Serviço foreground (dataSync) que consome a fila do
+ * [TaskQueueManager] em [Dispatchers.IO]:
+ *
+ *  - COPY/MOVE/DELETE com progresso contínuo (bytes, velocidade B/s e item
+ *    atual) espelhado numa notificação persistente com barra de progresso e
+ *    ação "Cancelar";
+ *  - pausa/retomada e cancelamento limpo verificados no loop de cópia
+ *    (cancelamento remove o arquivo parcial inacabado);
+ *  - conflitos no destino pausam a tarefa em [TaskStatus.WAITING_CONFLICT]
+ *    até [TaskQueueManager.resolveConflict] (REPLACE/SKIP/KEEP_BOTH/MERGE,
+ *    com opção "aplicar a todos" da mesma tarefa);
+ *  - [stopSelf] automático quando não sobram tarefas ativas/na fila.
+ *
+ * EXTRACT/COMPRESS já têm tipo na fila, mas o motor de compactação/extração
+ * só será integrado na Etapa 3B (por ora a tarefa falha com mensagem clara).
+ */
+class FileOperationService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var workerJob: Job? = null
+    private var collectorJob: Job? = null
+
+    /** Id da tarefa em execução neste worker (evita re-picke após resume). */
+    private var runningTaskId: String? = null
+
+    private val router by lazy { BackendRouter(applicationContext) }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            // Ação "Cancelar" da notificação: aborta todas as tarefas ativas.
+            // O worker encerra o serviço sozinho quando a fila esvazia.
+            TaskQueueManager.tasks.value
+                .filter { it.status.isActive }
+                .forEach { TaskQueueManager.cancelTask(it.id) }
+            if (workerJob?.isActive != true && !TaskQueueManager.hasActiveTasks()) {
+                stopSelfSafely()
+            }
+            return START_NOT_STICKY
+        }
+
+        // Entra em foreground imediatamente (exigência do startForegroundService)
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(null, 0),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+
+        if (collectorJob?.isActive != true) {
+            collectorJob = scope.launch {
+                TaskQueueManager.tasks.collect { renderNotification(it) }
+            }
+        }
+        if (workerJob?.isActive != true) {
+            workerJob = scope.launch { workerLoop() }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- worker
+
+    private suspend fun workerLoop() {
+        while (currentCoroutineContext().isActive) {
+            val task = TaskQueueManager.nextQueuedTask()
+                ?.takeIf { it.id != runningTaskId }
+            if (task == null) {
+                if (!TaskQueueManager.hasActiveTasks()) {
+                    stopSelfSafely()
+                    return
+                }
+                delay(400)
+                continue
+            }
+            runTask(task)
+            if (!TaskQueueManager.hasActiveTasks()) {
+                stopSelfSafely()
+                return
+            }
+        }
+    }
+
+    private suspend fun runTask(task: FileTask) {
+        runningTaskId = task.id
+        val ctx = TaskContext()
+        TaskQueueManager.updateTask(task.id) {
+            it.copy(status = TaskStatus.RUNNING, error = null)
+        }
+        val error = runCatching { executeTask(task, ctx) }.exceptionOrNull()
+        val current = TaskQueueManager.taskById(task.id)
+        val finalStatus = when {
+            current == null || current.status == TaskStatus.CANCELLED -> TaskStatus.CANCELLED
+            error != null -> TaskStatus.FAILED
+            else -> TaskStatus.COMPLETED
+        }
+        TaskQueueManager.updateTask(task.id) { t ->
+            t.copy(
+                status = finalStatus,
+                error = error?.let { it.message ?: it.toString() },
+                progress = if (finalStatus == TaskStatus.COMPLETED) 1f else t.progress,
+                speedBytesPerSec = 0L,
+                currentItemName = if (finalStatus == TaskStatus.COMPLETED) "" else t.currentItemName,
+                conflict = null,
+            )
+        }
+        runningTaskId = null
+    }
+
+    private suspend fun executeTask(task: FileTask, ctx: TaskContext) {
+        when (task.type) {
+            TaskType.COPY -> transferSources(task, ctx, move = false)
+            TaskType.MOVE -> transferSources(task, ctx, move = true)
+            TaskType.DELETE -> deleteSources(task, ctx)
+            TaskType.EXTRACT, TaskType.COMPRESS ->
+                error("Motor de extração/compactação ainda não integrado à fila (Etapa 3B)")
+        }
+    }
+
+    // ------------------------------------------------------------ COPY / MOVE
+
+    private suspend fun transferSources(task: FileTask, ctx: TaskContext, move: Boolean) {
+        val created = mutableListOf<FileBackend>()
+        fun ownedBackendFor(path: String): FileBackend? {
+            val backend = backendFor(path) ?: return null
+            created += backend
+            return backend
+        }
+        try {
+            val destBackend = ownedBackendFor(task.destPath)
+                ?: error("Backend de destino indisponível (${task.destPath})")
+            val destStat = destBackend.stat(task.destPath)
+            if (destStat != null && !destStat.isDirectory) {
+                error("O destino ${task.destPath} existe e não é uma pasta")
+            }
+            if (destStat == null && !destBackend.mkdir(task.destPath)) {
+                error("Falha ao criar a pasta de destino ${task.destPath}")
+            }
+
+            val sources = task.sourcePaths.mapNotNull { path ->
+                val backend = ownedBackendFor(path) ?: return@mapNotNull null
+                backend.stat(path)?.let { backend to it }
+            }
+            if (sources.isEmpty()) error("Nenhuma fonte existente (${task.sourcePaths.joinToString()})")
+
+            val total = sources.sumOf { (backend, entry) -> totalSizeOf(backend, entry) }
+            TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, progress = 0f) }
+
+            for ((backend, entry) in sources) {
+                processItem(task, ctx, backend, entry, destBackend, task.destPath, move)
+            }
+        } finally {
+            created.forEach { backend -> runCatching { backend.close() } }
+        }
+    }
+
+    /**
+     * Copia/move [src] para dentro de [dstDir] lidando com conflito de nome,
+     * recursão de pastas, pausa/cancelamento e progresso. MOVE cross-backend
+     * copia por streams e depois apaga a origem.
+     */
+    private suspend fun processItem(
+        task: FileTask,
+        ctx: TaskContext,
+        srcBackend: FileBackend,
+        src: BackendEntry,
+        dstBackend: FileBackend,
+        dstDir: String,
+        move: Boolean,
+    ) {
+        ensureRunning(task.id, ctx)
+        var targetPath = joinPath(dstDir, src.name)
+
+        // ---- conflito: já existe algo no caminho de destino?
+        val existing = dstBackend.stat(targetPath)
+        if (existing != null) {
+            val info = ConflictInfo(
+                taskId = task.id,
+                sourceName = src.name,
+                sourcePath = src.path,
+                sourceSize = src.size,
+                sourceModified = src.lastModified,
+                destPath = existing.path,
+                destSize = existing.size,
+                destModified = existing.lastModified,
+                isDirectory = src.isDirectory,
+            )
+            TaskQueueManager.updateTask(task.id) {
+                it.copy(status = TaskStatus.WAITING_CONFLICT, conflict = info, currentItemName = src.name)
+            }
+            val resolution = TaskQueueManager.waitForConflictResolution(task.id, info)
+            TaskQueueManager.updateTask(task.id) { it.copy(status = TaskStatus.RUNNING, conflict = null) }
+            when (resolution) {
+                ConflictResolution.SKIP -> return
+                ConflictResolution.REPLACE -> runCatching { dstBackend.delete(targetPath) }
+                ConflictResolution.KEEP_BOTH ->
+                    targetPath = uniqueDestinationPath(dstBackend, dstDir, src.name)
+                ConflictResolution.MERGE ->
+                    // Só faz sentido para duas pastas; caso contrário, sobrescreve.
+                    if (!(src.isDirectory && existing.isDirectory)) {
+                        runCatching { dstBackend.delete(targetPath) }
+                    }
+            }
+        }
+
+        val size = src.size.coerceAtLeast(0L)
+
+        // ---- MOVE no mesmo espaço de nomes: mv nativo (rápido, recursivo)
+        if (move && srcBackend.mode == dstBackend.mode && dstBackend.mode != BackendMode.SAF) {
+            if (!dstBackend.move(src.path, targetPath)) error("Falha ao mover ${src.path}")
+            ctx.bytesProcessed += size
+            publishProgress(task.id, ctx, src.name, force = true)
+            return
+        }
+
+        if (src.isDirectory) {
+            if (dstBackend.stat(targetPath) == null && !dstBackend.mkdir(targetPath)) {
+                error("Falha ao criar a pasta ${targetPath}")
+            }
+            for (child in srcBackend.list(src.path)) {
+                processItem(task, ctx, srcBackend, child, dstBackend, targetPath, move)
+            }
+            if (move) srcBackend.delete(src.path)
+        } else {
+            copyFileWithProgress(task, ctx, srcBackend, src.path, dstBackend, targetPath)
+            if (move) srcBackend.delete(src.path)
+        }
+    }
+
+    /** Copia um arquivo em chunks de 64 KB com progresso/velocidade e cancelamento limpo. */
+    private suspend fun copyFileWithProgress(
+        task: FileTask,
+        ctx: TaskContext,
+        srcBackend: FileBackend,
+        srcPath: String,
+        dstBackend: FileBackend,
+        dstPath: String,
+    ) {
+        val input = srcBackend.openInputStream(srcPath) ?: error("Falha ao abrir $srcPath")
+        val output = dstBackend.openOutputStream(dstPath) ?: run {
+            input.close()
+            error("Falha ao criar $dstPath")
+        }
+        var windowBytes = 0L
+        var windowStart = System.currentTimeMillis()
+        try {
+            input.use { i ->
+                output.use { o ->
+                    val buffer = ByteArray(CHUNK_BYTES)
+                    while (true) {
+                        ensureRunning(task.id, ctx)
+                        val read = i.read(buffer)
+                        if (read < 0) break
+                        o.write(buffer, 0, read)
+                        ctx.bytesProcessed += read
+                        windowBytes += read
+                        val now = System.currentTimeMillis()
+                        val elapsed = now - windowStart
+                        if (elapsed >= 500) {
+                            ctx.speed = windowBytes * 1000L / elapsed
+                            windowBytes = 0L
+                            windowStart = now
+                        }
+                        publishProgress(task.id, ctx, null)
+                    }
+                    o.flush()
+                }
+            }
+        } catch (t: Throwable) {
+            // Falha ou cancelamento no meio do stream: remove o parcial inacabado.
+            runCatching { dstBackend.delete(dstPath) }
+            throw t
+        } finally {
+            ctx.speed = 0L
+            publishProgress(task.id, ctx, null, force = true)
+        }
+    }
+
+    // ---------------------------------------------------------------- DELETE
+
+    private suspend fun deleteSources(task: FileTask, ctx: TaskContext) {
+        val created = mutableListOf<FileBackend>()
+        try {
+            val sources = task.sourcePaths.mapNotNull { path ->
+                val backend = backendFor(path) ?: return@mapNotNull null
+                created += backend
+                backend.stat(path)?.let { backend to it }
+            }
+            if (sources.isEmpty()) error("Nenhuma fonte existente (${task.sourcePaths.joinToString()})")
+            val total = sources.sumOf { (backend, entry) -> totalSizeOf(backend, entry) }
+            TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, progress = 0f) }
+            for ((backend, entry) in sources) {
+                deleteRecursive(task, ctx, backend, entry)
+            }
+        } finally {
+            created.forEach { backend -> runCatching { backend.close() } }
+        }
+    }
+
+    private suspend fun deleteRecursive(
+        task: FileTask,
+        ctx: TaskContext,
+        backend: FileBackend,
+        entry: BackendEntry,
+    ) {
+        ensureRunning(task.id, ctx)
+        if (entry.isDirectory) {
+            for (child in backend.list(entry.path)) {
+                deleteRecursive(task, ctx, backend, child)
+            }
+            backend.delete(entry.path)
+        } else {
+            backend.delete(entry.path)
+            ctx.bytesProcessed += entry.size.coerceAtLeast(0L)
+            publishProgress(task.id, ctx, entry.name, force = true)
+        }
+    }
+
+    // ------------------------------------------------- pausa/cancelamento/conflito
+
+    /**
+     * Verificação de estado no loop de cópia: espera enquanto PAUSED (sem
+     * travar o serviço) e aborta com [TaskCancelledException] quando a tarefa
+     * foi cancelada (o chamador remove o arquivo parcial).
+     */
+    private suspend fun ensureRunning(taskId: String, ctx: TaskContext) {
+        while (true) {
+            val status = TaskQueueManager.taskById(taskId)?.status
+            when (status) {
+                null, TaskStatus.CANCELLED -> throw TaskCancelledException()
+                TaskStatus.PAUSED -> {
+                    ctx.speed = 0L
+                    delay(250)
+                }
+                else -> return
+            }
+        }
+    }
+
+    private fun publishProgress(
+        taskId: String,
+        ctx: TaskContext,
+        currentItem: String?,
+        force: Boolean = false,
+    ) {
+        val now = System.currentTimeMillis()
+        if (!force && now - ctx.lastPublish < 120) return
+        ctx.lastPublish = now
+        TaskQueueManager.updateTask(taskId) { t ->
+            val progress = if (t.totalBytes > 0) {
+                (ctx.bytesProcessed.toFloat() / t.totalBytes).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            t.copy(
+                bytesProcessed = ctx.bytesProcessed,
+                progress = progress,
+                speedBytesPerSec = ctx.speed,
+                currentItemName = currentItem ?: t.currentItemName,
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** Backend adequado ao caminho via heurística do [BackendRouter]. */
+    private fun backendFor(path: String): FileBackend? = runCatching {
+        router.backendFor(router.routeFor(path))
+    }.getOrNull()
+
+    private suspend fun totalSizeOf(backend: FileBackend, entry: BackendEntry): Long =
+        if (entry.isDirectory) {
+            runCatching { backend.list(entry.path).sumOf { totalSizeOf(backend, it) } }
+                .getOrDefault(0L)
+        } else {
+            entry.size.coerceAtLeast(0L)
+        }
+
+    /** Nome livre no diretório de destino: "arq.txt" → "arq (1).txt", "arq (2).txt"… */
+    private suspend fun uniqueDestinationPath(
+        backend: FileBackend,
+        dir: String,
+        name: String,
+    ): String {
+        val existing = runCatching { backend.list(dir).map { it.name } }
+            .getOrDefault(emptyList())
+            .toMutableSet()
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var candidate = name
+        var i = 1
+        while (candidate in existing) {
+            candidate = "$base ($i)$ext"
+            i++
+        }
+        return joinPath(dir, candidate)
+    }
+
+    private fun joinPath(dir: String, name: String): String =
+        if (dir.isEmpty() || dir == "/") "/$name" else "$dir/$name"
+
+    private fun stopSelfSafely() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    // ------------------------------------------------------------ notificação
+
+    private fun createNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Tarefas em segundo plano",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Progresso de cópias, movimentos e exclusões em segundo plano"
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    /** Collector do estado da fila → notificação persistente atualizada. */
+    private fun renderNotification(tasks: List<FileTask>) {
+        val active = tasks.firstOrNull {
+            it.id == runningTaskId ||
+                it.status == TaskStatus.RUNNING ||
+                it.status == TaskStatus.PAUSED ||
+                it.status == TaskStatus.WAITING_CONFLICT
+        }
+        val queuedCount = tasks.count { it.status == TaskStatus.QUEUED }
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(active, queuedCount),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+    }
+
+    private fun buildNotification(running: FileTask?, queuedCount: Int): Notification {
+        val text = when {
+            running == null ->
+                if (queuedCount > 0) "$queuedCount tarefa(s) na fila" else "Preparando…"
+            running.status == TaskStatus.WAITING_CONFLICT ->
+                "Aguardando decisão de conflito: ${running.currentItemName}"
+            running.status == TaskStatus.PAUSED ->
+                "Pausada — ${running.currentItemName}".trim()
+            else -> listOf(
+                running.currentItemName.ifBlank { "Preparando…" },
+                formatSpeed(running.speedBytesPerSec),
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+        val cancelIntent = Intent(this, FileOperationService::class.java).setAction(ACTION_CANCEL)
+        val cancelPending = PendingIntent.getService(
+            this,
+            REQUEST_CANCEL,
+            cancelIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(running?.title ?: "LiquidFiles")
+            .setContentText(text)
+            .setProgress(10_000, ((running?.progress ?: 0f).coerceIn(0f, 1f) * 10_000).toInt(), running == null)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Cancelar",
+                cancelPending,
+            )
+            .build()
+    }
+
+    private fun formatSpeed(bytesPerSec: Long): String {
+        val locale = Locale.getDefault()
+        val kb = 1024.0
+        val mb = kb * 1024
+        return when {
+            bytesPerSec <= 0L -> ""
+            bytesPerSec < 1024L -> "$bytesPerSec B/s"
+            bytesPerSec < (1024L * 1024L) -> String.format(locale, "%.1f KB/s", bytesPerSec / kb)
+            else -> String.format(locale, "%.1f MB/s", bytesPerSec / mb)
+        }
+    }
+
+    // ---------------------------------------------------------------- companion
+
+    private class TaskCancelledException : Exception("Tarefa cancelada")
+
+    /** Estado mutável de progresso de UMA execução de tarefa. */
+    private class TaskContext {
+        var bytesProcessed: Long = 0L
+        var speed: Long = 0L
+        var lastPublish: Long = 0L
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "liquidfiles_tasks"
+        private const val NOTIFICATION_ID = 4242
+        private const val REQUEST_CANCEL = 1001
+        private const val CHUNK_BYTES = 64 * 1024
+
+        const val ACTION_CANCEL = "com.dfdx047.liquidfiles.service.FileOperationService.CANCEL"
+
+        /** Inicia o serviço foreground (chame ao enfileirar a primeira tarefa). */
+        fun start(context: Context) {
+            val intent = Intent(context, FileOperationService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+}

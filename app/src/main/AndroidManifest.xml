@@ -63,6 +63,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Etapa 3A: núcleo de tarefas em segundo plano (cópia/movimento/exclusão) -->
+        <service
+            android:name=".service.FileOperationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Shizuku: provider exigido pela biblioteca (User Service) -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

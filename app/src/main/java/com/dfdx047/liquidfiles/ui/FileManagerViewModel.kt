@@ -21,10 +21,8 @@ import com.dfdx047.liquidfiles.data.archive.HatchZipExtractor
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
-import com.dfdx047.liquidfiles.data.backend.BackendTransfer
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
-import com.dfdx047.liquidfiles.data.backend.TransferSource
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.backend.saf.SafRoot
@@ -38,11 +36,14 @@ import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
 import com.dfdx047.liquidfiles.data.mimeForName
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
+import com.dfdx047.liquidfiles.data.tasks.LegacyTaskStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskKind
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
+import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.tasks.TaskState
-import com.dfdx047.liquidfiles.data.tasks.TaskStatus
+import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.data.trash.TrashManager
+import com.dfdx047.liquidfiles.service.FileOperationService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -200,6 +201,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         refreshSafRoots()
         refreshShizuku()
         refreshRootStatus()
+        // Etapa 3: ao concluir qualquer tarefa da fila, recarrega as abas
+        observeTaskQueue()
         // Etapa 2: limpeza automática da lixeira na inicialização
         // (itens mais velhos que trashRetentionDays são removidos).
         viewModelScope.launch(Dispatchers.IO) {
@@ -522,35 +525,61 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun pasteHere() {
         val clipboard = uiState.clipboard ?: return
         val dstTab = activeTab ?: return
-        val dstBackend = router.backendFor(dstTab.mode, dstTab.safRootId)
-        if (dstBackend == null) {
+        val srcPaths = clipboard.sources.map { it.path }
+        if (srcPaths.isEmpty()) {
             uiState = uiState.copy(clipboard = null)
-            showMessage("Backend de destino indisponível")
             return
         }
-        uiState = uiState.copy(clipboard = null, busyMessage = "Transferindo…")
+        // Etapa 3: transferência vai para a fila (FileOperationService) em vez
+        // de bloquear a UI; a conclusão recarrega as abas via observeTaskQueue.
+        val move = clipboard.isMove
+        val type = if (move) TaskType.MOVE else TaskType.COPY
+        val title = transferTitle(move, clipboard.sources.map { it.name })
+        uiState = uiState.copy(clipboard = null)
+        enqueueTransfer(type, title, srcPaths, dstTab.currentPath)
+        showMessage(
+            if (move) "Na fila: mover ${srcPaths.size} " +
+                (if (srcPaths.size == 1) "item" else "itens")
+            else "Na fila: copiar ${srcPaths.size} " +
+                (if (srcPaths.size == 1) "item" else "itens")
+        )
+    }
+
+    // ---------------------------------------------------------------- Etapa 3: fila de tarefas
+
+    /** Enfileira uma transferência e liga o serviço foreground (dataSync). */
+    private fun enqueueTransfer(
+        type: TaskType,
+        title: String,
+        sourcePaths: List<String>,
+        destPath: String,
+    ) {
+        TaskQueueManager.enqueue(type, title, sourcePaths, destPath)
+        FileOperationService.start(getApplication())
+    }
+
+    /** Título amigável da tarefa: "Copiar foto.jpg" ou "Mover 3 itens". */
+    private fun transferTitle(move: Boolean, names: List<String>): String {
+        val verb = if (move) "Mover" else "Copiar"
+        return if (names.size == 1) "$verb ${names.first()}" else "$verb ${names.size} itens"
+    }
+
+    /**
+     * Observa a fila do [TaskQueueManager]: quando alguma tarefa termina
+     * (concluída/falha/cancelada), recarrega todas as abas automaticamente —
+     * com um pequeno atraso para agrupar tarefas que terminam juntas.
+     */
+    private fun observeTaskQueue() {
         viewModelScope.launch {
-            val sources = withContext(Dispatchers.IO) {
-                clipboard.sources.mapNotNull { ps ->
-                    val b = router.backendFor(ps.mode, ps.safRootId)
-                    b?.let { TransferSource(it, ps.path, ps.name, ps.isDirectory) }
+            val announced = mutableSetOf<String>()
+            TaskQueueManager.tasks.collect { list ->
+                val finished = list.filter { it.status.isTerminal && it.id !in announced }
+                if (finished.isNotEmpty()) {
+                    announced.addAll(finished.map { it.id })
+                    delay(400)
+                    reloadAllTabs()
                 }
             }
-            val done = withContext(Dispatchers.IO) {
-                BackendTransfer.transferToDir(
-                    sources, dstBackend, dstTab.currentPath, clipboard.isMove
-                )
-            }
-            dstBackend.close()
-            val verb = if (clipboard.isMove) "movido(s)" else "copiado(s)"
-            uiState = uiState.copy(
-                busyMessage = null,
-                message = if (done > 0) "$done ${if (done == 1) "item" else "itens"} $verb" else "Nada foi transferido",
-            )
-            // Recarrega a aba de destino e as abas de origem afetadas
-            val affected = (clipboard.sources.map { it.tabId } + dstTab.id).distinct()
-            affected.forEach { loadDirectory(it) }
-            refreshStorage()
         }
     }
 
@@ -570,8 +599,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Copia/move [entries] DIRETO para o currentPath de outra aba (um único
-     * toque, sem passar pelo clipboard). Recarrega as duas abas afetadas ao
-     * concluir. Requer pelo menos 2 abas abertas.
+     * toque, sem passar pelo clipboard). Etapa 3: vai para a fila do
+     * [TaskQueueManager] — a conclusão recarrega as duas abas via
+     * [observeTaskQueue]. Requer pelo menos 2 abas abertas.
      */
     fun transferEntriesToOtherTab(entries: List<BackendEntry>, move: Boolean) {
         val src = activeTab ?: return
@@ -582,44 +612,17 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val byPath = src.items.associateBy { it.path }
-        val sources = entries.mapNotNull { e ->
-            val entry = byPath[e.path] ?: e
-            PendingSource(src.id, src.mode, src.safRootId, entry.path, entry.name, entry.isDirectory)
+        val resolved = entries.mapNotNull { e -> byPath[e.path] ?: e }
+        if (resolved.isEmpty()) return
+        val type = if (move) TaskType.MOVE else TaskType.COPY
+        val title = transferTitle(move, resolved.map { it.name })
+        updateTab(src.id) {
+            it.copy(selectedPaths = it.selectedPaths - entries.map { e -> e.path }.toSet())
         }
-        val srcTabId = src.id
-        val dstTabId = dst.id
-        uiState = uiState.copy(busyMessage = "Transferindo…")
-        updateTab(srcTabId) { it.copy(selectedPaths = it.selectedPaths - entries.map { e -> e.path }.toSet()) }
-        viewModelScope.launch {
-            val dstTab = findTab(dstTabId)
-            val dstBackend = dstTab?.let { router.backendFor(it.mode, it.safRootId) }
-            if (dstTab == null || dstBackend == null) {
-                uiState = uiState.copy(busyMessage = null)
-                showMessage("Backend de destino indisponível")
-                return@launch
-            }
-            val transferSources = withContext(Dispatchers.IO) {
-                sources.mapNotNull { ps ->
-                    val b = router.backendFor(ps.mode, ps.safRootId)
-                    b?.let { TransferSource(it, ps.path, ps.name, ps.isDirectory) }
-                }
-            }
-            val dstPath = dstTab.currentPath
-            val done = withContext(Dispatchers.IO) {
-                BackendTransfer.transferToDir(transferSources, dstBackend, dstPath, move)
-            }
-            dstBackend.close()
-            val verb = if (move) "movido(s)" else "copiado(s)"
-            uiState = uiState.copy(
-                busyMessage = null,
-                message = if (done > 0) {
-                    "$done ${if (done == 1) "item" else "itens"} $verb para outra aba"
-                } else "Nada foi transferido",
-            )
-            loadDirectory(srcTabId)
-            loadDirectory(dstTabId)
-            refreshStorage()
-        }
+        enqueueTransfer(type, title, resolved.map { it.path }, dst.currentPath)
+        showMessage(
+            if (move) "Na fila: mover para a outra aba" else "Na fila: copiar para a outra aba"
+        )
     }
 
     // ---------------------------------------------------------------- operações de arquivo
@@ -1403,7 +1406,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             while (true) {
                 val st = TaskManager.tasks.value.firstOrNull { it.id == id } ?: break
-                if (st.status != TaskStatus.RUNNING && st.status != TaskStatus.QUEUED) {
+                if (st.status != LegacyTaskStatus.RUNNING && st.status != LegacyTaskStatus.QUEUED) {
                     onFinished(st)
                     break
                 }

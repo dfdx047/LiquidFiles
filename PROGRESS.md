@@ -1,5 +1,13 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — ETAPA 3 CONCLUÍDA: Fila de Tarefas + Foreground Service + Conflitos + SHA-256
+
+- **3A — Núcleo**: `TaskQueueManager` (fila reativa: `TaskType` COPY/MOVE/DELETE/EXTRACT/COMPRESS, `TaskStatus` com pausa/conflito, `ConflictInfo`/`FileTask`, gates via `CompletableDeferred` + decisão "aplicar a todos"); `FileOperationService` (foreground `dataSync`, canal `liquidfiles_tasks`, notificação persistente com progresso/velocidade/arquivo atual + ação "Cancelar"; worker em `Dispatchers.IO` com velocidade B/s, pausa/retomada, cancelamento limpo — remove parcial inacabado — e conflitos REPLACE/SKIP/KEEP_BOTH/MERGE recursivo; `stopSelf` automático quando a fila esvazia).
+- **3B — UI**: `TasksScreen` (overlay Liquid Glass: "Em andamento/Na fila" + "Histórico", cards com barra de progresso/percentual/velocidade/status, Pausar/Retomar/Cancelar e "Limpar concluídas"); `ConflictDialog` (comparação Origem × Destino com nome/tamanho/data, 4 decisões — Mesclar só para pastas — e checkbox "Aplicar a todos os próximos conflitos desta tarefa"); `DetailsDialog` evoluído: pasta → tamanho total + contagem de arquivos/subpastas recursiva em IO com loading; arquivo → seção SHA-256 (blocos de 64 KB em IO com progresso) + "Copiar hash" para o clipboard.
+- **Wiring final**: `pasteHere`/`transferEntriesToOtherTab` agora enfileiram no `TaskQueueManager` + `FileOperationService.start` (POST_NOTIFICATIONS reaproveitado no `MainActivity`); `observeTaskQueue()` chama `reloadAllTabs()` automaticamente quando uma tarefa termina; pílula clicável de tarefas na top bar do `FilesScreen` (`onOpenTasks`); overlay `TasksScreen` + `ConflictDialog` global (coletando `activeConflict`) no `LiquidRoot`; `TaskStatus` legado da Fase 2 renomeado para `LegacyTaskStatus` (colisão de pacote com o novo).
+- Build JDK 17 (`--no-daemon`) `:app:assembleDebug` → **BUILD SUCCESSFUL** (corrigido import de `ConflictResolution` no serviço).
+- Etapa 4 (miniaturas/rotas tipadas): ainda não iniciada.
+
 ## 2026-12-06 — ETAPAS 1+2 CONCLUÍDAS: Lixeira Inteligente + Navegador multi-abas (wiring final)
 
 - **Etapa 1 — Lixeira**: `TrashManager` (pasta oculta `.LiquidTrash` + índice JSON serializado): mover para a lixeira, restaurar ao caminho original (sufixo " (1)" anti-colisão via backend de origem), excluir permanente, esvaziar e limpeza automática na inicialização por `trashRetentionDays` (1–365, padrão 30); `deleteEntries` usa a lixeira com fallback de exclusão permanente.
