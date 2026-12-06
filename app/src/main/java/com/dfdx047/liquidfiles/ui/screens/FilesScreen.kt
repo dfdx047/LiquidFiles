@@ -81,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -90,10 +91,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.dfdx047.liquidfiles.data.StoragePermission
+import com.dfdx047.liquidfiles.data.archive.ArchiveFormats
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
+import com.dfdx047.liquidfiles.data.installer.InstallMode
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.SortBy
@@ -105,12 +108,18 @@ import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.dialogs.ArchiveAction
+import com.dfdx047.liquidfiles.ui.dialogs.ArchiveActionsSheet
+import com.dfdx047.liquidfiles.ui.dialogs.CompressDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFolderDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DeleteDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
+import com.dfdx047.liquidfiles.ui.dialogs.ExtractTargetDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
+import com.dfdx047.liquidfiles.ui.dialogs.InPlaceConfirmDialog
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
+import com.dfdx047.liquidfiles.ui.dialogs.TestResultDialog
 import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
@@ -127,10 +136,16 @@ private sealed interface FilesDialog {
 fun FilesScreen(
     viewModel: FileManagerViewModel,
     onPermissionRevoked: () -> Unit,
+    onOpenApps: () -> Unit,
 ) {
     val context = LocalContext.current
     val ui = viewModel.uiState
     var dialog by remember { mutableStateOf<FilesDialog?>(null) }
+
+    // Fase 2: menu rápido de arquivos compactados + diálogos
+    var archiveMenuEntry by remember { mutableStateOf<BackendEntry?>(null) }
+    var compressDialogOpen by remember { mutableStateOf(false) }
+    var extractTargetEntry by remember { mutableStateOf<BackendEntry?>(null) }
 
     // Revogação de permissão detectada ao voltar do sistema
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -216,6 +231,24 @@ fun FilesScreen(
                 onToggleHidden = { viewModel.toggleHidden() },
             )
 
+            // Fase 2: seleção turbinada (tudo / inverter / intervalo)
+            if (tab?.selectionActive == true) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GlassChip(text = "Selecionar tudo", onClick = { viewModel.selectAllFiles() })
+                    GlassChip(text = "Inverter seleção", onClick = { viewModel.invertSelection() })
+                    GlassChip(
+                        text = "Selecionar intervalo",
+                        onClick = { viewModel.selectRange() },
+                        enabled = (tab.selection.size >= 2),
+                    )
+                }
+            }
+
             if (tab != null && tab.mode != BackendMode.SAF) {
                 ShortcutRow(
                     currentPath = tab.currentPath,
@@ -228,9 +261,13 @@ fun FilesScreen(
                 selection = tab?.selection ?: emptySet(),
                 query = tab?.query ?: "",
                 loading = tab?.loading ?: false,
+                iconLoader = { viewModel.apkIconFor(it) },
                 onItemClick = { entry ->
                     if (tab?.selectionActive == true) {
                         viewModel.toggleSelection(entry.path)
+                    } else if (ArchiveFormats.isSupported(entry.name)) {
+                        // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
+                        archiveMenuEntry = entry
                     } else {
                         viewModel.openEntry(entry)
                     }
@@ -332,6 +369,27 @@ fun FilesScreen(
                             onClick = { viewModel.beginTransfer(move = true) },
                             size = 40.dp,
                         )
+                        GlassIconButton(
+                            icon = Icons.Rounded.FolderZip,
+                            contentDescription = "Compactar",
+                            onClick = { compressDialogOpen = true },
+                            size = 40.dp,
+                        )
+                        if (selectedEntries.any { isPackageName(it.name) }) {
+                            GlassIconButton(
+                                icon = Icons.Rounded.Android,
+                                contentDescription = "Instalar selecionados",
+                                onClick = {
+                                    viewModel.installPackages(
+                                        selectedEntries.filter { isPackageName(it.name) },
+                                        InstallMode.AUTO,
+                                    )
+                                    viewModel.clearSelection()
+                                },
+                                size = 40.dp,
+                                tint = Color(0xFF4ADE80),
+                            )
+                        }
                         if (selectedEntries.size == 1) {
                             GlassIconButton(
                                 icon = Icons.Rounded.Edit,
@@ -377,6 +435,86 @@ fun FilesScreen(
             ui = ui,
             viewModel = viewModel,
             onMountSaf = { safLauncher.launch(null) },
+            onOpenApps = onOpenApps,
+        )
+    }
+
+    // ------------------------------------------------------------ diálogos Fase 2
+
+    archiveMenuEntry?.let { entry ->
+        val isZip = entry.name.lowercase().endsWith(".zip")
+        ArchiveActionsSheet(
+            fileName = entry.name,
+            isZip = isZip,
+            isPackage = isPackageName(entry.name),
+            canInstallSilent = viewModel.canInstallSilent(),
+            onAction = { action ->
+                when (action) {
+                    ArchiveAction.Browse -> viewModel.openArchiveBrowser(entry)
+                    ArchiveAction.ExtractHere -> viewModel.extractHere(entry)
+                    ArchiveAction.ExtractToFolder -> viewModel.extractToFolder(entry)
+                    ArchiveAction.ExtractTo -> extractTargetEntry = entry
+                    ArchiveAction.ExtractInPlace -> viewModel.prepareInPlace(entry)
+                    ArchiveAction.TestIntegrity -> viewModel.testArchive(entry)
+                    ArchiveAction.Install -> viewModel.installPackages(listOf(entry), InstallMode.AUTO)
+                    ArchiveAction.InstallSilent -> viewModel.installPackages(listOf(entry), InstallMode.SILENT)
+                }
+            },
+            onDismiss = { archiveMenuEntry = null },
+        )
+    }
+
+    extractTargetEntry?.let { entry ->
+        ExtractTargetDialog(
+            defaultPath = tab?.currentPath ?: "/storage/emulated/0",
+            onDismiss = { extractTargetEntry = null },
+            onConfirm = { path ->
+                extractTargetEntry = null
+                viewModel.extractToPath(entry, path)
+            },
+        )
+    }
+
+    ui.inPlace?.let { ip ->
+        InPlaceConfirmDialog(
+            fileName = ip.entry.name,
+            requiredBytes = ip.requiredBytes,
+            freeBytes = ip.freeBytes,
+            onDismiss = { viewModel.cancelInPlaceDialog() },
+            onConfirm = { viewModel.confirmInPlace() },
+        )
+    }
+
+    ui.testResult?.let { tr ->
+        TestResultDialog(
+            result = tr.result,
+            fileName = tr.entry.name,
+            onDismiss = { viewModel.clearTestResult() },
+        )
+    }
+
+    ui.archiveBrowser?.let { browser ->
+        ArchiveBrowserSheet(
+            state = browser,
+            onEnter = { dir -> viewModel.archiveBrowseTo(dir) },
+            onJumpTo = { dir -> viewModel.archiveBrowseTo(dir) },
+            onToggle = { name -> viewModel.toggleArchiveEntry(name) },
+            onExtractSelected = { viewModel.extractBrowserSelection() },
+            onExtractAll = { viewModel.extractBrowserAll() },
+            onDismiss = { viewModel.closeArchiveBrowser() },
+        )
+    }
+
+    if (compressDialogOpen) {
+        CompressDialog(
+            itemCount = selectedEntries.size,
+            defaultName = defaultArchiveName(selectedEntries, tab?.currentPath ?: ""),
+            onDismiss = { compressDialogOpen = false },
+            onConfirm = { name, format, level, password ->
+                compressDialogOpen = false
+                viewModel.compressEntries(selectedEntries, format, level, password, name)
+                viewModel.clearSelection()
+            },
         )
     }
 
@@ -768,6 +906,7 @@ private fun FileList(
     selection: Set<String>,
     query: String,
     loading: Boolean,
+    iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onItemClick: (BackendEntry) -> Unit,
     onItemLongClick: (BackendEntry) -> Unit,
 ) {
@@ -818,6 +957,7 @@ private fun FileList(
                 FileRow(
                     entry = entry,
                     selected = entry.path in selection,
+                    iconLoader = iconLoader,
                     onTap = { onItemClick(entry) },
                     onLongPress = { onItemLongClick(entry) },
                 )
@@ -830,10 +970,22 @@ private fun FileList(
 private fun FileRow(
     entry: BackendEntry,
     selected: Boolean,
+    iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val iconColor = kindColor(entry.kind)
+    // Fase 2: ícone real de APK/XAPK carregado de forma assíncrona (com cache)
+    val apkIcon by androidx.compose.runtime.produceState<android.graphics.drawable.Drawable?>(
+        initialValue = null,
+        entry.path,
+    ) {
+        value = if (entry.kind == com.dfdx047.liquidfiles.data.FileKind.APK) {
+            runCatching { iconLoader(entry) }.getOrNull()
+        } else {
+            null
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -862,12 +1014,22 @@ private fun FileRow(
                 .border(1.dp, iconColor.copy(alpha = 0.3f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = kindIcon(entry.kind),
-                contentDescription = null,
-                tint = iconColor,
-                modifier = Modifier.size(21.dp),
-            )
+            if (apkIcon != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = apkIcon!!.toImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(7.dp)),
+                )
+            } else {
+                Icon(
+                    imageVector = kindIcon(entry.kind),
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
         }
         Column(
             modifier = Modifier
@@ -981,4 +1143,36 @@ private fun BusyOverlay(text: String) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------- Fase 2: helpers
+
+private val PACKAGE_EXTENSIONS = setOf("apk", "xapk", "apks", "apkm")
+
+/** true para .apk/.xapk/.apks/.apkm (oferece instalação no menu rápido e na seleção). */
+private fun isPackageName(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext in PACKAGE_EXTENSIONS
+}
+
+/** Nome padrão sugerido no diálogo de Compactar. */
+private fun defaultArchiveName(entries: List<BackendEntry>, currentPath: String): String {
+    if (entries.size == 1) {
+        val base = entries.first().name.substringBeforeLast('.')
+        if (base.isNotBlank()) return base
+    }
+    val folder = currentPath.trimEnd('/').substringAfterLast('/').ifBlank { "Arquivo" }
+    val stamp = java.text.SimpleDateFormat("dd-MM_HHmm", java.util.Locale.getDefault())
+        .format(java.util.Date())
+    return "${folder}_$stamp"
+}
+/** Drawable → ImageBitmap para exibição via Image. */
+private fun android.graphics.drawable.Drawable.toImageBitmap(): androidx.compose.ui.graphics.ImageBitmap {
+    val w = intrinsicWidth.coerceAtLeast(1)
+    val h = intrinsicHeight.coerceAtLeast(1)
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    setBounds(0, 0, w, h)
+    draw(canvas)
+    return bmp.asImageBitmap()
 }

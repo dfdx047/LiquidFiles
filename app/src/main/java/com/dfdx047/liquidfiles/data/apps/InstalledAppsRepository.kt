@@ -1,0 +1,214 @@
+package com.dfdx047.liquidfiles.data.apps
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.util.LruCache
+import com.dfdx047.liquidfiles.data.backend.root.RootShell
+import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import net.lingala.zip4j.ZipFile as Zip4jFile
+import net.lingala.zip4j.model.enums.CompressionLevel
+import org.json.JSONObject
+import java.io.File
+
+enum class AppFilter(val label: String) { USER("Usuário"), SYSTEM("Sistema"), ALL("Todos") }
+
+data class InstalledApp(
+    val packageName: String,
+    val label: String,
+    val versionName: String,
+    val isSystem: Boolean,
+    val sizeBytes: Long,
+    val splitCount: Int,
+)
+
+/**
+ * Repositório de apps instalados: listagem com filtro/busca, backup de APK
+ * (ou .apks completo para apps split) em /storage/emulated/0/LiquidFiles/Backups/,
+ * desinstalação e limpeza de cache.
+ */
+object InstalledAppsRepository {
+
+    val BACKUP_DIR = "/storage/emulated/0/LiquidFiles/Backups"
+
+    private val iconCache = LruCache<String, Drawable>(128)
+
+    // ------------------------------------------------------------ listagem
+
+    suspend fun listApps(context: Context, filter: AppFilter, query: String): List<InstalledApp> =
+        withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val q = query.trim().lowercase()
+            pm.getInstalledApplications(0)
+                .map { ai ->
+                    val app = InstalledApp(
+                        packageName = ai.packageName,
+                        label = pm.getApplicationLabel(ai).toString(),
+                        versionName = runCatching {
+                            pm.getPackageInfo(ai.packageName, 0).versionName ?: "?"
+                        }.getOrDefault("?"),
+                        isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
+                        sizeBytes = apkSize(ai),
+                        splitCount = splitDirs(ai).size,
+                    )
+                    app
+                }
+                .filter { app ->
+                    when (filter) {
+                        AppFilter.USER -> !app.isSystem
+                        AppFilter.SYSTEM -> app.isSystem
+                        AppFilter.ALL -> true
+                    } && (q.isEmpty() ||
+                        app.label.lowercase().contains(q) ||
+                        app.packageName.lowercase().contains(q))
+                }
+                .sortedBy { it.label.lowercase() }
+        }
+
+    @Suppress("DEPRECATION")
+    private fun splitDirs(ai: ApplicationInfo): List<String> =
+        ai.splitSourceDirs?.toList() ?: emptyList()
+
+    @Suppress("DEPRECATION")
+    private fun apkSize(ai: ApplicationInfo): Long {
+        var total = runCatching { File(ai.sourceDir).length() }.getOrDefault(0L)
+        for (split in splitDirs(ai)) total += runCatching { File(split).length() }.getOrDefault(0L)
+        return total
+    }
+
+    fun iconFor(context: Context, packageName: String): Drawable? {
+        iconCache.get(packageName)?.let { return it }
+        val d = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+        if (d != null) iconCache.put(packageName, d)
+        return d
+    }
+
+    // ------------------------------------------------------------ backup de APK
+
+    /**
+     * Salva o APK (ou um .apks completo com todos os splits + manifest.json)
+     * em [BACKUP_DIR]. Retorna o caminho final ou null em falha.
+     */
+    suspend fun backupApk(context: Context, packageName: String, onItem: (String) -> Unit = {}): String? =
+        withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val ai = runCatching {
+                pm.getApplicationInfo(packageName, 0)
+            }.getOrNull() ?: return@withContext null
+
+            val dir = File(BACKUP_DIR).apply { mkdirs() }
+            val version = runCatching { pm.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "1"
+            val safeVersion = version.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val splits = splitDirs(ai).toMutableList()
+            if (File(ai.sourceDir).isFile) splits.add(0, ai.sourceDir)
+
+            if (splits.size <= 1) {
+                // APK único: cópia direta
+                val src = File(splits.firstOrNull() ?: ai.sourceDir)
+                val dest = uniqueFile(dir, "${ai.packageName}_v${safeVersion}.apk")
+                onItem("Copiando ${src.name}…")
+                return@withContext runCatching {
+                    src.inputStream().use { i -> dest.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+                    dest.absolutePath
+                }.getOrNull()
+            }
+
+            // App split: gera .apks completo (splits + manifest.json)
+            val dest = uniqueFile(dir, "${ai.packageName}_v${safeVersion}.apks")
+            onItem("Gerando .apks com ${splits.size} splits…")
+            return@withContext runCatching {
+                val zf = Zip4jFile(dest)
+                val manifest = JSONObject().apply {
+                    put("package_name", ai.packageName)
+                    put("name", ai.packageName)
+                    put("version_name", version)
+                    put("split_apks", JSONObject().apply {
+                        splits.forEachIndexed { index, path ->
+                            val name = File(path).name
+                            if (index == 0) put("base", name) else put(name.substringBeforeLast('.'), name)
+                        }
+                    })
+                    put("installed", 1)
+                }
+                val tmpManifest = File(context.cacheDir, "apks_manifest_${System.currentTimeMillis()}.json")
+                tmpManifest.writeText(manifest.toString())
+                try {
+                    zf.addFile(tmpManifest, net.lingala.zip4j.model.ZipParameters().apply {
+                        compressionLevel = CompressionLevel.MAXIMUM
+                    })
+                } finally {
+                    runCatching { tmpManifest.delete() }
+                }
+                splits.forEachIndexed { index, path ->
+                    val f = File(path)
+                    if (!f.isFile) return@forEachIndexed
+                    onItem("Adicionando ${f.name}…")
+                    val params = net.lingala.zip4j.model.ZipParameters().apply {
+                        compressionLevel = CompressionLevel.MAXIMUM
+                    }
+                    // renomeia o split para a convenção base/split_* (o zip4j usa o
+                    // nome do arquivo como nome da entrada: copia quando for preciso)
+                    val entryName = if (index == 0 && splits.size > 1) "base.apk" else f.name
+                    if (f.name == entryName) {
+                        zf.addFile(f, params)
+                    } else {
+                        val renamed = File(context.cacheDir, "apks_${System.currentTimeMillis()}_$entryName")
+                        runCatching {
+                            f.inputStream().use { i -> renamed.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+                            zf.addFile(renamed, params)
+                        }
+                        runCatching { renamed.delete() }
+                    }
+                }
+                dest.absolutePath
+            }.getOrNull()
+        }
+
+    private fun uniqueFile(dir: File, name: String): File {
+        var f = File(dir, name)
+        var i = 1
+        while (f.exists()) {
+            val dot = name.lastIndexOf('.')
+            f = File(dir, if (dot > 0) "${name.substring(0, dot)} ($i)${name.substring(dot)}" else "$name ($i)")
+            i++
+        }
+        return f
+    }
+
+    // ------------------------------------------------------------ desinstalar / cache
+
+    /**
+     * Desinstala: silencioso via Root/Shizuku quando disponível; senão abre a
+     * UI padrão de desinstalação do sistema.
+     */
+    suspend fun uninstall(context: Context, packageName: String): Boolean = withContext(Dispatchers.IO) {
+        if (PackageInstallManager.uninstallSilent(packageName)) return@withContext true
+        // Fallback: Intent padrão (abre confirmação do sistema)
+        runCatching {
+            val intent = Intent(Intent.ACTION_DELETE).apply {
+                data = android.net.Uri.parse("package:$packageName")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Limpa cache via Root/Shizuku; false se nenhum privilégio ativo. */
+    suspend fun clearCache(packageName: String): Boolean =
+        PackageInstallManager.clearCacheSilent(packageName)
+
+    /** Abre os detalhes do app na tela de Info do sistema. */
+    fun openAppDetails(context: Context, packageName: String) {
+        val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.parse("package:$packageName")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        runCatching { context.startActivity(intent) }
+    }
+}

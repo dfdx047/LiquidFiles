@@ -10,6 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.dfdx047.liquidfiles.data.archive.ArchiveEntry
+import com.dfdx047.liquidfiles.data.archive.ArchiveEngine
+import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
+import com.dfdx047.liquidfiles.data.archive.ArchiveFormats
+import com.dfdx047.liquidfiles.data.archive.ArchiveTestResult
+import com.dfdx047.liquidfiles.data.archive.CompressLevel
+import com.dfdx047.liquidfiles.data.archive.CompressSource
+import com.dfdx047.liquidfiles.data.archive.HatchZipExtractor
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
@@ -23,6 +31,13 @@ import com.dfdx047.liquidfiles.data.backend.saf.SafStore
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuState
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
+import com.dfdx047.liquidfiles.data.installer.ApkIconLoader
+import com.dfdx047.liquidfiles.data.installer.InstallMode
+import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
+import com.dfdx047.liquidfiles.data.tasks.TaskKind
+import com.dfdx047.liquidfiles.data.tasks.TaskManager
+import com.dfdx047.liquidfiles.data.tasks.TaskState
+import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -77,6 +92,34 @@ data class RootUiState(
     val sheetOpen: Boolean = false,
     val busyMessage: String? = null,
     val message: String? = null,
+    // Fase 2
+    val archiveBrowser: ArchiveBrowserUi? = null,
+    val inPlace: InPlaceUi? = null,
+    val testResult: TestResultUi? = null,
+)
+
+/** Estado do navegador interno de arquivos compactados ("Exibir"). */
+data class ArchiveBrowserUi(
+    val entry: BackendEntry,
+    val format: ArchiveFormat,
+    val entries: List<ArchiveEntry> = emptyList(),
+    val currentDir: String = "",
+    val selection: Set<String> = emptySet(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+/** Confirmação do modo In-Place (HatchZip) com espaço necessário × livre. */
+data class InPlaceUi(
+    val entry: BackendEntry,
+    val requiredBytes: Long,
+    val freeBytes: Long,
+)
+
+/** Resultado do teste de integridade de um arquivo compactado. */
+data class TestResultUi(
+    val entry: BackendEntry,
+    val result: ArchiveTestResult,
 )
 
 class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -563,6 +606,373 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMessage() {
         uiState = uiState.copy(message = null)
+    }
+
+    // ---------------------------------------------------------------- Fase 2: seleção turbinada
+
+    fun selectAllFiles() {
+        val tab = activeTab ?: return
+        updateTab(tab.id) { it.copy(selection = it.items.map { e -> e.path }.toSet()) }
+    }
+
+    fun invertSelection() {
+        val tab = activeTab ?: return
+        updateTab(tab.id) { it.copy(selection = it.items.map { e -> e.path }.toSet() - it.selection) }
+    }
+
+    /** Seleciona o intervalo entre o primeiro e o último item marcados (na ordem da lista). */
+    fun selectRange() {
+        val tab = activeTab ?: return
+        if (tab.selection.size < 2) return
+        val indices = tab.items.mapIndexedNotNull { i, e -> if (e.path in tab.selection) i else null }
+        val min = indices.min()
+        val max = indices.max()
+        val range = tab.items.subList(min, max + 1).map { it.path }.toSet()
+        updateTab(tab.id) { it.copy(selection = range) }
+    }
+
+    // ---------------------------------------------------------------- Fase 2: arquivos compactados
+
+    /** true quando há Root/Shizuku pronto para instalação silenciosa. */
+    fun canInstallSilent(): Boolean = ShizukuManager.isReady()
+
+    /** Ícone real de um APK/XAPK da listagem (assíncrono, com cache em memória). */
+    suspend fun apkIconFor(entry: BackendEntry): android.graphics.drawable.Drawable? {
+        if (entry.isDirectory) return null
+        val tab = activeTab ?: return null
+        val backend = router.backendFor(tab.mode, tab.safRootId) ?: return null
+        return try {
+            ApkIconLoader.iconForEntry(context, backend, entry.path)
+        } finally {
+            backend.close()
+        }
+    }
+
+    /** Abre o arquivo compactado como pasta (navegador interno "Exibir"). */
+    fun openArchiveBrowser(entry: BackendEntry) {
+        val tab = activeTab ?: return
+        val format = ArchiveFormats.detect(entry.name) ?: return
+        uiState = uiState.copy(archiveBrowser = ArchiveBrowserUi(entry, format, loading = true))
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) {
+            uiState = uiState.copy(archiveBrowser = uiState.archiveBrowser?.copy(loading = false, error = "Backend indisponível"))
+            return
+        }
+        viewModelScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching { ArchiveEngine.resolveToLocal(context, backend, entry.path) }.getOrNull()
+            }
+            if (resolved == null) {
+                backend.close()
+                uiState = uiState.copy(
+                    archiveBrowser = uiState.archiveBrowser?.copy(loading = false, error = "Não foi possível ler o arquivo"),
+                )
+                return@launch
+            }
+            val entries = withContext(Dispatchers.IO) {
+                runCatching { ArchiveEngine.listEntries(resolved, format, null) }.getOrNull()
+            }
+            resolved.release()
+            backend.close()
+            uiState = uiState.copy(
+                archiveBrowser = if (entries != null) {
+                    ArchiveBrowserUi(entry, format, entries = entries)
+                } else {
+                    uiState.archiveBrowser?.copy(loading = false, error = "Arquivo corrompido ou com senha")
+                },
+            )
+        }
+    }
+
+    fun archiveBrowseTo(dir: String) {
+        val state = uiState.archiveBrowser ?: return
+        uiState = uiState.copy(archiveBrowser = state.copy(currentDir = dir, selection = emptySet()))
+    }
+
+    fun toggleArchiveEntry(name: String) {
+        val state = uiState.archiveBrowser ?: return
+        val sel = if (name in state.selection) state.selection - name else state.selection + name
+        uiState = uiState.copy(archiveBrowser = state.copy(selection = sel))
+    }
+
+    fun closeArchiveBrowser() {
+        uiState = uiState.copy(archiveBrowser = null)
+    }
+
+    /** Extrai do navegador: seleção atual (ou tudo) para a pasta atual da aba. */
+    fun extractBrowserSelection() {
+        val state = uiState.archiveBrowser ?: return
+        val tab = activeTab ?: return
+        if (state.selection.isEmpty()) return
+        extractTask(state.entry, tab.currentPath, state.selection)
+    }
+
+    fun extractBrowserAll() {
+        val state = uiState.archiveBrowser ?: return
+        val tab = activeTab ?: return
+        extractTask(state.entry, tab.currentPath, null)
+    }
+
+    fun extractHere(entry: BackendEntry) {
+        val tab = activeTab ?: return
+        extractTask(entry, tab.currentPath, null)
+    }
+
+    /** "Extrair para <nome_da_pasta>/": cria pasta com o nome do arquivo ao lado dele. */
+    fun extractToFolder(entry: BackendEntry) {
+        val tab = activeTab ?: return
+        val folderName = entry.name.substringBeforeLast('.').ifBlank { entry.name }
+        extractTask(entry, joinPath(tab.currentPath, folderName), null)
+    }
+
+    /** "Extrair para…": destino escolhido pelo usuário. */
+    fun extractToPath(entry: BackendEntry, path: String) {
+        extractTask(entry, path, null)
+    }
+
+    private fun extractTask(entry: BackendEntry, destDir: String, selectedNames: Set<String>?, title: String? = null) {
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        val format = ArchiveFormats.detect(entry.name)
+        if (format == null) { showMessage("Formato não suportado"); return }
+        val tabId = tab.id
+        val id = TaskManager.submit(
+            kind = TaskKind.EXTRACT,
+            title = title ?: if (selectedNames == null) "Extrair ${entry.name}" else "Extrair ${selectedNames.size} item(ns) de ${entry.name}",
+            detail = destDir,
+        ) {
+            val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
+            try {
+                ArchiveEngine.extract(
+                    resolved = resolved,
+                    format = format,
+                    backend = backend,
+                    destDir = destDir,
+                    selectedNames = selectedNames,
+                    password = null,
+                    report = { d, t, cur -> report(d, t, cur) },
+                    isCancelled = { cancelled },
+                )
+            } finally {
+                resolved.release()
+            }
+        }
+        watchTask(id) {
+            loadDirectory(tabId)
+            refreshStorage()
+        }
+    }
+
+    /** Prepara o modo In-Place: calcula espaço necessário × livre e abre a confirmação. */
+    fun prepareInPlace(entry: BackendEntry) {
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        viewModelScope.launch {
+            uiState = uiState.copy(busyMessage = "Analisando ZIP…")
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching { ArchiveEngine.resolveToLocal(context, backend, entry.path) }.getOrNull()
+            }
+            if (resolved == null) {
+                backend.close()
+                uiState = uiState.copy(busyMessage = null)
+                showMessage("Não foi possível ler o arquivo")
+                return@launch
+            }
+            val required = withContext(Dispatchers.IO) { HatchZipExtractor.requiredBytes(resolved) }
+            resolved.release()
+            backend.close()
+            val free = HatchZipExtractor.freeSpaceAt(tab.currentPath)
+            uiState = uiState.copy(busyMessage = null, inPlace = InPlaceUi(entry, required, free))
+        }
+    }
+
+    fun cancelInPlaceDialog() {
+        uiState = uiState.copy(inPlace = null)
+    }
+
+    /** Confirma e roda a extração In-Place (HatchZip) na fila de tarefas. */
+    fun confirmInPlace() {
+        val ui = uiState.inPlace ?: return
+        val tab = activeTab ?: return
+        uiState = uiState.copy(inPlace = null)
+        val entry = ui.entry
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        val destDir = tab.currentPath
+        val tabId = tab.id
+        val id = TaskManager.submit(
+            kind = TaskKind.EXTRACT_IN_PLACE,
+            title = "Extrair In-Place ${entry.name}",
+            detail = destDir,
+        ) {
+            val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
+            if (resolved.isTempCopy) {
+                resolved.release()
+                throw java.io.IOException("Modo In-Place requer o arquivo em acesso local direto")
+            }
+            try {
+                HatchZipExtractor.extractInPlace(
+                    zipFile = resolved.file,
+                    destDir = destDir,
+                    report = { d, t, cur -> report(d, t, cur) },
+                    isCancelled = { cancelled },
+                )
+            } finally {
+                resolved.release()
+            }
+        }
+        watchTask(id) {
+            loadDirectory(tabId)
+            refreshStorage()
+        }
+    }
+
+    /** Testa a integridade (CRC/estrutura) e mostra o resultado em diálogo. */
+    fun testArchive(entry: BackendEntry) {
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        val format = ArchiveFormats.detect(entry.name) ?: run { showMessage("Formato não suportado"); return }
+        val holder = java.util.concurrent.atomic.AtomicReference<ArchiveTestResult?>(null)
+        val id = TaskManager.submit(
+            kind = TaskKind.TEST,
+            title = "Testar ${entry.name}",
+        ) {
+            val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
+            try {
+                holder.set(
+                    ArchiveEngine.testIntegrity(
+                        resolved = resolved,
+                        format = format,
+                        password = null,
+                        report = { d, t, cur -> report(d, t, cur) },
+                        isCancelled = { cancelled },
+                    )
+                )
+            } finally {
+                resolved.release()
+            }
+        }
+        watchTask(id) {
+            val r = holder.get()
+            if (r != null) uiState = uiState.copy(testResult = TestResultUi(entry, r))
+        }
+    }
+
+    fun clearTestResult() {
+        uiState = uiState.copy(testResult = null)
+    }
+
+    /** Compacta a seleção em novo arquivo na pasta atual (fila de tarefas). */
+    fun compressEntries(
+        entries: List<BackendEntry>,
+        format: ArchiveFormat,
+        level: CompressLevel,
+        password: String?,
+        archiveName: String,
+    ) {
+        if (entries.isEmpty()) return
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        val sources = entries.map { CompressSource(backend, it.path, it.name, it.isDirectory, it.size) }
+        val destName = withArchiveExtension(archiveName, format)
+        val destDir = tab.currentPath
+        val tabId = tab.id
+        val id = TaskManager.submit(
+            kind = TaskKind.COMPRESS,
+            title = "Compactar → $destName",
+            detail = "${entries.size} item(ns)",
+        ) {
+            ArchiveEngine.compress(
+                context = context,
+                sources = sources,
+                format = format,
+                level = level,
+                password = password?.toCharArray(),
+                destBackend = backend,
+                destDir = destDir,
+                destName = destName,
+                report = { d, t, cur -> report(d, t, cur) },
+                isCancelled = { cancelled },
+            )
+            Unit
+        }
+        watchTask(id) {
+            loadDirectory(tabId)
+            refreshStorage()
+        }
+    }
+
+    private fun withArchiveExtension(name: String, format: ArchiveFormat): String {
+        val clean = name.trim().ifBlank { "Arquivo" }
+        return if (clean.endsWith(".${format.extension}", ignoreCase = true)) clean
+        else "$clean.${format.extension}"
+    }
+
+    // ---------------------------------------------------------------- Fase 2: instalação de pacotes
+
+    fun installPackages(entries: List<BackendEntry>, mode: InstallMode) {
+        if (entries.isEmpty()) return
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        val items = entries.toList()
+        val outcomes = java.util.concurrent.CopyOnWriteArrayList<com.dfdx047.liquidfiles.data.installer.InstallOutcome>()
+        val id = TaskManager.submit(
+            kind = TaskKind.INSTALL,
+            title = if (items.size == 1) "Instalar ${items.first().name}" else "Instalar ${items.size} pacotes",
+        ) {
+            items.forEachIndexed { index, entry ->
+                ensureNotCancelled()
+                detail(entry.name)
+                val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
+                try {
+                    val outcome = PackageInstallManager.installFile(
+                        context = context,
+                        file = resolved.file,
+                        mode = mode,
+                        onBytes = { d, t, _ ->
+                            val frac = if (t > 0) (d * 100 / t).coerceIn(0, 99) else 0
+                            report(index * 100L + frac, items.size * 100L, entry.name)
+                        },
+                    )
+                    outcomes.add(outcome)
+                } finally {
+                    resolved.release()
+                }
+                report((index + 1) * 100L, items.size * 100L, entry.name)
+            }
+        }
+        watchTask(id) {
+            val failed = outcomes.filter { !it.success }
+            when {
+                outcomes.isEmpty() -> Unit
+                failed.isEmpty() -> showMessage(if (items.size == 1) "Pacote instalado" else "${items.size} pacotes instalados")
+                failed.size == outcomes.size -> {
+                    val first = failed.first()
+                    showMessage(if (first.needsUnknownAppsPermission) "Permita a instalação de apps desconhecidos nas configurações" else "Falha na instalação: ${first.message}")
+                }
+                else -> showMessage("${failed.size} de ${outcomes.size} pacotes falharam")
+            }
+            loadDirectory(tab.id)
+        }
+    }
+
+    /** Aguarda uma tarefa sair da fila e executa [onFinished] (recarregar pasta etc.). */
+    private fun watchTask(id: Long, onFinished: (TaskState) -> Unit) {
+        viewModelScope.launch {
+            while (true) {
+                val st = TaskManager.tasks.value.firstOrNull { it.id == id } ?: break
+                if (st.status != TaskStatus.RUNNING && st.status != TaskStatus.QUEUED) {
+                    onFinished(st)
+                    break
+                }
+                delay(250)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- helpers

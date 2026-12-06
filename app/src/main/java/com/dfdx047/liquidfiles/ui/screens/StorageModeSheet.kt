@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
@@ -67,6 +68,7 @@ fun StorageModeSheet(
     ui: RootUiState,
     viewModel: FileManagerViewModel,
     onMountSaf: () -> Unit,
+    onOpenApps: () -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -192,6 +194,22 @@ fun StorageModeSheet(
             )
 
             Spacer(Modifier.height(20.dp))
+
+            // ---------------------------------------------------- fase 2: apps
+            SectionLabel("APPS")
+
+            StorageRow(
+                icon = Icons.Rounded.Apps,
+                tint = Color(0xFF4ADE80),
+                title = "Apps Instalados",
+                subtitle = "Backup de APK, desinstalar, limpar cache e info",
+                onClick = {
+                    onOpenApps()
+                    viewModel.hideSheet()
+                },
+            )
+
+            Spacer(Modifier.height(16.dp))
 
             // ---------------------------------------------------- privilégios
             SectionLabel("PRIVILÉGIOS — STATUS AO VIVO")

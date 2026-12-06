@@ -1,26 +1,41 @@
 package com.dfdx047.liquidfiles
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
+import com.dfdx047.liquidfiles.data.tasks.TaskManager
+import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
+import com.dfdx047.liquidfiles.ui.components.TaskPanel
+import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
+import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
 
 class MainActivity : ComponentActivity() {
@@ -42,6 +57,26 @@ class MainActivity : ComponentActivity() {
 private fun LiquidRoot() {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(StoragePermission.hasAccess(context)) }
+    // Fase 2: gerenciador de apps (overlay) + painel flutuante de tarefas
+    var showApps by remember { mutableStateOf(false) }
+    val appsViewModel: AppsViewModel = viewModel()
+
+    // Pede POST_NOTIFICATIONS na primeira tarefa (Android 13+) para a fila em segundo plano
+    var notifRequested by remember { mutableStateOf(false) }
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* recusa é tolerada: a fila continua no painel in-app */ }
+    val tasks by TaskManager.tasks.collectAsState()
+    LaunchedEffect(tasks.isNotEmpty()) {
+        if (tasks.isNotEmpty() && !notifRequested &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifRequested = true
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         // Orbes de luz ambiente por trás de todo o conteúdo
@@ -52,9 +87,27 @@ private fun LiquidRoot() {
             FilesScreen(
                 viewModel = viewModel,
                 onPermissionRevoked = { granted = false },
+                onOpenApps = { showApps = true },
             )
         } else {
             WelcomeScreen(onGranted = { granted = true })
+        }
+
+        // Painel flutuante Liquid Glass da fila de tarefas (minimizável em pill)
+        TaskPanel(modifier = Modifier.align(Alignment.BottomEnd))
+
+        // Gerenciador de Apps em overlay de tela cheia
+        if (showApps) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(DeepBackground)
+            ) {
+                AppsScreen(
+                    viewModel = appsViewModel,
+                    onClose = { showApps = false },
+                )
+            }
         }
     }
 }

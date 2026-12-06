@@ -62,5 +62,10 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
+    // Fase 2 — motor de compactação/extração multi-formato (Maven Central)
+    implementation("org.apache.commons:commons-compress:1.27.1")   // 7z, tar, tar.gz, tar.bz2, tar.xz, zip
+    implementation("org.tukaani:xz:1.10")                           // LZMA2/XZ (exigido pelo 7z e tar.xz)
+    implementation("net.lingala.zip4j:zip4j:2.11.5")                // ZIP com senha AES-256
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

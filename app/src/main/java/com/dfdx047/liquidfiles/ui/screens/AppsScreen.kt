@@ -1,0 +1,388 @@
+package com.dfdx047.liquidfiles.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dfdx047.liquidfiles.data.apps.AppFilter
+import com.dfdx047.liquidfiles.data.apps.InstalledApp
+import com.dfdx047.liquidfiles.data.apps.InstalledAppsRepository
+import com.dfdx047.liquidfiles.data.formatSize
+import com.dfdx047.liquidfiles.ui.AppsUiState
+import com.dfdx047.liquidfiles.ui.AppsViewModel
+import com.dfdx047.liquidfiles.ui.components.GlassChip
+import com.dfdx047.liquidfiles.ui.components.GlassIconButton
+import com.dfdx047.liquidfiles.ui.components.GlassPill
+import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
+import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
+import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
+import com.dfdx047.liquidfiles.ui.theme.TextPrimary
+import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+
+/**
+ * Tela "Apps Instalados": lista em vidro com filtro Usuário/Sistema/Todos,
+ * busca instantânea, ícone real, seleção múltipla e ações em lote
+ * (Backup APK, Desinstalar, Limpar cache, Info do sistema).
+ */
+@Composable
+fun AppsScreen(
+    viewModel: AppsViewModel,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val ui = viewModel.uiState
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        // ------------------------------------------------------------ topo
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            GlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Voltar",
+                onClick = onClose,
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .liquidGlass(RoundedCornerShape(50))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = null,
+                        tint = LiquidCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Apps Instalados",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (!ui.selectionMode) {
+                GlassIconButton(
+                    icon = Icons.Rounded.SelectAll,
+                    contentDescription = "Selecionar tudo",
+                    onClick = { viewModel.selectAll() },
+                )
+            }
+        }
+
+        // ------------------------------------------------------------ busca + filtros
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            GlassTextField(
+                value = ui.query,
+                onValueChange = { viewModel.setQuery(it) },
+                placeholder = "Buscar app ou pacote…",
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AppFilter.entries.forEach { filter ->
+                    GlassChip(
+                        text = filter.label,
+                        onClick = { viewModel.setFilter(filter) },
+                        selected = ui.filter == filter,
+                    )
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ lista
+        Box(Modifier.fillMaxSize()) {
+            if (ui.apps.isEmpty() && ui.loading) {
+                Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(color = LiquidCyan)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Carregando apps…", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else if (ui.apps.isEmpty()) {
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    LiquidGlassCard(shape = RoundedCornerShape(24.dp), contentPadding = PaddingValues(28.dp)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.Search, null, tint = TextSecondary, modifier = Modifier.size(36.dp))
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = if (ui.query.isNotEmpty()) "Nenhum resultado para \"${ui.query}\"" else "Nenhum app",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 160.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(ui.apps, key = { it.packageName }) { app ->
+                    AppRow(
+                        app = app,
+                        selected = app.packageName in ui.selection,
+                        onTap = {
+                            if (ui.selectionMode) viewModel.toggleSelection(app.packageName)
+                            else viewModel.openDetails(app.packageName)
+                        },
+                        onLongPress = { viewModel.toggleSelection(app.packageName) },
+                    )
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ barras flutuantes
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 12.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedVisibility(
+                visible = ui.message != null,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+            ) {
+                ui.message?.let { msg ->
+                    GlassPill(
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+                    ) {
+                        Text(msg, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = ui.selectionMode && ui.selection.isNotEmpty(),
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+            ) {
+                GlassPill(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "${ui.selection.size} selecionado(s)",
+                        color = LiquidCyan,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GlassIconButton(
+                            icon = Icons.Rounded.Backup,
+                            contentDescription = "Backup APK",
+                            onClick = { viewModel.backupSelected() },
+                            size = 40.dp,
+                        )
+                        GlassIconButton(
+                            icon = Icons.Rounded.Delete,
+                            contentDescription = "Desinstalar",
+                            onClick = { viewModel.uninstallSelected() },
+                            size = 40.dp,
+                            tint = Color(0xFFFF8A96),
+                        )
+                        if (viewModel.privileged) {
+                            GlassIconButton(
+                                icon = Icons.Rounded.Info,
+                                contentDescription = "Limpar cache",
+                                onClick = { viewModel.clearCacheSelected() },
+                                size = 40.dp,
+                            )
+                        }
+                        if (ui.selection.size == 1) {
+                            GlassIconButton(
+                                icon = Icons.Rounded.Info,
+                                contentDescription = "Info do sistema",
+                                onClick = {
+                                    viewModel.openDetails(ui.selection.first())
+                                    viewModel.clearSelection()
+                                },
+                                size = 40.dp,
+                            )
+                        }
+                        GlassIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Fechar seleção",
+                            onClick = { viewModel.clearSelection() },
+                            size = 40.dp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppRow(
+    app: InstalledApp,
+    selected: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val context = LocalContext.current
+    val icon by produceState<android.graphics.drawable.Drawable?>(initialValue = null, app.packageName) {
+        value = InstalledAppsRepository.iconFor(context, app.packageName)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(LiquidCyan.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
+                        .border(1.dp, LiquidCyan.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .pointerInput(app.packageName) {
+                detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() })
+            }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .background(LiquidCyan.copy(alpha = 0.10f), CircleShape)
+                .border(1.dp, LiquidCyan.copy(alpha = 0.25f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (icon != null) {
+                Image(
+                    bitmap = icon!!.toImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+                )
+            } else {
+                Icon(Icons.Rounded.Android, null, tint = LiquidCyan, modifier = Modifier.size(22.dp))
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        ) {
+            Text(
+                text = app.label,
+                color = TextPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${app.packageName} · v${app.versionName} · ${formatSize(app.sizeBytes)}" +
+                    if (app.splitCount > 0) " · ${app.splitCount + 1} splits" else if (app.isSystem) " · Sistema" else "",
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .background(LiquidCyan, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Check, null, tint = Color(0xFF04222B), modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+/** Drawable → ImageBitmap para exibição via Image. */
+private fun android.graphics.drawable.Drawable.toImageBitmap(): androidx.compose.ui.graphics.ImageBitmap {
+    val w = intrinsicWidth.coerceAtLeast(1)
+    val h = intrinsicHeight.coerceAtLeast(1)
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    setBounds(0, 0, w, h)
+    draw(canvas)
+    return bmp.asImageBitmap()
+}
