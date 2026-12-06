@@ -1,0 +1,366 @@
+package com.dfdx047.liquidfiles.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.root.RootStatus
+import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
+import com.dfdx047.liquidfiles.ui.FileManagerViewModel
+import com.dfdx047.liquidfiles.ui.RootUiState
+import com.dfdx047.liquidfiles.ui.components.GlassButton
+import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
+import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
+import com.dfdx047.liquidfiles.ui.theme.TextPrimary
+import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+
+/**
+ * Gaveta "Armazenamentos & Modos" em vidro fosco: internos, root, Shizuku,
+ * SAF e status ao vivo dos privilégios.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StorageModeSheet(
+    ui: RootUiState,
+    viewModel: FileManagerViewModel,
+    onMountSaf: () -> Unit,
+) {
+    val context = LocalContext.current
+
+    ModalBottomSheet(
+        onDismissRequest = { viewModel.hideSheet() },
+        containerColor = Color(0xF20B1020),
+        scrimColor = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp)
+                    .size(width = 44.dp, height = 5.dp)
+                    .background(Color.White.copy(alpha = 0.25f), CircleShape),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+        ) {
+            Text(
+                text = "Armazenamentos & Modos",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // ---------------------------------------------------- armazenamentos
+            SectionLabel("ARMAZENAMENTOS")
+
+            StorageRow(
+                icon = Icons.Rounded.PhoneAndroid,
+                tint = LiquidCyan,
+                title = "Armazenamento Interno",
+                subtitle = "/storage/emulated/0",
+                onClick = {
+                    val existing = ui.tabs.firstOrNull { it.mode == BackendMode.LOCAL }
+                    if (existing != null) viewModel.switchTab(existing.id)
+                    else viewModel.addTab(BackendMode.LOCAL, null)
+                    viewModel.hideSheet()
+                },
+            )
+
+            StorageRow(
+                icon = Icons.Rounded.Shield,
+                tint = Color(0xFFFBBF24),
+                title = "Raiz do Sistema  /",
+                subtitle = if (ui.rootStatus == RootStatus.ACTIVE) "Root ativo — tocar para abrir"
+                else "Requer root (Magisk / KernelSU / APatch)",
+                onClick = {
+                    viewModel.openRootTab()
+                    viewModel.hideSheet()
+                },
+            )
+
+            StorageRow(
+                icon = Icons.Rounded.Android,
+                tint = LiquidViolet,
+                title = "/Android/data",
+                subtitle = "Shizuku/ADB quando disponível",
+                onClick = {
+                    viewModel.openAndroidPrivilegedTab("data")
+                    viewModel.hideSheet()
+                },
+            )
+
+            StorageRow(
+                icon = Icons.Rounded.Android,
+                tint = LiquidViolet,
+                title = "/Android/obb",
+                subtitle = "Shizuku/ADB quando disponível",
+                onClick = {
+                    viewModel.openAndroidPrivilegedTab("obb")
+                    viewModel.hideSheet()
+                },
+            )
+
+            ui.safRoots.forEach { root ->
+                StorageRow(
+                    icon = Icons.Rounded.Folder,
+                    tint = Color(0xFF60A5FA),
+                    title = root.displayName,
+                    subtitle = "Pasta SAF montada",
+                    onClick = {
+                        val existing = ui.tabs.firstOrNull {
+                            it.mode == BackendMode.SAF && it.safRootId == root.id
+                        }
+                        if (existing != null) viewModel.switchTab(existing.id)
+                        else viewModel.addTab(BackendMode.SAF, root.id, "")
+                        viewModel.hideSheet()
+                    },
+                    trailing = {
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { viewModel.removeSafRoot(root.id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Desmontar",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            GlassButton(
+                text = "Montar pasta SAF",
+                onClick = onMountSaf,
+                icon = Icons.Rounded.Add,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            // ---------------------------------------------------- privilégios
+            SectionLabel("PRIVILÉGIOS — STATUS AO VIVO")
+
+            StatusRow(
+                title = "Root",
+                statusText = when (ui.rootStatus) {
+                    RootStatus.ACTIVE -> "Ativo (uid 0)"
+                    RootStatus.AVAILABLE -> "Disponível — aguardando concessão"
+                    RootStatus.UNAVAILABLE -> "Indisponível"
+                    RootStatus.UNKNOWN -> "Verificando…"
+                },
+                statusColor = when (ui.rootStatus) {
+                    RootStatus.ACTIVE -> Color(0xFF4ADE80)
+                    RootStatus.AVAILABLE -> Color(0xFFFBBF24)
+                    RootStatus.UNAVAILABLE -> Color(0xFFFF6B7A)
+                    RootStatus.UNKNOWN -> TextSecondary
+                },
+                actionText = if (ui.rootStatus == RootStatus.ACTIVE) "Abrir /" else "Ativar root",
+                onAction = { viewModel.openRootTab(); viewModel.hideSheet() },
+            )
+
+            val sz = ui.shizukuState
+            StatusRow(
+                title = "Shizuku / ADB",
+                statusText = when (sz.status) {
+                    ShizukuStatus.CONNECTED ->
+                        if (sz.isRootPrivilege) "Conectado (root)" else "Conectado (ADB · uid 2000)"
+                    ShizukuStatus.NEED_PERMISSION -> "Sem permissão"
+                    ShizukuStatus.NOT_RUNNING -> "Inativo — servidor parado"
+                    ShizukuStatus.NOT_INSTALLED -> "Não instalado"
+                },
+                statusColor = when (sz.status) {
+                    ShizukuStatus.CONNECTED -> Color(0xFF4ADE80)
+                    ShizukuStatus.NEED_PERMISSION -> Color(0xFFFBBF24)
+                    else -> Color(0xFFFF6B7A)
+                },
+                actionText = when (sz.status) {
+                    ShizukuStatus.CONNECTED -> "Verificar"
+                    ShizukuStatus.NEED_PERMISSION -> "Conceder permissão"
+                    ShizukuStatus.NOT_RUNNING -> "Abrir Shizuku"
+                    ShizukuStatus.NOT_INSTALLED -> "Instalar"
+                },
+                onAction = {
+                    when (sz.status) {
+                        ShizukuStatus.CONNECTED -> viewModel.refreshShizuku()
+                        ShizukuStatus.NEED_PERMISSION -> viewModel.requestShizukuPermission()
+                        ShizukuStatus.NOT_RUNNING -> viewModel.openShizukuApp()
+                        ShizukuStatus.NOT_INSTALLED -> openShizukuInstall(context)
+                    }
+                },
+            )
+        }
+    }
+}
+
+private fun openShizukuInstall(context: Context) {
+    val pkg = "moe.shizuku.manager"
+    val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.dev"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(market) }
+        .onFailure { runCatching { context.startActivity(web) } }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = TextSecondary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun StorageRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .liquidGlass(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .background(tint.copy(alpha = 0.14f), CircleShape)
+                .border(1.dp, tint.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        ) {
+            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            Text(
+                subtitle,
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
+        if (trailing != null) {
+            trailing()
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = TextSecondary.copy(alpha = 0.5f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusRow(
+    title: String,
+    statusText: String,
+    statusColor: Color,
+    actionText: String,
+    onAction: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .liquidGlass(RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+        ) {
+            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .background(statusColor, CircleShape),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    statusText,
+                    color = statusColor,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        GlassButton(
+            text = actionText,
+            onClick = onAction,
+        )
+    }
+}

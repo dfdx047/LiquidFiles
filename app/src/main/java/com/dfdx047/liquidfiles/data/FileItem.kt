@@ -7,15 +7,6 @@ import java.util.Locale
 
 enum class FileKind { FOLDER, IMAGE, VIDEO, AUDIO, APK, ARCHIVE, CODE, TEXT, GENERIC }
 
-data class FileItem(
-    val file: File,
-    val name: String,
-    val isDirectory: Boolean,
-    val size: Long,
-    val lastModified: Long,
-    val kind: FileKind,
-)
-
 private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "ico", "avif", "svg")
 private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp", "ts", "flv", "wmv", "mpg", "mpeg")
 private val AUDIO_EXT = setOf("mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff", "mid", "midi", "amr")
@@ -29,9 +20,11 @@ private val CODE_EXT = setOf(
 )
 private val TEXT_EXT = setOf("txt", "md", "log", "csv", "rtf", "ini", "cfg", "diff", "srt")
 
-fun File.kind(): FileKind {
+fun File.kind(): FileKind = kindOfName(name, isDirectory)
+
+fun kindOfName(name: String, isDirectory: Boolean): FileKind {
     if (isDirectory) return FileKind.FOLDER
-    val ext = extension.lowercase(Locale.US)
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
     return when {
         ext in IMAGE_EXT -> FileKind.IMAGE
         ext in VIDEO_EXT -> FileKind.VIDEO
@@ -61,8 +54,10 @@ fun formatSize(bytes: Long): String {
 fun formatDate(timestamp: Long): String =
     SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
 
-fun mimeFor(file: File): String {
-    val ext = file.extension.lowercase(Locale.US)
+fun mimeFor(file: File): String = mimeForName(file.name)
+
+fun mimeForName(name: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
     return when (ext) {
         "apk", "xapk", "apks" -> "application/vnd.android.package-archive"
         "zip" -> "application/zip"

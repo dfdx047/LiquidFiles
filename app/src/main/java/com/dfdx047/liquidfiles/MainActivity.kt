@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dfdx047.liquidfiles.data.StoragePermission
+import com.dfdx047.liquidfiles.data.backend.FileOpener
+import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
@@ -25,6 +27,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Motor unificado: listener do Shizuku + limpeza de cópias de cache > 24h
+        ShizukuManager.init(this)
+        FileOpener.cleanOldCache(this)
         setContent {
             LiquidFilesTheme {
                 LiquidRoot()

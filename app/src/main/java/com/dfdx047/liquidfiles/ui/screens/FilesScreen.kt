@@ -1,6 +1,10 @@
 package com.dfdx047.liquidfiles.ui.screens
 
+import android.content.Intent
+import android.os.Environment
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,13 +38,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
@@ -51,6 +57,8 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.North
@@ -81,15 +89,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.dfdx047.liquidfiles.data.FileItem
-import com.dfdx047.liquidfiles.data.FileKind
 import com.dfdx047.liquidfiles.data.StoragePermission
+import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
-import com.dfdx047.liquidfiles.ui.FilesUiState
-import com.dfdx047.liquidfiles.ui.Shortcut
+import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.SortBy
+import com.dfdx047.liquidfiles.ui.TabState
+import com.dfdx047.liquidfiles.ui.crumbsFor
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
@@ -103,14 +112,15 @@ import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
 import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
+import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
 private sealed interface FilesDialog {
     data object CreateFolder : FilesDialog
-    data class Rename(val item: FileItem) : FilesDialog
-    data class Delete(val items: List<FileItem>) : FilesDialog
-    data class Details(val item: FileItem) : FilesDialog
+    data class Rename(val entry: BackendEntry) : FilesDialog
+    data class Delete(val entries: List<BackendEntry>) : FilesDialog
+    data class Details(val entry: BackendEntry, val supportsMetadata: Boolean) : FilesDialog
 }
 
 @Composable
@@ -119,7 +129,7 @@ fun FilesScreen(
     onPermissionRevoked: () -> Unit,
 ) {
     val context = LocalContext.current
-    val uiState = viewModel.uiState
+    val ui = viewModel.uiState
     var dialog by remember { mutableStateOf<FilesDialog?>(null) }
 
     // Revogação de permissão detectada ao voltar do sistema
@@ -127,46 +137,78 @@ fun FilesScreen(
         if (!StoragePermission.hasAccess(context)) onPermissionRevoked()
     }
 
-    // Botão físico/gesto de voltar
+    // Launcher SAF: montar pasta + persistir permissão
+    val safLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            viewModel.addSafRoot(uri)
+        }
+    }
+
+    val tab = ui.tabs.firstOrNull { it.id == ui.activeTabId }
+    val safRootName = tab?.safRootId?.let { id -> ui.safRoots.firstOrNull { it.id == id }?.displayName }
+
+    // Botão físico/gesto de voltar — respeita a pilha da aba ativa
     BackHandler(
-        enabled = uiState.selectionActive || uiState.pending != null || uiState.canGoBack
+        enabled = (tab?.selectionActive == true) || ui.pending != null || (tab?.canGoBack == true)
     ) {
         when {
-            uiState.selectionActive -> viewModel.clearSelection()
-            uiState.pending != null -> viewModel.cancelPending()
+            tab?.selectionActive == true -> viewModel.clearSelection()
+            ui.pending != null -> viewModel.cancelPending()
             else -> viewModel.goBack()
         }
     }
 
-    val filteredItems = remember(uiState.items, uiState.query) {
-        val q = uiState.query.trim()
-        if (q.isEmpty()) uiState.items
-        else uiState.items.filter { it.name.contains(q, ignoreCase = true) }
+    val filteredItems = remember(tab?.items, tab?.query) {
+        val items = tab?.items ?: emptyList()
+        val q = tab?.query?.trim() ?: ""
+        if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
     }
-    val selectedItems = remember(uiState.items, uiState.selection) {
-        uiState.items.filter { it.file.absolutePath in uiState.selection }
+    val selectedEntries = remember(tab?.items, tab?.selection) {
+        val sel = tab?.selection ?: emptySet()
+        (tab?.items ?: emptyList()).filter { it.path in sel }
     }
+    val supportsMetadata = tab?.mode == BackendMode.ROOT || tab?.mode == BackendMode.SHIZUKU
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             TopBar(
-                uiState = uiState,
+                ui = ui,
+                tab = tab,
+                safRootName = safRootName,
                 onBack = { viewModel.goBack() },
                 onJump = { viewModel.jumpTo(it) },
                 onNewFolder = { dialog = FilesDialog.CreateFolder },
+                onOpenSheet = { viewModel.showSheet() },
             )
 
-            StorageCard(uiState)
+            TabStrip(
+                tabs = ui.tabs,
+                activeId = ui.activeTabId,
+                safRoots = ui.safRoots,
+                onSelect = { viewModel.switchTab(it) },
+                onClose = { viewModel.closeTab(it) },
+                onAdd = { viewModel.addTabSameModeAsActive() },
+            )
+
+            StorageCard(ui)
 
             SearchRow(
-                uiState = uiState,
+                tab = tab,
                 onQueryChange = { viewModel.setQuery(it) },
                 onCycleSort = {
                     viewModel.setSortBy(
-                        when (uiState.sortBy) {
+                        when (tab?.sortBy) {
                             SortBy.NAME -> SortBy.DATE
                             SortBy.DATE -> SortBy.SIZE
-                            SortBy.SIZE -> SortBy.NAME
+                            else -> SortBy.NAME
                         }
                     )
                 },
@@ -174,31 +216,30 @@ fun FilesScreen(
                 onToggleHidden = { viewModel.toggleHidden() },
             )
 
-            ShortcutRow(
-                shortcuts = uiState.shortcuts,
-                currentPath = uiState.currentPath,
-                onClick = { viewModel.navigateTo(it.path) },
-            )
+            if (tab != null && tab.mode != BackendMode.SAF) {
+                ShortcutRow(
+                    currentPath = tab.currentPath,
+                    onClick = { viewModel.openAbsolute(it) },
+                )
+            }
 
             FileList(
                 items = filteredItems,
-                selection = uiState.selection,
-                query = uiState.query,
-                loading = uiState.loading,
-                onItemClick = { item ->
-                    if (uiState.selectionActive) {
-                        viewModel.toggleSelection(item.file.absolutePath)
+                selection = tab?.selection ?: emptySet(),
+                query = tab?.query ?: "",
+                loading = tab?.loading ?: false,
+                onItemClick = { entry ->
+                    if (tab?.selectionActive == true) {
+                        viewModel.toggleSelection(entry.path)
                     } else {
-                        viewModel.openFile(context, item)
+                        viewModel.openEntry(entry)
                     }
                 },
-                onItemLongClick = { item ->
-                    viewModel.toggleSelection(item.file.absolutePath)
-                },
+                onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
             )
         }
 
-        // Barras flutuantes na parte de baixo
+        // ------------------------------------------------------------ barras flutuantes
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -207,11 +248,11 @@ fun FilesScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             AnimatedVisibility(
-                visible = uiState.message != null,
+                visible = ui.message != null,
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it },
             ) {
-                uiState.message?.let { msg ->
+                ui.message?.let { msg ->
                     GlassPill(
                         modifier = Modifier.padding(bottom = 8.dp),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
@@ -226,11 +267,11 @@ fun FilesScreen(
             }
 
             AnimatedVisibility(
-                visible = uiState.pending != null,
+                visible = ui.pending != null,
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it },
             ) {
-                val pending = uiState.pending
+                val pending = ui.pending
                 if (pending != null) {
                     GlassPill(
                         modifier = Modifier.padding(bottom = 8.dp),
@@ -261,7 +302,7 @@ fun FilesScreen(
             }
 
             AnimatedVisibility(
-                visible = uiState.selectionActive,
+                visible = tab?.selectionActive == true,
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it },
             ) {
@@ -269,7 +310,7 @@ fun FilesScreen(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = "${uiState.selection.size} selecionado(s)",
+                        text = "${tab?.selection?.size ?: 0} selecionado(s)",
                         color = LiquidCyan,
                         style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 6.dp),
@@ -291,24 +332,26 @@ fun FilesScreen(
                             onClick = { viewModel.beginTransfer(move = true) },
                             size = 40.dp,
                         )
-                        if (selectedItems.size == 1) {
+                        if (selectedEntries.size == 1) {
                             GlassIconButton(
                                 icon = Icons.Rounded.Edit,
                                 contentDescription = "Renomear",
-                                onClick = { dialog = FilesDialog.Rename(selectedItems.first()) },
+                                onClick = { dialog = FilesDialog.Rename(selectedEntries.first()) },
                                 size = 40.dp,
                             )
                             GlassIconButton(
                                 icon = Icons.Rounded.Info,
                                 contentDescription = "Detalhes",
-                                onClick = { dialog = FilesDialog.Details(selectedItems.first()) },
+                                onClick = {
+                                    dialog = FilesDialog.Details(selectedEntries.first(), supportsMetadata)
+                                },
                                 size = 40.dp,
                             )
                         }
                         GlassIconButton(
                             icon = Icons.Rounded.Delete,
                             contentDescription = "Excluir",
-                            onClick = { dialog = FilesDialog.Delete(selectedItems) },
+                            onClick = { dialog = FilesDialog.Delete(selectedEntries) },
                             size = 40.dp,
                             tint = Color(0xFFFF8A96),
                         )
@@ -323,39 +366,42 @@ fun FilesScreen(
             }
         }
 
-        if (uiState.busy) {
-            BusyOverlay()
+        if (ui.busyMessage != null) {
+            BusyOverlay(ui.busyMessage!!)
         }
     }
 
-    // Diálogos
+    // ------------------------------------------------------------ gaveta de modos
+    if (ui.sheetOpen) {
+        StorageModeSheet(
+            ui = ui,
+            viewModel = viewModel,
+            onMountSaf = { safLauncher.launch(null) },
+        )
+    }
+
+    // ------------------------------------------------------------ diálogos
     when (val d = dialog) {
         FilesDialog.CreateFolder -> CreateFolderDialog(
             onDismiss = { dialog = null },
-            onCreate = {
-                dialog = null
-                viewModel.createFolder(it)
-            },
+            onCreate = { dialog = null; viewModel.createFolder(it) },
         )
         is FilesDialog.Rename -> RenameDialog(
-            item = d.item,
+            entry = d.entry,
             onDismiss = { dialog = null },
-            onRename = { file, newName ->
-                dialog = null
-                viewModel.renameItem(file, newName)
-            },
+            onRename = { entry, newName -> dialog = null; viewModel.renameItem(entry, newName) },
         )
         is FilesDialog.Delete -> DeleteDialog(
-            items = d.items,
+            entries = d.entries,
             onDismiss = { dialog = null },
-            onDelete = { files ->
-                dialog = null
-                viewModel.deleteItems(files)
-            },
+            onDelete = { entries -> dialog = null; viewModel.deleteEntries(entries) },
         )
         is FilesDialog.Details -> DetailsDialog(
-            item = d.item,
+            entry = d.entry,
+            supportsMetadata = d.supportsMetadata,
             onDismiss = { dialog = null },
+            onChmod = { octal -> viewModel.chmodEntry(d.entry, octal) },
+            onChown = { owner, group -> viewModel.chownEntry(d.entry, owner, group) },
         )
         null -> Unit
     }
@@ -365,10 +411,13 @@ fun FilesScreen(
 
 @Composable
 private fun TopBar(
-    uiState: FilesUiState,
+    ui: RootUiState,
+    tab: TabState?,
+    safRootName: String?,
     onBack: () -> Unit,
     onJump: (String) -> Unit,
     onNewFolder: () -> Unit,
+    onOpenSheet: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -381,7 +430,7 @@ private fun TopBar(
             icon = Icons.AutoMirrored.Rounded.ArrowBack,
             contentDescription = "Voltar",
             onClick = onBack,
-            enabled = uiState.canGoBack,
+            enabled = tab?.canGoBack == true,
         )
 
         // Breadcrumb clicável
@@ -396,31 +445,34 @@ private fun TopBar(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                crumbsOf(uiState.currentPath).forEachIndexed { index, (label, path) ->
-                    if (index > 0) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = TextSecondary.copy(alpha = 0.5f),
+                if (tab != null) {
+                    val crumbs = crumbsFor(tab, safRootName)
+                    crumbs.forEachIndexed { index, (label, path) ->
+                        if (index > 0) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = TextSecondary.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .size(16.dp),
+                            )
+                        }
+                        val isLast = index == crumbs.lastIndex
+                        Text(
+                            text = label,
+                            color = if (isLast) TextPrimary else TextSecondary,
+                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
                             modifier = Modifier
-                                .padding(horizontal = 2.dp)
-                                .size(16.dp),
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onJump(path) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                         )
                     }
-                    val isLast = index == crumbsOf(uiState.currentPath).lastIndex
-                    Text(
-                        text = label,
-                        color = if (isLast) TextPrimary else TextSecondary,
-                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                        style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickableNoRipple { onJump(path) }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
                 }
-                if (uiState.loading) {
+                if (tab?.loading == true) {
                     Spacer(Modifier.width(8.dp))
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
@@ -431,35 +483,150 @@ private fun TopBar(
             }
         }
 
+        PrivilegeBadge(tab?.mode)
+
         GlassIconButton(
             icon = Icons.Rounded.CreateNewFolder,
             contentDescription = "Nova pasta",
             onClick = onNewFolder,
         )
+        GlassIconButton(
+            icon = Icons.Rounded.Layers,
+            contentDescription = "Armazenamentos & Modos",
+            onClick = onOpenSheet,
+        )
     }
 }
 
-private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
-    this.clickable(interactionSource = null, indication = null, onClick = onClick)
-
-private fun crumbsOf(path: String): List<Pair<String, String>> {
-    val segments = path.split("/").filter { it.isNotBlank() }
-    if (segments.size >= 3 && segments.take(3) == listOf("storage", "emulated", "0")) {
-        val rootPath = "/" + segments.take(3).joinToString("/")
-        val rest = segments.drop(3).mapIndexed { i, seg ->
-            seg to ("/" + segments.take(4 + i).joinToString("/"))
-        }
-        return listOf("Interno" to rootPath) + rest
+/** Selo sutil de privilégio ativo. */
+@Composable
+private fun PrivilegeBadge(mode: BackendMode?) {
+    val (label, color) = when (mode) {
+        BackendMode.ROOT -> "ROOT" to Color(0xFFFBBF24)
+        BackendMode.SHIZUKU -> "ADB · SHIZUKU" to Color(0xFFA78BFA)
+        BackendMode.SAF -> "SAF" to Color(0xFF60A5FA)
+        else -> return
     }
-    return segments.mapIndexed { i, seg ->
-        seg to ("/" + segments.take(i + 1).joinToString("/"))
+    Row(
+        modifier = Modifier
+            .background(color.copy(alpha = 0.14f), RoundedCornerShape(50))
+            .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .background(color, CircleShape)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            color = color,
+            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------- abas
+
+private fun modeColor(mode: BackendMode): Color = when (mode) {
+    BackendMode.LOCAL -> LiquidCyan
+    BackendMode.ROOT -> Color(0xFFFBBF24)
+    BackendMode.SHIZUKU -> LiquidViolet
+    BackendMode.SAF -> Color(0xFF60A5FA)
+}
+
+private fun tabLabel(tab: TabState, safRootName: String?): String {
+    if (tab.mode == BackendMode.SAF) return safRootName ?: "SAF"
+    val path = tab.currentPath
+    if (path == "/") return "Root /"
+    val last = path.trimEnd('/').substringAfterLast('/')
+    return last.ifBlank { "Início" }
+}
+
+@Composable
+private fun TabStrip(
+    tabs: List<TabState>,
+    activeId: Int,
+    safRoots: List<com.dfdx047.liquidfiles.data.backend.saf.SafRoot>,
+    onSelect: (Int) -> Unit,
+    onClose: (Int) -> Unit,
+    onAdd: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(tabs, key = { it.id }) { tab ->
+                val active = tab.id == activeId
+                val color = modeColor(tab.mode)
+                val safName = tab.safRootId?.let { id -> safRoots.firstOrNull { it.id == id }?.displayName }
+                Row(
+                    modifier = Modifier
+                        .then(
+                            if (active) {
+                                Modifier
+                                    .background(color.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                    .border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(50))
+                            } else {
+                                Modifier.liquidGlass(RoundedCornerShape(50))
+                            }
+                        )
+                        .clickable { onSelect(tab.id) }
+                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = if (tabs.size > 1) 6.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(Modifier.size(7.dp).background(color, CircleShape))
+                    Text(
+                        text = tabLabel(tab, safName),
+                        color = if (active) TextPrimary else TextSecondary,
+                        style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 120.dp),
+                    )
+                    if (tabs.size > 1) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable { onClose(tab.id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Fechar aba",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        GlassIconButton(
+            icon = Icons.Rounded.Add,
+            contentDescription = "Nova aba",
+            onClick = onAdd,
+            size = 38.dp,
+        )
     }
 }
 
 // ---------------------------------------------------------------------- storage
 
 @Composable
-private fun StorageCard(uiState: FilesUiState) {
+private fun StorageCard(ui: RootUiState) {
     LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -482,7 +649,7 @@ private fun StorageCard(uiState: FilesUiState) {
                     style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                 )
                 Spacer(Modifier.weight(1f))
-                val storage = uiState.storage
+                val storage = ui.storage
                 Text(
                     text = if (storage != null) {
                         "${formatSize(storage.used)} de ${formatSize(storage.total)}"
@@ -494,8 +661,8 @@ private fun StorageCard(uiState: FilesUiState) {
                 )
             }
             Spacer(Modifier.height(9.dp))
-            GlassProgressBar(fraction = uiState.storage?.fractionUsed ?: 0f)
-            val storage = uiState.storage
+            GlassProgressBar(fraction = ui.storage?.fractionUsed ?: 0f)
+            val storage = ui.storage
             if (storage != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -512,7 +679,7 @@ private fun StorageCard(uiState: FilesUiState) {
 
 @Composable
 private fun SearchRow(
-    uiState: FilesUiState,
+    tab: TabState?,
     onQueryChange: (String) -> Unit,
     onCycleSort: () -> Unit,
     onToggleDirection: () -> Unit,
@@ -526,44 +693,55 @@ private fun SearchRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         GlassTextField(
-            value = uiState.query,
+            value = tab?.query ?: "",
             onValueChange = onQueryChange,
             placeholder = "Buscar nesta pasta…",
             modifier = Modifier.weight(1f),
         )
         GlassChip(
-            text = when (uiState.sortBy) {
+            text = when (tab?.sortBy) {
                 SortBy.NAME -> "Nome"
                 SortBy.DATE -> "Data"
-                SortBy.SIZE -> "Tamanho"
+                else -> "Tamanho"
             },
             onClick = onCycleSort,
             icon = Icons.Rounded.Sort,
         )
         GlassIconButton(
-            icon = if (uiState.ascending) Icons.Rounded.North else Icons.Rounded.South,
+            icon = if (tab?.ascending == true) Icons.Rounded.North else Icons.Rounded.South,
             contentDescription = "Inverter ordem",
             onClick = onToggleDirection,
             size = 44.dp,
         )
         GlassIconButton(
-            icon = if (uiState.showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+            icon = if (tab?.showHidden == true) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
             contentDescription = "Mostrar/ocultar arquivos ocultos",
             onClick = onToggleHidden,
             size = 44.dp,
-            tint = if (uiState.showHidden) LiquidCyan else TextPrimary,
+            tint = if (tab?.showHidden == true) LiquidCyan else TextPrimary,
         )
     }
 }
 
 // ---------------------------------------------------------------------- atalhos
 
+private data class Shortcut(val label: String, val path: String, val icon: ImageVector)
+
 @Composable
 private fun ShortcutRow(
-    shortcuts: List<Shortcut>,
     currentPath: String,
-    onClick: (Shortcut) -> Unit,
+    onClick: (String) -> Unit,
 ) {
+    val shortcuts = remember {
+        fun pub(type: String) = Environment.getExternalStoragePublicDirectory(type).absolutePath
+        listOf(
+            Shortcut("Interno", "/storage/emulated/0", Icons.Rounded.PhoneAndroid),
+            Shortcut("Downloads", pub(Environment.DIRECTORY_DOWNLOADS), Icons.Rounded.Download),
+            Shortcut("Documentos", pub(Environment.DIRECTORY_DOCUMENTS), Icons.Rounded.Description),
+            Shortcut("Imagens", pub(Environment.DIRECTORY_PICTURES), Icons.Rounded.Image),
+            Shortcut("Músicas", pub(Environment.DIRECTORY_MUSIC), Icons.Rounded.MusicNote),
+        )
+    }
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -574,16 +752,9 @@ private fun ShortcutRow(
         items(shortcuts, key = { it.path }) { shortcut ->
             GlassChip(
                 text = shortcut.label,
-                onClick = { onClick(shortcut) },
-                icon = when (shortcut.label) {
-                    "Interno" -> Icons.Rounded.PhoneAndroid
-                    "Downloads" -> Icons.Rounded.Download
-                    "Documentos" -> Icons.Rounded.Description
-                    "Imagens" -> Icons.Rounded.Image
-                    else -> Icons.Rounded.MusicNote
-                },
+                onClick = { onClick(shortcut.path) },
+                icon = shortcut.icon,
                 selected = currentPath == shortcut.path,
-                enabled = shortcut.exists,
             )
         }
     }
@@ -593,12 +764,12 @@ private fun ShortcutRow(
 
 @Composable
 private fun FileList(
-    items: List<FileItem>,
+    items: List<BackendEntry>,
     selection: Set<String>,
     query: String,
     loading: Boolean,
-    onItemClick: (FileItem) -> Unit,
-    onItemLongClick: (FileItem) -> Unit,
+    onItemClick: (BackendEntry) -> Unit,
+    onItemLongClick: (BackendEntry) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         if (items.isEmpty() && !loading) {
@@ -643,12 +814,12 @@ private fun FileList(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(items, key = { it.file.absolutePath }) { item ->
+            items(items, key = { it.path }) { entry ->
                 FileRow(
-                    item = item,
-                    selected = item.file.absolutePath in selection,
-                    onTap = { onItemClick(item) },
-                    onLongPress = { onItemLongClick(item) },
+                    entry = entry,
+                    selected = entry.path in selection,
+                    onTap = { onItemClick(entry) },
+                    onLongPress = { onItemLongClick(entry) },
                 )
             }
         }
@@ -657,12 +828,12 @@ private fun FileList(
 
 @Composable
 private fun FileRow(
-    item: FileItem,
+    entry: BackendEntry,
     selected: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val iconColor = kindColor(item.kind)
+    val iconColor = kindColor(entry.kind)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -675,7 +846,12 @@ private fun FileRow(
                     Modifier
                 }
             )
-            .pointerInputTapAndHold(item.file.absolutePath, onTap, onLongPress)
+            .pointerInput(entry.path) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onLongPress = { onLongPress() },
+                )
+            }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -687,7 +863,7 @@ private fun FileRow(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = kindIcon(item.kind),
+                imageVector = kindIcon(entry.kind),
                 contentDescription = null,
                 tint = iconColor,
                 modifier = Modifier.size(21.dp),
@@ -698,18 +874,31 @@ private fun FileRow(
                 .weight(1f)
                 .padding(horizontal = 12.dp),
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (entry.isSymlink) {
+                    Icon(
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = "Atalho",
+                        tint = TextSecondary,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(13.dp),
+                    )
+                }
+                Text(
+                    text = entry.name,
+                    color = TextPrimary,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
-                text = item.name,
-                color = TextPrimary,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = if (item.isDirectory) {
-                    "Pasta"
-                } else {
-                    "${formatSize(item.size)} · ${formatDate(item.lastModified)}"
+                text = when {
+                    entry.isSymlink && entry.symlinkTarget != null -> "→ ${entry.symlinkTarget}"
+                    entry.isDirectory -> "Pasta"
+                    entry.size >= 0 -> "${formatSize(entry.size)} · ${formatDate(entry.lastModified)}"
+                    else -> "Arquivo"
                 },
                 color = TextSecondary,
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
@@ -731,7 +920,7 @@ private fun FileRow(
                     modifier = Modifier.size(16.dp),
                 )
             }
-        } else if (item.isDirectory) {
+        } else if (entry.isDirectory) {
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
@@ -742,45 +931,34 @@ private fun FileRow(
     }
 }
 
-private fun Modifier.pointerInputTapAndHold(
-    key: Any?,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-): Modifier = this.pointerInput(key) {
-    detectTapGestures(
-        onTap = { onTap() },
-        onLongPress = { onLongPress() },
-    )
-}
-
 // ---------------------------------------------------------------------- helpers
 
-private fun kindIcon(kind: FileKind): ImageVector = when (kind) {
-    FileKind.FOLDER -> Icons.Rounded.Folder
-    FileKind.IMAGE -> Icons.Rounded.Image
-    FileKind.VIDEO -> Icons.Rounded.Movie
-    FileKind.AUDIO -> Icons.Rounded.MusicNote
-    FileKind.APK -> Icons.Rounded.Android
-    FileKind.ARCHIVE -> Icons.Rounded.FolderZip
-    FileKind.CODE -> Icons.Rounded.Code
-    FileKind.TEXT -> Icons.Rounded.Description
-    FileKind.GENERIC -> Icons.Rounded.InsertDriveFile
+private fun kindIcon(kind: com.dfdx047.liquidfiles.data.FileKind): ImageVector = when (kind) {
+    com.dfdx047.liquidfiles.data.FileKind.FOLDER -> Icons.Rounded.Folder
+    com.dfdx047.liquidfiles.data.FileKind.IMAGE -> Icons.Rounded.Image
+    com.dfdx047.liquidfiles.data.FileKind.VIDEO -> Icons.Rounded.Movie
+    com.dfdx047.liquidfiles.data.FileKind.AUDIO -> Icons.Rounded.MusicNote
+    com.dfdx047.liquidfiles.data.FileKind.APK -> Icons.Rounded.Android
+    com.dfdx047.liquidfiles.data.FileKind.ARCHIVE -> Icons.Rounded.FolderZip
+    com.dfdx047.liquidfiles.data.FileKind.CODE -> Icons.Rounded.Code
+    com.dfdx047.liquidfiles.data.FileKind.TEXT -> Icons.Rounded.Description
+    com.dfdx047.liquidfiles.data.FileKind.GENERIC -> Icons.Rounded.InsertDriveFile
 }
 
-private fun kindColor(kind: FileKind): Color = when (kind) {
-    FileKind.FOLDER -> Color(0xFFFCD34D)
-    FileKind.IMAGE -> Color(0xFF22D3EE)
-    FileKind.VIDEO -> Color(0xFFA78BFA)
-    FileKind.AUDIO -> Color(0xFFF472B6)
-    FileKind.APK -> Color(0xFF4ADE80)
-    FileKind.ARCHIVE -> Color(0xFFFBBF24)
-    FileKind.CODE -> Color(0xFF60A5FA)
-    FileKind.TEXT -> Color(0xFF94A3B8)
-    FileKind.GENERIC -> Color(0xFF94A3B8)
+private fun kindColor(kind: com.dfdx047.liquidfiles.data.FileKind): Color = when (kind) {
+    com.dfdx047.liquidfiles.data.FileKind.FOLDER -> Color(0xFFFCD34D)
+    com.dfdx047.liquidfiles.data.FileKind.IMAGE -> Color(0xFF22D3EE)
+    com.dfdx047.liquidfiles.data.FileKind.VIDEO -> Color(0xFFA78BFA)
+    com.dfdx047.liquidfiles.data.FileKind.AUDIO -> Color(0xFFF472B6)
+    com.dfdx047.liquidfiles.data.FileKind.APK -> Color(0xFF4ADE80)
+    com.dfdx047.liquidfiles.data.FileKind.ARCHIVE -> Color(0xFFFBBF24)
+    com.dfdx047.liquidfiles.data.FileKind.CODE -> Color(0xFF60A5FA)
+    com.dfdx047.liquidfiles.data.FileKind.TEXT -> Color(0xFF94A3B8)
+    com.dfdx047.liquidfiles.data.FileKind.GENERIC -> Color(0xFF94A3B8)
 }
 
 @Composable
-private fun BusyOverlay() {
+private fun BusyOverlay(text: String) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -796,7 +974,7 @@ private fun BusyOverlay() {
                 )
                 Spacer(Modifier.width(14.dp))
                 Text(
-                    text = "Processando…",
+                    text = text,
                     color = TextPrimary,
                     style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                 )
