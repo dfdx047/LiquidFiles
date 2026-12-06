@@ -134,6 +134,15 @@ class SafFileBackend(
             runCatching { resolver.openOutputStream(uri, if (append) "wa" else "rwt") }.getOrNull()
         }
 
+    override suspend fun createFile(path: String, mime: String): Boolean = withContext(Dispatchers.IO) {
+        val parentPath = path.substringBeforeLast('/', "")
+        val name = path.substringAfterLast('/', "")
+        if (name.isEmpty()) return@withContext false
+        val parent = documentFor(parentPath) ?: return@withContext false
+        if (parent.findFile(name) != null) return@withContext true
+        parent.createFile(mime.ifBlank { "application/octet-stream" }, name) != null
+    }
+
     override suspend fun chmod(path: String, octal: String, recursive: Boolean): Boolean = false
 
     override suspend fun chown(path: String, owner: String, group: String, recursive: Boolean): Boolean = false

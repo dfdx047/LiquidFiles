@@ -1,5 +1,26 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — v0.1-BETA: Novo Arquivo + editor embutido + compactação acessível
+
+- **Novo Arquivo**: diálogo no tema ativo com chips de extensão (.txt/.md/.xml/
+  .json/.sh/.ini), extensão livre, pré-visualização e checkbox "Abrir no editor
+  após criar"; cria o arquivo real em Local/Root/Shizuku/SAF (novo
+  `FileBackend.createFile`, com override no SAF via DocumentFile); botão no
+  FloatingMenu nos 3 estilos de FAB.
+- **Editor embutido** (`TextEditorScreen.kt`): abre ao tocar em .txt/.md/.xml/
+  .json/.ini/.cfg/.conf/.prop/.sh/.log/.kt/.java/.py/.html/.css/.js ou via
+  "Abrir como texto"; leitura/edição em qualquer backend (openInput/Output),
+  aviso >5 MB (teto de 10 MB), `*` de modificado + confirmação ao sair, modo
+  leitura → botão "Editar", preview Markdown em Compose (títulos, negrito,
+  itálico, listas, citações, código), monoespaçada, nº de linhas, quebra e
+  busca com navegação; BackHandler fecha e volta aos arquivos; barra compacta
+  no horizontal.
+- **Compactação**: menu de contexto `⋮` em toda linha (Abrir, Abrir como texto,
+  Compactar, Renomear, Detalhes, Excluir, Instalar) e chip TAR.BZ2 no diálogo
+  (FlowRow) — ZIP (AES-256 opcional)/7z/tar/tar.gz/tar.bz2/tar.xz no arquivo
+  único e na seleção múltipla.
+- Build JDK 17 (`--no-daemon`) → BUILD SUCCESSFUL; APK debug ~99 MB.
+
 ## 2026-12-06 — RODADA DE CORREÇÕES: animações suaves + fixes de UX
 
 - Fim do "pulo seco": barra superior com `expandVertically`/`shrinkVertically`

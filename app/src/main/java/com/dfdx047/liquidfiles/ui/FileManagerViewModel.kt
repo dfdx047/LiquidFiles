@@ -34,6 +34,7 @@ import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
 import com.dfdx047.liquidfiles.data.installer.ApkIconLoader
 import com.dfdx047.liquidfiles.data.installer.InstallMode
 import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
+import com.dfdx047.liquidfiles.data.mimeForName
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
 import com.dfdx047.liquidfiles.data.tasks.TaskKind
@@ -98,6 +99,8 @@ data class RootUiState(
     val archiveBrowser: ArchiveBrowserUi? = null,
     val inPlace: InPlaceUi? = null,
     val testResult: TestResultUi? = null,
+    // v0.1-beta: editor embutido de texto/XML/Markdown/código
+    val editor: EditorUi? = null,
 )
 
 /** Estado do navegador interno de arquivos compactados ("Exibir"). */
@@ -122,6 +125,16 @@ data class InPlaceUi(
 data class TestResultUi(
     val entry: BackendEntry,
     val result: ArchiveTestResult,
+)
+
+/** Estado do leitor/editor embutido de Texto, XML, Markdown e código. */
+data class EditorUi(
+    val entry: BackendEntry,
+    val loading: Boolean = true,
+    val content: String = "",
+    /** true quando o arquivo excedeu o limite de leitura (conteúdo parcial). */
+    val truncated: Boolean = false,
+    val error: String? = null,
 )
 
 class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -433,6 +446,134 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             loadDirectory(tab.id)
             refreshStorage()
         }
+    }
+
+    /**
+     * Cria um arquivo real vazio na pasta atual (Local, Root, Shizuku ou SAF)
+     * e, se [openInEditor], abre o editor embutido logo após a criação.
+     */
+    fun createFile(name: String, openInEditor: Boolean) {
+        val tab = activeTab ?: return
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        val target = joinPath(tab.currentPath, clean)
+        viewModelScope.launch {
+            uiState = uiState.copy(busyMessage = "Criando arquivo…")
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { backend.createFile(target, mimeForName(clean)) }.getOrDefault(false)
+            }
+            backend.close()
+            uiState = uiState.copy(busyMessage = null)
+            showMessage(if (ok) "Arquivo \"$clean\" criado" else "Não foi possível criar o arquivo")
+            loadDirectory(tab.id)
+            refreshStorage()
+            if (ok && openInEditor) {
+                openTextEditor(
+                    BackendEntry(
+                        name = clean,
+                        path = target,
+                        isDirectory = false,
+                        size = 0,
+                        lastModified = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- editor embutido
+
+    /** Limite de leitura do editor: acima disso o conteúdo é truncado. */
+    private val maxEditorBytes = 10L * 1024 * 1024
+
+    /** Abre o leitor/editor embutido para [entry] em qualquer backend. */
+    fun openTextEditor(entry: BackendEntry) {
+        val tab = activeTab ?: return
+        uiState = uiState.copy(editor = EditorUi(entry))
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) {
+            uiState = uiState.copy(
+                editor = EditorUi(entry, loading = false, error = "Backend indisponível")
+            )
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = backend.openInputStream(entry.path)
+                        ?: throw java.io.IOException("Não foi possível abrir o arquivo")
+                    input.use { stream ->
+                        val buf = ByteArray(64 * 1024)
+                        val out = java.io.ByteArrayOutputStream()
+                        var total = 0L
+                        while (total < maxEditorBytes) {
+                            val want = minOf(buf.size.toLong(), maxEditorBytes - total).toInt()
+                            val n = stream.read(buf, 0, want)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                        }
+                        // Se ainda há dado além do limite, o arquivo foi truncado
+                        val truncated = runCatching { stream.read() != -1 }.getOrDefault(false)
+                        String(out.toByteArray(), Charsets.UTF_8) to truncated
+                    }
+                }
+            }
+            backend.close()
+            result
+                .onSuccess { (text, truncated) ->
+                    uiState = uiState.copy(
+                        editor = uiState.editor?.copy(
+                            loading = false,
+                            content = text,
+                            truncated = truncated,
+                        )
+                    )
+                }
+                .onFailure {
+                    uiState = uiState.copy(
+                        editor = uiState.editor?.copy(
+                            loading = false,
+                            error = "Não foi possível ler o arquivo (privilégio negado?)",
+                        )
+                    )
+                }
+        }
+    }
+
+    /** Grava o conteúdo do editor no arquivo de origem (openOutputStream). */
+    fun saveTextEditor(content: String) {
+        val ed = uiState.editor ?: return
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) { showMessage("Backend indisponível"); return }
+        viewModelScope.launch {
+            uiState = uiState.copy(busyMessage = "Salvando…")
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val output = backend.openOutputStream(ed.entry.path) ?: return@runCatching false
+                    output.use {
+                        it.write(content.toByteArray(Charsets.UTF_8))
+                        it.flush()
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            backend.close()
+            uiState = uiState.copy(
+                busyMessage = null,
+                editor = if (ok) uiState.editor?.copy(content = content, error = null) else uiState.editor,
+            )
+            showMessage(if (ok) "Arquivo salvo" else "Não foi possível salvar o arquivo")
+            if (ok) loadDirectory(tab.id)
+        }
+    }
+
+    /** Fecha o editor embutido (a confirmação de alterações é responsabilidade da UI). */
+    fun closeTextEditor() {
+        uiState = uiState.copy(editor = null)
     }
 
     fun renameItem(entry: BackendEntry, newName: String) {

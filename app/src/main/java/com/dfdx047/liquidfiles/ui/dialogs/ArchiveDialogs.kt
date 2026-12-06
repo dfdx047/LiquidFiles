@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -168,7 +170,7 @@ fun ArchiveActionsSheet(
 }
 
 @Composable
-private fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+internal fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -191,9 +193,10 @@ private fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClic
 }
 
 /**
- * Diálogo de Compactar: formato (ZIP/7z/TAR/TAR.GZ/TAR.XZ), nível
+ * Diálogo de Compactar: formato (ZIP/7z/TAR/TAR.GZ/TAR.BZ2/TAR.XZ), nível
  * (Armazenar/Rápido/Normal/Máximo) e senha opcional (AES-256 no ZIP).
  */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CompressDialog(
     itemCount: Int,
@@ -232,10 +235,13 @@ fun CompressDialog(
 
             Text("Formato", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 listOf(
                     ArchiveFormat.ZIP, ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR,
-                    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_XZ,
+                    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ,
                 ).forEach { f ->
                     GlassChip(
                         text = f.label,

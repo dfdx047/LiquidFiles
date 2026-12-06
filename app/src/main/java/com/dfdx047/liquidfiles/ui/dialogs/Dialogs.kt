@@ -15,15 +15,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +55,7 @@ import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.ui.components.GlassButton
+import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -66,6 +77,178 @@ fun CreateFolderDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
             placeholder = "Nome da pasta",
             onImeDone = { if (name.isNotBlank()) onCreate(name.trim()) },
         )
+    }
+}
+
+/** Chips rápidos de extensão do diálogo "Novo Arquivo". */
+private val FILE_EXT_CHIPS = listOf(".txt", ".md", ".xml", ".json", ".sh", ".ini")
+
+/**
+ * Diálogo "Novo Arquivo": nome + chips rápidos de extensão (.txt, .md, .xml,
+ * .json, .sh, .ini) ou extensão livre, com opção de abrir no editor embutido
+ * logo após a criação.
+ */
+@Composable
+fun CreateFileDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, openInEditor: Boolean) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var ext by remember { mutableStateOf("") }
+    var openInEditor by remember { mutableStateOf(true) }
+
+    val finalName = when {
+        name.isBlank() -> ""
+        ext.isBlank() -> name.trim()
+        else -> "${name.trim()}.${ext.trim().trimStart('.')}"
+    }
+    val valid = finalName.isNotBlank() && !finalName.contains('/')
+
+    GlassDialog(
+        onDismiss = onDismiss,
+        title = "Novo arquivo",
+        confirmText = "Criar",
+        confirmEnabled = valid,
+        onConfirm = { if (valid) onCreate(finalName, openInEditor) },
+    ) {
+        DialogScrollContent {
+            GlassTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = "Nome do arquivo",
+                onImeDone = { if (valid) onCreate(finalName, openInEditor) },
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Extensões rápidas",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FILE_EXT_CHIPS.forEach { chip ->
+                    GlassChip(
+                        text = chip,
+                        onClick = { ext = chip.trimStart('.') },
+                        selected = ext.equals(chip.trimStart('.'), ignoreCase = true),
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            GlassTextField(
+                value = ext,
+                onValueChange = { ext = it },
+                placeholder = "Extensão livre (ex.: yaml)",
+            )
+            if (finalName.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Será criado: $finalName",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (valid) MaterialTheme.colorScheme.primary else Color(0xFFFF8A96),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlassCheck(
+                    checked = openInEditor,
+                    onClick = { openInEditor = !openInEditor },
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Abrir no editor após criar",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary,
+                )
+            }
+        }
+    }
+}
+
+/** Ações do menu de contexto de um arquivo/pasta. */
+enum class FileAction { OPEN, OPEN_AS_TEXT, COMPRESS, RENAME, DETAILS, DELETE, INSTALL }
+
+/**
+ * Menu de contexto (gaveta) de um único arquivo ou pasta: Abrir, Abrir como
+ * texto (editor embutido), Compactar, Renomear, Detalhes, Excluir e Instalar
+ * (quando o item for um pacote .apk/.xapk/.apks/.apkm).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FileActionsSheet(
+    entry: BackendEntry,
+    isPackage: Boolean,
+    onAction: (FileAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xF20B1020),
+        scrimColor = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp)
+                    .size(width = 44.dp, height = 5.dp)
+                    .background(Color.White.copy(alpha = 0.25f), CircleShape),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 30.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                maxLines = 2,
+            )
+            Text(
+                text = if (entry.isDirectory) "Pasta" else "Arquivo",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.height(16.dp))
+
+            if (!entry.isDirectory) {
+                ActionRow(Icons.Rounded.OpenInNew, "Abrir", "Abre com o app padrão do sistema") {
+                    onAction(FileAction.OPEN)
+                    onDismiss()
+                }
+                ActionRow(Icons.Rounded.Description, "Abrir como texto", "Editor embutido do LiquidFiles (ler/editar)") {
+                    onAction(FileAction.OPEN_AS_TEXT)
+                    onDismiss()
+                }
+            }
+            ActionRow(Icons.Rounded.FolderZip, "Compactar", "Criar ZIP/7Z/TAR/TAR.GZ/TAR.BZ2/TAR.XZ na pasta atual") {
+                onAction(FileAction.COMPRESS)
+                onDismiss()
+            }
+            ActionRow(Icons.Rounded.DriveFileRenameOutline, "Renomear", "Mudar o nome do item") {
+                onAction(FileAction.RENAME)
+                onDismiss()
+            }
+            ActionRow(Icons.Rounded.Info, "Detalhes", "Tamanho, datas, permissões e dono/grupo") {
+                onAction(FileAction.DETAILS)
+                onDismiss()
+            }
+            if (isPackage) {
+                ActionRow(Icons.Rounded.Android, "Instalar", "Instala via PackageInstaller (ou Root/Shizuku)") {
+                    onAction(FileAction.INSTALL)
+                    onDismiss()
+                }
+            }
+            ActionRow(Icons.Rounded.Delete, "Excluir", "Remove permanentemente (sem lixeira)") {
+                onAction(FileAction.DELETE)
+                onDismiss()
+            }
+        }
     }
 }
 

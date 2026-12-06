@@ -75,6 +75,17 @@ interface FileBackend {
 
     suspend fun openOutputStream(path: String, append: Boolean = false): OutputStream?
 
+    /**
+     * Cria um arquivo vazio em [path] (não sobrescreve um existente). Padrão:
+     * abre o stream de saída — Local/Root/Shizuku criam o arquivo; o backend
+     * SAF sobrepõe este método para criar o DocumentFile.
+     */
+    suspend fun createFile(path: String, mime: String = "application/octet-stream"): Boolean {
+        val out = openOutputStream(path) ?: return false
+        out.close()
+        return true
+    }
+
     /** [octal] ex: "755". [recursive] aplica em subtree. */
     suspend fun chmod(path: String, octal: String, recursive: Boolean = false): Boolean
 

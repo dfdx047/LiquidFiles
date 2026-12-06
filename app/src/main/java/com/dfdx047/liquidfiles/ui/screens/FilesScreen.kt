@@ -76,8 +76,10 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.North
+import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -122,10 +124,12 @@ import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.installer.InstallMode
+import com.dfdx047.liquidfiles.data.isEditableTextName
 import com.dfdx047.liquidfiles.data.settings.AppSettings
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
+import com.dfdx047.liquidfiles.ui.EditorUi
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.SortBy
 import com.dfdx047.liquidfiles.ui.TabState
@@ -135,6 +139,7 @@ import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
+import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.frostedItemEdge
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
@@ -145,10 +150,13 @@ import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
 import com.dfdx047.liquidfiles.ui.dialogs.ArchiveAction
 import com.dfdx047.liquidfiles.ui.dialogs.ArchiveActionsSheet
 import com.dfdx047.liquidfiles.ui.dialogs.CompressDialog
+import com.dfdx047.liquidfiles.ui.dialogs.CreateFileDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFolderDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DeleteDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.ExtractTargetDialog
+import com.dfdx047.liquidfiles.ui.dialogs.FileAction
+import com.dfdx047.liquidfiles.ui.dialogs.FileActionsSheet
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.dialogs.InPlaceConfirmDialog
@@ -162,6 +170,7 @@ import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
 private sealed interface FilesDialog {
     data object CreateFolder : FilesDialog
+    data object CreateFile : FilesDialog
     data class Rename(val entry: BackendEntry) : FilesDialog
     data class Delete(val entries: List<BackendEntry>) : FilesDialog
     data class Details(val entry: BackendEntry, val supportsMetadata: Boolean) : FilesDialog
@@ -182,6 +191,16 @@ fun FilesScreen(
     var archiveMenuEntry by remember { mutableStateOf<BackendEntry?>(null) }
     var compressDialogOpen by remember { mutableStateOf(false) }
     var extractTargetEntry by remember { mutableStateOf<BackendEntry?>(null) }
+
+    // v0.1-beta: menu de contexto + compactação de item único + editor embutido
+    var contextMenuEntry by remember { mutableStateOf<BackendEntry?>(null) }
+    var compressSingleEntry by remember { mutableStateOf<BackendEntry?>(null) }
+    // Último editor aberto: mantém o conteúdo visível durante a animação de saída
+    var lastEditor by remember { mutableStateOf<EditorUi?>(null) }
+    val editorState = ui.editor
+    LaunchedEffect(editorState) {
+        if (editorState != null) lastEditor = editorState
+    }
 
     // Revogação de permissão detectada ao voltar do sistema
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -251,9 +270,11 @@ fun FilesScreen(
         )
     }
 
-    // Botão físico/gesto de voltar — respeita a pilha da aba ativa
+    // Botão físico/gesto de voltar — respeita a pilha da aba ativa.
+    // Com o editor embutido aberto, o BackHandler do editor tem prioridade.
     BackHandler(
-        enabled = (tab?.selectionActive == true) || ui.pending != null || (tab?.canGoBack == true)
+        enabled = ui.editor == null &&
+            ((tab?.selectionActive == true) || ui.pending != null || (tab?.canGoBack == true))
     ) {
         when {
             tab?.selectionActive == true -> viewModel.clearSelection()
@@ -380,11 +401,15 @@ fun FilesScreen(
                                 loading = tab.loading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
+                                onItemMoreClick = { contextMenuEntry = it },
                                 onItemClick = { entry ->
                                     if (tab.selectionActive) {
                                         viewModel.toggleSelection(entry.path)
                                     } else if (ArchiveFormats.isSupported(entry.name)) {
                                         archiveMenuEntry = entry
+                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
+                                        // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
+                                        viewModel.openTextEditor(entry)
                                     } else {
                                         viewModel.openEntry(entry)
                                     }
@@ -405,6 +430,11 @@ fun FilesScreen(
                                 loading = tabB.loading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
+                                onItemMoreClick = {
+                                    // Ações no painel secundário ativam a aba correspondente
+                                    viewModel.switchTab(tabB.id)
+                                    contextMenuEntry = it
+                                },
                                 onItemClick = { entry ->
                                     // Ações no painel secundário ativam a aba correspondente
                                     viewModel.switchTab(tabB.id)
@@ -412,6 +442,8 @@ fun FilesScreen(
                                         viewModel.toggleSelection(entry.path)
                                     } else if (ArchiveFormats.isSupported(entry.name)) {
                                         archiveMenuEntry = entry
+                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
+                                        viewModel.openTextEditor(entry)
                                     } else {
                                         viewModel.openEntry(entry)
                                     }
@@ -443,11 +475,15 @@ fun FilesScreen(
                                 loading = tab.loading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
+                                onItemMoreClick = { contextMenuEntry = it },
                                 onItemClick = { entry ->
                                     if (tab.selectionActive) {
                                         viewModel.toggleSelection(entry.path)
                                     } else if (ArchiveFormats.isSupported(entry.name)) {
                                         archiveMenuEntry = entry
+                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
+                                        // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
+                                        viewModel.openTextEditor(entry)
                                     } else {
                                         viewModel.openEntry(entry)
                                     }
@@ -468,12 +504,18 @@ fun FilesScreen(
                                 loading = tabB.loading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
+                                onItemMoreClick = {
+                                    viewModel.switchTab(tabB.id)
+                                    contextMenuEntry = it
+                                },
                                 onItemClick = { entry ->
                                     viewModel.switchTab(tabB.id)
                                     if (tabB.selectionActive) {
                                         viewModel.toggleSelection(entry.path)
                                     } else if (ArchiveFormats.isSupported(entry.name)) {
                                         archiveMenuEntry = entry
+                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
+                                        viewModel.openTextEditor(entry)
                                     } else {
                                         viewModel.openEntry(entry)
                                     }
@@ -516,12 +558,16 @@ fun FilesScreen(
                         loading = contentTab?.loading ?: false,
                         scrollTracker = tracker,
                         iconLoader = { viewModel.apkIconFor(it) },
+                        onItemMoreClick = { contextMenuEntry = it },
                         onItemClick = { entry ->
                             if (contentTab?.selectionActive == true) {
                                 viewModel.toggleSelection(entry.path)
                             } else if (ArchiveFormats.isSupported(entry.name)) {
                                 // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
                                 archiveMenuEntry = entry
+                            } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
+                                // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
+                                viewModel.openTextEditor(entry)
                             } else {
                                 viewModel.openEntry(entry)
                             }
@@ -694,10 +740,34 @@ fun FilesScreen(
             settings = settings,
             hidden = !tracker.visible,
             onNewFolder = { dialog = FilesDialog.CreateFolder },
+            onNewFile = { dialog = FilesDialog.CreateFile },
             onOpenSheet = { viewModel.showSheet() },
             onOpenApps = onOpenApps,
             onOpenSettings = onOpenSettings,
         )
+
+        // v0.1-beta: editor embutido de Texto/XML/Markdown/código (overlay em
+        // tela cheia com o tema ativo por trás; fechar volta para os arquivos)
+        AnimatedVisibility(
+            visible = editorState != null,
+            enter = fadeIn(tween(220)) +
+                slideInVertically(tween(300)) { it / 10 } +
+                scaleIn(tween(240), initialScale = 0.98f),
+            exit = fadeOut(tween(180)) +
+                slideOutVertically(tween(260)) { it / 10 } +
+                scaleOut(tween(200), targetScale = 0.98f),
+        ) {
+            lastEditor?.let { ed ->
+                Box(Modifier.fillMaxSize()) {
+                    LiquidAmbientBackground()
+                    TextEditorScreen(
+                        editor = ed,
+                        onSave = { content -> viewModel.saveTextEditor(content) },
+                        onClose = { viewModel.closeTextEditor() },
+                    )
+                }
+            }
+        }
 
         if (ui.busyMessage != null) {
             BusyOverlay(ui.busyMessage!!)
@@ -794,11 +864,52 @@ fun FilesScreen(
         )
     }
 
+    // v0.1-beta: Compactar um único arquivo/pasta (menu de contexto ⋮)
+    compressSingleEntry?.let { entry ->
+        CompressDialog(
+            itemCount = 1,
+            defaultName = defaultArchiveName(listOf(entry), tab?.currentPath ?: ""),
+            onDismiss = { compressSingleEntry = null },
+            onConfirm = { name, format, level, password ->
+                compressSingleEntry = null
+                viewModel.compressEntries(listOf(entry), format, level, password, name)
+            },
+        )
+    }
+
+    // v0.1-beta: menu de contexto de um arquivo/pasta (botão ⋮ da linha)
+    contextMenuEntry?.let { entry ->
+        FileActionsSheet(
+            entry = entry,
+            isPackage = isPackageName(entry.name),
+            onAction = { action ->
+                when (action) {
+                    FileAction.OPEN -> viewModel.openEntry(entry)
+                    FileAction.OPEN_AS_TEXT -> viewModel.openTextEditor(entry)
+                    FileAction.COMPRESS -> compressSingleEntry = entry
+                    FileAction.RENAME -> dialog = FilesDialog.Rename(entry)
+                    FileAction.DETAILS -> dialog = FilesDialog.Details(entry, supportsMetadata)
+                    FileAction.DELETE -> dialog = FilesDialog.Delete(listOf(entry))
+                    FileAction.INSTALL ->
+                        viewModel.installPackages(listOf(entry), InstallMode.AUTO)
+                }
+            },
+            onDismiss = { contextMenuEntry = null },
+        )
+    }
+
     // ------------------------------------------------------------ diálogos
     when (val d = dialog) {
         FilesDialog.CreateFolder -> CreateFolderDialog(
             onDismiss = { dialog = null },
             onCreate = { dialog = null; viewModel.createFolder(it) },
+        )
+        FilesDialog.CreateFile -> CreateFileDialog(
+            onDismiss = { dialog = null },
+            onCreate = { name, openInEditor ->
+                dialog = null
+                viewModel.createFile(name, openInEditor)
+            },
         )
         is FilesDialog.Rename -> RenameDialog(
             entry = d.entry,
@@ -1012,6 +1123,7 @@ private fun BoxScope.FloatingMenu(
     settings: AppSettings,
     hidden: Boolean,
     onNewFolder: () -> Unit,
+    onNewFile: () -> Unit,
     onOpenSheet: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1030,24 +1142,45 @@ private fun BoxScope.FloatingMenu(
     ) {
         when (settings.fabStyle) {
             // ------------------------------------------------------------ Cápsula Flutuante
-            FabStyle.CAPSULA -> GlassPill(
+            FabStyle.CAPSULA -> Row(
                 modifier = Modifier
                     .navigationBarsPadding()
-                    .padding(start = 14.dp, bottom = 14.dp)
-                    .clickable(onClick = onOpenSheet),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(start = 14.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Ações",
-                    color = TextPrimary,
-                    style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                )
+                GlassPill(
+                    modifier = Modifier.clickable(onClick = onOpenSheet),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Ações",
+                        color = TextPrimary,
+                        style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                    )
+                }
+                // v0.1-beta: Novo Arquivo direto na cápsula (ao lado de "Ações")
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .liquidGlass(CircleShape)
+                        .clickable(onClick = onNewFile),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NoteAdd,
+                        contentDescription = "Novo arquivo",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             // ------------------------------------------------------------ Barra Acoplada na Base
@@ -1064,6 +1197,12 @@ private fun BoxScope.FloatingMenu(
                     icon = Icons.Rounded.CreateNewFolder,
                     contentDescription = "Nova pasta",
                     onClick = onNewFolder,
+                    size = 40.dp,
+                )
+                GlassIconButton(
+                    icon = Icons.Rounded.NoteAdd,
+                    contentDescription = "Novo arquivo",
+                    onClick = onNewFile,
                     size = 40.dp,
                 )
                 GlassIconButton(
@@ -1092,6 +1231,7 @@ private fun BoxScope.FloatingMenu(
                     .navigationBarsPadding()
                     .padding(start = 14.dp, bottom = 14.dp),
                 onNewFolder = onNewFolder,
+                onNewFile = onNewFile,
                 onOpenSheet = onOpenSheet,
                 onOpenApps = onOpenApps,
                 onOpenSettings = onOpenSettings,
@@ -1100,11 +1240,12 @@ private fun BoxScope.FloatingMenu(
     }
 }
 
-/** FAB circular que expande 4 mini-botões de atalho acima dele. */
+/** FAB circular que expande os mini-botões de atalho acima dele. */
 @Composable
 private fun FabCircular(
     modifier: Modifier = Modifier,
     onNewFolder: () -> Unit,
+    onNewFile: () -> Unit,
     onOpenSheet: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1121,6 +1262,10 @@ private fun FabCircular(
                 FabMiniButton(Icons.Rounded.CreateNewFolder, "Nova pasta") {
                     expanded = false
                     onNewFolder()
+                }
+                FabMiniButton(Icons.Rounded.NoteAdd, "Novo arquivo") {
+                    expanded = false
+                    onNewFile()
                 }
                 FabMiniButton(Icons.Rounded.Layers, "Armazenamentos & Modos") {
                     expanded = false
@@ -1449,6 +1594,7 @@ private fun FileList(
     loading: Boolean,
     scrollTracker: AutoHideTracker,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
+    onItemMoreClick: (BackendEntry) -> Unit,
     onItemClick: (BackendEntry) -> Unit,
     onItemLongClick: (BackendEntry) -> Unit,
     modifier: Modifier = Modifier,
@@ -1510,6 +1656,7 @@ private fun FileList(
                     listState = listState,
                     selected = entry.path in selection,
                     iconLoader = iconLoader,
+                    onMoreClick = { onItemMoreClick(entry) },
                     onTap = { onItemClick(entry) },
                     onLongPress = { onItemLongClick(entry) },
                 )
@@ -1525,6 +1672,7 @@ private fun FileRow(
     listState: androidx.compose.foundation.lazy.LazyListState,
     selected: Boolean,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
+    onMoreClick: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -1624,6 +1772,21 @@ private fun FileRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        // v0.1-beta: menu de contexto (⋮) — abrir, abrir como texto, compactar…
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onMoreClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Opções de ${entry.name}",
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         if (selected) {
             Box(
                 modifier = Modifier
@@ -1643,7 +1806,9 @@ private fun FileRow(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier
+                    .padding(start = 2.dp)
+                    .size(18.dp),
             )
         }
     }

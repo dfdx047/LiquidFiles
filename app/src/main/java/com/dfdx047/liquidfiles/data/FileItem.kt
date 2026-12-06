@@ -20,6 +20,19 @@ private val CODE_EXT = setOf(
 )
 private val TEXT_EXT = setOf("txt", "md", "log", "csv", "rtf", "ini", "cfg", "diff", "srt")
 
+/**
+ * Extensões que abrem no leitor/editor embutido do LiquidFiles
+ * (Texto, XML, Markdown e código).
+ */
+private val EDITOR_EXT = setOf(
+    "txt", "md", "xml", "json", "ini", "cfg", "conf", "prop",
+    "sh", "log", "kt", "java", "py", "html", "css", "js",
+)
+
+/** true quando o nome deve abrir no editor embutido de texto/código. */
+fun isEditableTextName(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase(Locale.US) in EDITOR_EXT
+
 fun File.kind(): FileKind = kindOfName(name, isDirectory)
 
 fun kindOfName(name: String, isDirectory: Boolean): FileKind {
