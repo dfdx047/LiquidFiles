@@ -1,5 +1,15 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — LANÇAMENTO v0.1-beta: APK Release + screenshots + docs trilíngue + GitHub
+
+- `app/build.gradle.kts`: versionName `0.1-beta`/versionCode 1, `isMinifyEnabled`+`isShrinkResources` no release, `signingConfigs.release` lendo `keystore.properties`.
+- `proguard-rules.pro`: keeps p/ Shizuku+AIDL, zip4j, commons-compress, xz, coroutines (+Parcelable/enum/SourceFile).
+- Keystore `~/.android/liquidfiles-release.jks` fora do git; `.gitignore`: `keystore.properties`, `*.jks`, `release/`.
+- `assembleRelease` (JDK 17, `--no-daemon`) → BUILD SUCCESSFUL; APK assinado **4,4 MB** (debug ~99 MB).
+- Celular real via ADB: uninstall da build debug (assinatura), install do release, `appops MANAGE_EXTERNAL_STORAGE`; screenshots `01-liquid-glass`, `02-settings`, `03-synthwave`, `04-editor` em `docs/screenshots/`.
+- Docs: `README.md` (EN) + `README.pt-BR.md` + `README.es.md` (badges for-the-badge, cards sociais, galeria, recursos, build JDK 17), `CHANGELOG.md` v0.1-beta em 3 idiomas, `LICENSE` MIT.
+- Repo público `dfdx047/LiquidFiles` no GitHub + Release `v0.1-beta` (--prerelease) com APK anexado.
+
 ## 2026-12-06 — v0.1-BETA: Novo Arquivo + editor embutido + compactação acessível
 
 - **Novo Arquivo**: diálogo no tema ativo com chips de extensão (.txt/.md/.xml/

@@ -1,1 +1,48 @@
-# ProGuard (minify desabilitado no release, mantido por padrão)
+# =============================================================
+# LiquidFiles — Regras ProGuard/R8 para build Release (minify)
+# Regras de keep seguras para evitar crash em release.
+# =============================================================
+
+# ---------- Shizuku (binder/AIDL — carregado por reflection) ----------
+-keep class rikka.shizuku.** { *; }
+-keep interface rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+
+# Serviço AIDL de arquivos via Shizuku (Stub/asInterface via Binder)
+-keep class com.dfdx047.liquidfiles.IShizukuFileService** { *; }
+-keep class com.dfdx047.liquidfiles.shizuku.** { *; }
+-keep interface com.dfdx047.liquidfiles.shizuku.** { *; }
+
+# ---------- ZIP com senha AES-256 (zip4j — usa reflection p/ cifras) ----------
+-keep class net.lingala.zip4j.** { *; }
+-dontwarn net.lingala.zip4j.**
+
+# ---------- Commons Compress (7z/TAR — registra compressores via reflection) ----------
+-keep class org.apache.commons.compress.** { *; }
+-keep interface org.apache.commons.compress.** { *; }
+-dontwarn org.apache.commons.compress.**
+
+# ---------- XZ for Java (LZMA2/XZ exigido por 7z e tar.xz) ----------
+-keep class org.tukaani.xz.** { *; }
+-dontwarn org.tukaani.xz.**
+
+# ---------- Kotlin Coroutines ----------
+# Regra oficial recomendada (campos volatile usados internamente)
+-keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
+-keep class kotlinx.coroutines.** { *; }
+-dontwarn kotlinx.coroutines.**
+
+# ---------- Android/Compose (defesas extras) ----------
+# Classes referenciadas pelo Manifest (Activity/Service/Provider) já são
+# preservadas automaticamente pelo AGP; mantemos apenas Parcelable/Enum.
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Mensagens de stack trace legíveis em crash (release)
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

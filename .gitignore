@@ -8,3 +8,11 @@ captures/
 .externalNativeBuild
 .cxx
 *.apk
+
+# Assinatura release (NUNCA commitar senhas/chaves)
+keystore.properties
+*.jks
+*.keystore
+
+# Binários de release (apenas na Release do GitHub)
+release/
