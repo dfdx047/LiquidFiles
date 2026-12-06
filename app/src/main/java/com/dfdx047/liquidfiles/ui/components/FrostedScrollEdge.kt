@@ -8,6 +8,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -19,24 +22,26 @@ import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 
 /**
  * Efeito esmaecido em "vidro fosco" nas bordas de rolagem (superior e
- * inferior), dinâmico e harmonizado com o tema ativo:
+ * inferior), dinâmico e harmonizado com o tema ativo.
  *
- *  - A borda superior esmaece quando a lista já rolou para baixo.
- *  - A inferior enquanto ainda houver itens abaixo.
- *  - O esmaecimento real usa [androidx.compose.ui.graphics.BlendMode.DstIn]
- *    sobre uma camada Offscreen; por cima entra uma faixa de vidro fosco na
- *    cor do tema (com linha especular no Liquid Glass e reflexo neon no
- *    Synthwave). Nenhuma camada intercepta toques.
+ * Matemática segura da máscara alfa:
+ *  - Camada Offscreen + drawWithContent.
+ *  - UM ÚNICO drawRect cobrindo 100% da altura com BlendMode.DstIn e um
+ *    verticalGradient cujas paradas são proporcionais à altura real
+ *    (topStop/bottomStop). O centro fica 100% opaco (Color.Black) e apenas a
+ *    faixa estreita do topo/base desce o alfa até transparente — nunca o meio.
+ *  - O acabamento de vidro fosco/brilho (SrcOver) é desenhado só dentro da
+ *    faixa estreita da borda, com alfa bem baixo.
  *
- * Aplicar no contêiner rolável (LazyColumn/LazyRow ou Column com
- * verticalScroll), com o modifier ANTES do modifier de rolagem:
+ * Nenhuma camada intercepta toques. Aplicar no contêiner rolável com o
+ * modifier ANTES do modifier de rolagem:
  * `Modifier.fillMaxSize().frostedScrollEdge(state).verticalScroll(state)`
  */
 @Composable
 fun Modifier.frostedScrollEdge(
-    scrollState: androidx.compose.foundation.lazy.LazyListState,
-    topHeight: Dp = 56.dp,
-    bottomHeight: Dp = 92.dp,
+    scrollState: LazyListState,
+    topHeight: Dp = 28.dp,
+    bottomHeight: Dp = 32.dp,
 ): Modifier {
     val topVisible by derivedStateOf {
         scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0
@@ -49,8 +54,8 @@ fun Modifier.frostedScrollEdge(
 @Composable
 fun Modifier.frostedScrollEdge(
     scrollState: androidx.compose.foundation.ScrollState,
-    topHeight: Dp = 56.dp,
-    bottomHeight: Dp = 92.dp,
+    topHeight: Dp = 28.dp,
+    bottomHeight: Dp = 32.dp,
 ): Modifier {
     val topVisible by derivedStateOf { scrollState.value > 0 }
     val bottomVisible by derivedStateOf { scrollState.canScrollForward }
@@ -66,8 +71,8 @@ private fun Modifier.frostedScrollEdges(
 ): Modifier {
     val palette = LocalLiquidPalette.current
     val density = LocalDensity.current
-    val topPx = with(density) { topHeight.toPx() }
-    val bottomPx = with(density) { bottomHeight.toPx() }
+    val topFadePx = with(density) { topHeight.toPx() }
+    val bottomFadePx = with(density) { bottomHeight.toPx() }
     val linePx = with(density) { 1.5.dp.toPx() }
     val topAlpha by animateFloatAsState(
         targetValue = if (topVisible) 1f else 0f,
@@ -85,84 +90,93 @@ private fun Modifier.frostedScrollEdges(
             drawContent()
             val h = size.height
             val w = size.width
-            if (topAlpha > 0.01f) {
-                // 1) esmaece o conteúdo (DstIn): transparente na borda → visível ao descer
+            if (h <= 0f || w <= 0f) return@drawWithContent
+
+            val showTopFade = topAlpha > 0.01f
+            val showBottomFade = bottomAlpha > 0.01f
+            // Paradas proporcionais à altura real (compactas: no máx. 25% de cada lado)
+            val topStop = (topFadePx / h).coerceIn(0f, 0.25f)
+            val bottomStop = (bottomFadePx / h).coerceIn(0f, 0.25f)
+
+            // 1) MÁSCARA ALFA ÚNICA cobrindo 100% da altura (DstIn).
+            //    Centro 100% opaco (Color.Black); só a faixa estreita do topo/base
+            //    interpolo o alfa até 0 (transparente), esmaecendo a borda.
+            //    topAlpha=0 -> Black (sem esmaecer); topAlpha=1 -> Transparent.
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.Black.copy(alpha = 1f - topAlpha),
+                        topStop to Color.Black,
+                        1f - bottomStop to Color.Black,
+                        1f to Color.Black.copy(alpha = 1f - bottomAlpha),
+                    )
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+
+            // 2) ACABAMENTO SUTIL (SrcOver padrão) só dentro da faixa estreita da
+            //    borda, alfa bem baixo (0.12–0.22 -> 0), nunca cobrindo o meio.
+            if (showTopFade) {
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = topAlpha),
+                        0f to palette.frost.copy(alpha = 0.16f * topAlpha),
                         1f to Color.Transparent,
-                        endY = topPx,
                     ),
-                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    topLeft = Offset.Zero,
+                    size = Size(w, topFadePx),
                 )
-                // 2) faixa de vidro fosco do tema por cima
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to palette.frost.copy(alpha = palette.frostAlpha * topAlpha),
-                        1f to Color.Transparent,
-                        endY = topPx,
-                    )
-                )
-                // 3) brilho da borda (specular ou neon)
                 if (palette.specular) {
                     drawRect(
-                        Brush.horizontalGradient(
+                        brush = Brush.horizontalGradient(
                             0f to Color.Transparent,
-                            0.5f to Color.White.copy(alpha = 0.26f * topAlpha),
+                            0.5f to Color.White.copy(alpha = 0.20f * topAlpha),
                             1f to Color.Transparent,
                         ),
-                        size = androidx.compose.ui.geometry.Size(w, linePx),
+                        topLeft = Offset.Zero,
+                        size = Size(w, linePx),
                     )
                 }
                 if (palette.neon) {
                     drawRect(
-                        Brush.horizontalGradient(
-                            0f to palette.neonA.copy(alpha = 0.45f * topAlpha),
-                            0.5f to palette.neonB.copy(alpha = 0.25f * topAlpha),
-                            1f to palette.neonA.copy(alpha = 0.45f * topAlpha),
+                        brush = Brush.horizontalGradient(
+                            0f to palette.neonA.copy(alpha = 0.22f * topAlpha),
+                            0.5f to palette.neonB.copy(alpha = 0.12f * topAlpha),
+                            1f to palette.neonA.copy(alpha = 0.22f * topAlpha),
                         ),
-                        size = androidx.compose.ui.geometry.Size(w, linePx),
+                        topLeft = Offset.Zero,
+                        size = Size(w, linePx),
                     )
                 }
             }
-            if (bottomAlpha > 0.01f) {
+            if (showBottomFade) {
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to Color.Transparent,
-                        1f to Color.White.copy(alpha = bottomAlpha),
-                        startY = h - bottomPx,
-                        endY = h,
+                        1f to palette.frost.copy(alpha = 0.16f * bottomAlpha),
                     ),
-                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                )
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        1f to palette.frost.copy(alpha = palette.frostAlpha * bottomAlpha),
-                        startY = h - bottomPx,
-                        endY = h,
-                    )
+                    topLeft = Offset(0f, h - bottomFadePx),
+                    size = Size(w, bottomFadePx),
                 )
                 if (palette.specular) {
                     drawRect(
-                        Brush.horizontalGradient(
+                        brush = Brush.horizontalGradient(
                             0f to Color.Transparent,
-                            0.5f to Color.White.copy(alpha = 0.22f * bottomAlpha),
+                            0.5f to Color.White.copy(alpha = 0.16f * bottomAlpha),
                             1f to Color.Transparent,
                         ),
-                        topLeft = androidx.compose.ui.geometry.Offset(0f, h - linePx),
-                        size = androidx.compose.ui.geometry.Size(w, linePx),
+                        topLeft = Offset(0f, h - linePx),
+                        size = Size(w, linePx),
                     )
                 }
                 if (palette.neon) {
                     drawRect(
-                        Brush.horizontalGradient(
-                            0f to palette.neonB.copy(alpha = 0.45f * bottomAlpha),
-                            0.5f to palette.neonA.copy(alpha = 0.25f * bottomAlpha),
-                            1f to palette.neonB.copy(alpha = 0.45f * bottomAlpha),
+                        brush = Brush.horizontalGradient(
+                            0f to palette.neonB.copy(alpha = 0.22f * bottomAlpha),
+                            0.5f to palette.neonA.copy(alpha = 0.12f * bottomAlpha),
+                            1f to palette.neonB.copy(alpha = 0.22f * bottomAlpha),
                         ),
-                        topLeft = androidx.compose.ui.geometry.Offset(0f, h - linePx),
-                        size = androidx.compose.ui.geometry.Size(w, linePx),
+                        topLeft = Offset(0f, h - linePx),
+                        size = Size(w, linePx),
                     )
                 }
             }
