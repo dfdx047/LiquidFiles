@@ -55,7 +55,6 @@ import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.data.tasks.TaskState
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -93,7 +92,7 @@ fun TaskPanel(modifier: Modifier = Modifier) {
                     if (active > 0) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
-                            color = LiquidCyan,
+                            color = MaterialTheme.colorScheme.primary,
                             strokeWidth = 2.dp,
                         )
                     } else {
@@ -162,7 +161,7 @@ fun TaskPanel(modifier: Modifier = Modifier) {
 @Composable
 private fun TaskRow(task: TaskState) {
     val (tint, statusIcon) = when (task.status) {
-        TaskStatus.RUNNING, TaskStatus.QUEUED -> LiquidCyan to null
+        TaskStatus.RUNNING, TaskStatus.QUEUED -> MaterialTheme.colorScheme.primary to null
         TaskStatus.DONE -> Color(0xFF4ADE80) to Icons.Rounded.CheckCircle
         TaskStatus.ERROR -> Color(0xFFFF6B7A) to Icons.Rounded.ErrorOutline
         TaskStatus.CANCELLED -> TextSecondary to Icons.Rounded.Cancel
@@ -224,7 +223,7 @@ private fun TaskRow(task: TaskState) {
             if (task.status == TaskStatus.RUNNING || task.status == TaskStatus.QUEUED) {
                 Text(
                     text = task.percentText.ifBlank { "…" },
-                    color = LiquidCyan,
+                    color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

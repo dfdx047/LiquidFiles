@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +51,7 @@ import com.dfdx047.liquidfiles.ui.ArchiveBrowserUi
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
+import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -105,7 +106,7 @@ fun ArchiveBrowserSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF20B1020),
+        containerColor = com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette.current.surface.copy(alpha = 0.97f),
         scrimColor = Color.Black.copy(alpha = 0.6f),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
@@ -169,8 +170,13 @@ fun ArchiveBrowserSheet(
                     Text("Pasta vazia", color = TextSecondary)
                 }
             } else {
+                val listState = rememberLazyListState()
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        // Esmaecimento em vidro fosco nas bordas (tema ativo)
+                        .frostedScrollEdge(listState),
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     items(dirEntries, key = { it.name }) { entry ->
@@ -227,15 +233,15 @@ private fun BrowserRow(
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val iconColor = if (entry.isDirectory) Color(0xFFFCD34D) else LiquidCyan
+    val iconColor = if (entry.isDirectory) Color(0xFFFCD34D) else MaterialTheme.colorScheme.primary
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(
                 if (selected) {
                     Modifier
-                        .background(LiquidCyan.copy(alpha = 0.13f), RoundedCornerShape(16.dp))
-                        .border(1.dp, LiquidCyan.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(16.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 }
@@ -284,7 +290,7 @@ private fun BrowserRow(
             Box(
                 modifier = Modifier
                     .size(22.dp)
-                    .background(LiquidCyan, CircleShape),
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.Check, null, tint = Color(0xFF04222B), modifier = Modifier.size(14.dp))

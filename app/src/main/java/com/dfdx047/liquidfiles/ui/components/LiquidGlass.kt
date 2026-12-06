@@ -32,35 +32,70 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.dfdx047.liquidfiles.data.settings.AppThemeMode
 import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
+import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
+import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
+import com.dfdx047.liquidfiles.ui.theme.SynthNeonCyan
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 
 /**
- * Base "vidro líquido": fundo translúcido em gradiente vertical sutil
- * (simula refração de luz no topo) + borda fina especular.
+ * Base "vidro líquido" adaptada ao tema ativo ([LocalLiquidPalette]):
+ *  - Liquid Glass: fundo translúcido em gradiente vertical sutil
+ *    (simula refração de luz no topo) + borda fina especular.
+ *  - Sólido: superfície sólida limpa + borda sutil (sem blur pesado).
+ *  - Synthwave: card escuro com borda em gradiente neon magenta → ciano.
  */
+@Composable
 fun Modifier.liquidGlass(
     shape: Shape = RoundedCornerShape(24.dp),
     borderWidth: Dp = 1.dp,
-): Modifier = this
-    .clip(shape)
-    .background(
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.15f),
-            0.22f to Color.White.copy(alpha = 0.09f),
-            1.0f to Color.White.copy(alpha = 0.05f),
+): Modifier {
+    val palette = LocalLiquidPalette.current
+    val fill = when (palette.mode) {
+        AppThemeMode.LIQUID_GLASS -> Modifier.background(
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.15f),
+                0.22f to Color.White.copy(alpha = 0.09f),
+                1.0f to Color.White.copy(alpha = 0.05f),
+            )
         )
-    )
-    .border(
-        width = borderWidth,
-        brush = Brush.linearGradient(
-            0.0f to Color.White.copy(alpha = 0.38f),
-            0.45f to Color.White.copy(alpha = 0.03f),
-            0.75f to Color.White.copy(alpha = 0.05f),
-            1.0f to LiquidCyan.copy(alpha = 0.18f),
-        ),
-        shape = shape,
-    )
+        AppThemeMode.SOLID -> Modifier.background(palette.surface)
+        AppThemeMode.SYNTHWAVE -> Modifier.background(
+            Brush.verticalGradient(
+                0.0f to palette.surface.copy(alpha = 0.94f),
+                1.0f to palette.surface,
+            )
+        )
+    }
+    val borderMod = when (palette.mode) {
+        AppThemeMode.LIQUID_GLASS -> Modifier.border(
+            width = borderWidth,
+            brush = Brush.linearGradient(
+                0.0f to Color.White.copy(alpha = 0.38f),
+                0.45f to Color.White.copy(alpha = 0.03f),
+                0.75f to Color.White.copy(alpha = 0.05f),
+                1.0f to LiquidCyan.copy(alpha = 0.18f),
+            ),
+            shape = shape,
+        )
+        AppThemeMode.SOLID -> Modifier.border(
+            width = borderWidth,
+            color = Color.White.copy(alpha = 0.08f),
+            shape = shape,
+        )
+        AppThemeMode.SYNTHWAVE -> Modifier.border(
+            width = borderWidth,
+            brush = Brush.linearGradient(
+                0.0f to SynthMagenta.copy(alpha = 0.50f),
+                0.5f to Color(0xFF9D4EDD).copy(alpha = 0.30f),
+                1.0f to SynthNeonCyan.copy(alpha = 0.45f),
+            ),
+            shape = shape,
+        )
+    }
+    return this.clip(shape).then(fill).then(borderMod)
+}
 
 /** Card de vidro fosco reutilizável. */
 @Composable
@@ -161,18 +196,19 @@ fun GlassButton(
         animationSpec = spring(dampingRatio = 0.5f),
         label = "buttonScale",
     )
+    val palette = LocalLiquidPalette.current
     val backgroundModifier = if (fill) {
         Modifier
             .clip(RoundedCornerShape(50))
             .background(
                 Brush.linearGradient(
                     listOf(
-                        LiquidCyan.copy(alpha = 0.85f),
-                        Color(0xFF0EA5E9).copy(alpha = 0.85f),
+                        palette.accent.copy(alpha = 0.88f),
+                        palette.accent2.copy(alpha = 0.82f),
                     )
                 )
             )
-            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(50))
     } else {
         Modifier.liquidGlass(RoundedCornerShape(50))
     }
@@ -224,9 +260,10 @@ fun GlassChip(
         animationSpec = spring(dampingRatio = 0.5f),
         label = "chipScale",
     )
+    val palette = LocalLiquidPalette.current
     val contentColor = when {
         !enabled -> Color.White.copy(alpha = 0.3f)
-        selected -> LiquidCyan
+        selected -> palette.accent
         else -> TextPrimary
     }
     Row(
@@ -236,8 +273,8 @@ fun GlassChip(
                 if (selected) {
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(LiquidCyan.copy(alpha = 0.16f))
-                        .border(1.dp, LiquidCyan.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .background(palette.accent.copy(alpha = 0.16f))
+                        .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(50))
                 } else {
                     Modifier.liquidGlass(RoundedCornerShape(50))
                 }

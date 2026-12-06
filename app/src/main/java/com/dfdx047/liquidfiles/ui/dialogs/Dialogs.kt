@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,7 +45,6 @@ import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 import java.text.DecimalFormat
@@ -205,7 +205,7 @@ fun DetailsDialog(
                     Text(
                         text = entry.modeString!!,
                         style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                        color = LiquidCyan,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -319,12 +319,12 @@ private fun GlassCheck(checked: Boolean, onClick: () -> Unit) {
             .size(30.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(
-                if (checked) LiquidCyan.copy(alpha = 0.85f)
+                if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                 else Color.White.copy(alpha = 0.07f)
             )
             .border(
                 1.dp,
-                if (checked) LiquidCyan else Color.White.copy(alpha = 0.18f),
+                if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.18f),
                 RoundedCornerShape(9.dp),
             )
             .clickable(onClick = onClick),
@@ -369,7 +369,7 @@ fun GlassTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = singleLine,
-            cursorBrush = SolidColor(LiquidCyan),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp),
             keyboardOptions = KeyboardOptions(
                 imeAction = ImeAction.Done,
@@ -397,7 +397,7 @@ fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
                 .background(
                     androidx.compose.ui.graphics.Brush.horizontalGradient(
                         listOf(
-                            LiquidCyan.copy(alpha = 0.9f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
                             Color(0xFF6366F1).copy(alpha = 0.9f),
                         )
                     ),

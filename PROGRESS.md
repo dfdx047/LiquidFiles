@@ -1,5 +1,19 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — FASE 3: Temas + Configurações + Sobre + Esmaecimento de rolagem
+
+- `SettingsRepository` (SharedPreferences + `StateFlow`): tema, Material You, cor de
+  destaque, pasta inicial, ocultos por padrão e última pasta aberta — tudo reativo.
+- `Theme.kt` via `LocalLiquidPalette`: **Liquid Glass** (orbes+blur), **Sólido**
+  (Material You no Android 12+ ou cor fixa) e **Synthwave** (`#0D061A` + neon magenta/ciano).
+- `SettingsScreen` (PT-BR): prévia dos 3 temas, paleta de 7 cores, toggles, pasta inicial
+  e seção **Sobre** (ícone, versão `BuildConfig`, DFD/dfdx047 + GitHub/YouTube/Discord/Ko-fi).
+- Abertura direta na pasta inicial configurada; engrenagem na top bar e no `StorageModeSheet`.
+- `Modifier.frostedScrollEdge`: esmaecimento `DstIn` + vidro fosco nas bordas das rolagens
+  (Files/Apps/Archive/Settings), dinâmico e por tema, sem bloquear toques.
+- `liquidGlass`/`LiquidAmbientBackground`/diálogos/painel reagem ao tema; acentos viraram
+  `colorScheme.primary` em todo o app. Build JDK 17 → BUILD SUCCESSFUL (APK ~99 MB).
+
 ## 2026-12-06 — FASE 2: Compactação/Extração multi-formato + Fila + Instalador + Apps
 
 - `ArchiveEngine` (commons-compress 1.27.1 + xz 1.10 + zip4j 2.11.5): ZIP/7z/TAR/TAR.GZ/

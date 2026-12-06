@@ -55,7 +55,6 @@ import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -179,7 +178,7 @@ private fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClic
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = LiquidCyan, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         Column(
             Modifier
                 .weight(1f)
@@ -262,7 +261,7 @@ fun CompressDialog(
             if (format == ArchiveFormat.ZIP) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lock, null, tint = LiquidCyan, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Senha (AES-256, opcional)",
@@ -316,7 +315,7 @@ private fun PasswordGlassField(
                 onValueChange = onValueChange,
                 singleLine = true,
                 visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                cursorBrush = SolidColor(LiquidCyan),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp),
                 modifier = Modifier.fillMaxWidth(),
             )

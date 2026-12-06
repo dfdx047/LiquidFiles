@@ -34,6 +34,8 @@ import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
 import com.dfdx047.liquidfiles.data.installer.ApkIconLoader
 import com.dfdx047.liquidfiles.data.installer.InstallMode
 import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.settings.StartupFolder
 import com.dfdx047.liquidfiles.data.tasks.TaskKind
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.data.tasks.TaskState
@@ -142,11 +144,31 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             refreshShizuku()
         }
         FileOpener.cleanOldCache(app)
-        addTab(BackendMode.LOCAL, null, "/storage/emulated/0")
+        // Abre direto na pasta inicial configurada (padrão: /storage/emulated/0)
+        addTab(BackendMode.LOCAL, null, startupPath())
         refreshStorage()
         refreshSafRoots()
         refreshShizuku()
         refreshRootStatus()
+    }
+
+    /** Pasta inicial conforme as preferências (Interno / Downloads / Última aberta). */
+    private fun startupPath(): String {
+        val s = SettingsRepository.settings.value
+        return when (s.startupFolder) {
+            StartupFolder.INTERNAL -> "/storage/emulated/0"
+            StartupFolder.DOWNLOADS ->
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+            StartupFolder.LAST_OPENED ->
+                s.lastOpenedPath?.takeIf { it.isNotBlank() } ?: "/storage/emulated/0"
+        }
+    }
+
+    /** Registra a última pasta aberta (somente modo LOCAL) para a opção "Última pasta aberta". */
+    private fun rememberLocalPath(tab: TabState, path: String) {
+        if (tab.mode == BackendMode.LOCAL && path.isNotBlank()) {
+            SettingsRepository.rememberOpenedPath(path)
+        }
     }
 
     // ---------------------------------------------------------------- abas
@@ -156,7 +178,14 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun addTab(mode: BackendMode, safRootId: String?, path: String? = null) {
         val id = nextTabId++
         val p = path ?: router.defaultPathFor(mode, safRootId)
-        val tab = TabState(id = id, mode = mode, safRootId = safRootId, pathStack = listOf(p))
+        val tab = TabState(
+            id = id,
+            mode = mode,
+            safRootId = safRootId,
+            pathStack = listOf(p),
+            // Preferência: mostrar arquivos ocultos por padrão
+            showHidden = SettingsRepository.settings.value.showHiddenByDefault,
+        )
         uiState = uiState.copy(tabs = uiState.tabs + tab, activeTabId = id)
         loadDirectory(id)
     }
@@ -174,7 +203,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val remaining = uiState.tabs.filter { it.id != id }
         if (remaining.isEmpty()) {
             uiState = uiState.copy(tabs = emptyList(), activeTabId = -1)
-            addTab(BackendMode.LOCAL, null, "/storage/emulated/0")
+            addTab(BackendMode.LOCAL, null, startupPath())
             return
         }
         val active = if (uiState.activeTabId == id) remaining.last().id else uiState.activeTabId
@@ -198,6 +227,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val joined = joinPath(tab.currentPath, child)
         if (joined == tab.currentPath) return
         updateTab(tab.id) { it.copy(pathStack = it.pathStack + joined, selection = emptySet()) }
+        rememberLocalPath(tab, joined)
         loadDirectory(tab.id)
     }
 
@@ -206,6 +236,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         if (path == tab.currentPath) return
         updateTab(tab.id) { it.copy(pathStack = it.pathStack + path, selection = emptySet()) }
+        rememberLocalPath(tab, path)
         loadDirectory(tab.id)
     }
 
@@ -214,6 +245,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val idx = tab.pathStack.indexOf(path)
         if (idx < 0 || path == tab.currentPath) return
         updateTab(tab.id) { it.copy(pathStack = it.pathStack.take(idx + 1), selection = emptySet()) }
+        rememberLocalPath(tab, path)
         loadDirectory(tab.id)
     }
 
@@ -221,6 +253,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return false
         if (!tab.canGoBack) return false
         updateTab(tab.id) { it.copy(pathStack = it.pathStack.dropLast(1), selection = emptySet()) }
+        rememberLocalPath(tab, uiState.tabs.first { it.id == tab.id }.currentPath)
         loadDirectory(tab.id)
         return true
     }
@@ -573,7 +606,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             val remaining = uiState.tabs.filterNot { it in affected }
             uiState = uiState.copy(tabs = remaining)
             if (remaining.isEmpty()) {
-                addTab(BackendMode.LOCAL, null, "/storage/emulated/0")
+                addTab(BackendMode.LOCAL, null, startupPath())
             } else if (uiState.activeTabId !in remaining.map { it.id }) {
                 uiState = uiState.copy(activeTabId = remaining.last().id)
             }

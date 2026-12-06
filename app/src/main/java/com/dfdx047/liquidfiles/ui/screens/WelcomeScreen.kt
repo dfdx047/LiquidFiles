@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,7 +39,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -94,7 +94,7 @@ fun WelcomeScreen(onGranted: () -> Unit) {
                     Icon(
                         imageVector = Icons.Rounded.WaterDrop,
                         contentDescription = null,
-                        tint = LiquidCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(48.dp),
                     )
                 }

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.North
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.South
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Storage
@@ -71,6 +73,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -107,6 +110,7 @@ import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
+import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.ArchiveAction
 import com.dfdx047.liquidfiles.ui.dialogs.ArchiveActionsSheet
@@ -120,7 +124,6 @@ import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.dialogs.InPlaceConfirmDialog
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
 import com.dfdx047.liquidfiles.ui.dialogs.TestResultDialog
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -137,6 +140,7 @@ fun FilesScreen(
     viewModel: FileManagerViewModel,
     onPermissionRevoked: () -> Unit,
     onOpenApps: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val ui = viewModel.uiState
@@ -202,6 +206,7 @@ fun FilesScreen(
                 onJump = { viewModel.jumpTo(it) },
                 onNewFolder = { dialog = FilesDialog.CreateFolder },
                 onOpenSheet = { viewModel.showSheet() },
+                onOpenSettings = onOpenSettings,
             )
 
             TabStrip(
@@ -348,7 +353,7 @@ fun FilesScreen(
                 ) {
                     Text(
                         text = "${tab?.selection?.size ?: 0} selecionado(s)",
-                        color = LiquidCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 6.dp),
                     )
@@ -436,6 +441,7 @@ fun FilesScreen(
             viewModel = viewModel,
             onMountSaf = { safLauncher.launch(null) },
             onOpenApps = onOpenApps,
+            onOpenSettings = onOpenSettings,
         )
     }
 
@@ -556,6 +562,7 @@ private fun TopBar(
     onJump: (String) -> Unit,
     onNewFolder: () -> Unit,
     onOpenSheet: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -614,7 +621,7 @@ private fun TopBar(
                     Spacer(Modifier.width(8.dp))
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
-                        color = LiquidCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         strokeWidth = 2.dp,
                     )
                 }
@@ -627,6 +634,11 @@ private fun TopBar(
             icon = Icons.Rounded.CreateNewFolder,
             contentDescription = "Nova pasta",
             onClick = onNewFolder,
+        )
+        GlassIconButton(
+            icon = Icons.Rounded.Settings,
+            contentDescription = "Configurações",
+            onClick = onOpenSettings,
         )
         GlassIconButton(
             icon = Icons.Rounded.Layers,
@@ -669,8 +681,8 @@ private fun PrivilegeBadge(mode: BackendMode?) {
 
 // ---------------------------------------------------------------------- abas
 
-private fun modeColor(mode: BackendMode): Color = when (mode) {
-    BackendMode.LOCAL -> LiquidCyan
+private fun modeColor(mode: BackendMode, accent: Color): Color = when (mode) {
+    BackendMode.LOCAL -> accent
     BackendMode.ROOT -> Color(0xFFFBBF24)
     BackendMode.SHIZUKU -> LiquidViolet
     BackendMode.SAF -> Color(0xFF60A5FA)
@@ -706,7 +718,7 @@ private fun TabStrip(
         ) {
             items(tabs, key = { it.id }) { tab ->
                 val active = tab.id == activeId
-                val color = modeColor(tab.mode)
+                val color = modeColor(tab.mode, MaterialTheme.colorScheme.primary)
                 val safName = tab.safRootId?.let { id -> safRoots.firstOrNull { it.id == id }?.displayName }
                 Row(
                     modifier = Modifier
@@ -777,7 +789,7 @@ private fun StorageCard(ui: RootUiState) {
                 Icon(
                     imageVector = Icons.Rounded.Storage,
                     contentDescription = null,
-                    tint = LiquidCyan,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -856,7 +868,7 @@ private fun SearchRow(
             contentDescription = "Mostrar/ocultar arquivos ocultos",
             onClick = onToggleHidden,
             size = 44.dp,
-            tint = if (tab?.showHidden == true) LiquidCyan else TextPrimary,
+            tint = if (tab?.showHidden == true) MaterialTheme.colorScheme.primary else TextPrimary,
         )
     }
 }
@@ -948,10 +960,15 @@ private fun FileList(
             }
         }
 
+        val listState = rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                // Esmaecimento em vidro fosco nas bordas (tema ativo)
+                .frostedScrollEdge(listState),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
+            state = listState,
         ) {
             items(items, key = { it.path }) { entry ->
                 FileRow(
@@ -992,8 +1009,8 @@ private fun FileRow(
             .then(
                 if (selected) {
                     Modifier
-                        .background(LiquidCyan.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
-                        .border(1.dp, LiquidCyan.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                 } else {
                     Modifier
                 }
@@ -1072,7 +1089,7 @@ private fun FileRow(
             Box(
                 modifier = Modifier
                     .size(24.dp)
-                    .background(LiquidCyan, CircleShape),
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1131,7 +1148,7 @@ private fun BusyOverlay(text: String) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(24.dp),
-                    color = LiquidCyan,
+                    color = MaterialTheme.colorScheme.primary,
                     strokeWidth = 3.dp,
                 )
                 Spacer(Modifier.width(14.dp))

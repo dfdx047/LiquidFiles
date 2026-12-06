@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,9 +68,9 @@ import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
+import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -110,7 +111,7 @@ fun AppsScreen(
                     Icon(
                         imageVector = Icons.Rounded.Apps,
                         contentDescription = null,
-                        tint = LiquidCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(10.dp))
@@ -161,12 +162,13 @@ fun AppsScreen(
 
         // ------------------------------------------------------------ lista
         Box(Modifier.fillMaxSize()) {
+            val listState = rememberLazyListState()
             if (ui.apps.isEmpty() && ui.loading) {
                 Column(
                     Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    CircularProgressIndicator(color = LiquidCyan)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(10.dp))
                     Text("Carregando apps…", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -192,7 +194,11 @@ fun AppsScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Esmaecimento em vidro fosco nas bordas (tema ativo)
+                    .frostedScrollEdge(listState),
+                state = listState,
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 160.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -242,7 +248,7 @@ fun AppsScreen(
                 GlassPill(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                     Text(
                         text = "${ui.selection.size} selecionado(s)",
-                        color = LiquidCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 6.dp),
                     )
@@ -314,8 +320,8 @@ private fun AppRow(
             .then(
                 if (selected) {
                     Modifier
-                        .background(LiquidCyan.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
-                        .border(1.dp, LiquidCyan.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                 } else {
                     Modifier
                 }
@@ -329,8 +335,8 @@ private fun AppRow(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .background(LiquidCyan.copy(alpha = 0.10f), CircleShape)
-                .border(1.dp, LiquidCyan.copy(alpha = 0.25f), CircleShape),
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), CircleShape)
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             if (icon != null) {
@@ -340,7 +346,7 @@ private fun AppRow(
                     modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
                 )
             } else {
-                Icon(Icons.Rounded.Android, null, tint = LiquidCyan, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.Android, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             }
         }
         Column(
@@ -368,7 +374,7 @@ private fun AppRow(
             Box(
                 modifier = Modifier
                     .size(24.dp)
-                    .background(LiquidCyan, CircleShape),
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.Check, null, tint = Color(0xFF04222B), modifier = Modifier.size(16.dp))

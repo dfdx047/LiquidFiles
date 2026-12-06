@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -27,6 +26,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
@@ -34,8 +34,8 @@ import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
 import com.dfdx047.liquidfiles.ui.components.TaskPanel
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
+import com.dfdx047.liquidfiles.ui.screens.SettingsScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
-import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
 
 class MainActivity : ComponentActivity() {
@@ -46,7 +46,8 @@ class MainActivity : ComponentActivity() {
         ShizukuManager.init(this)
         FileOpener.cleanOldCache(this)
         setContent {
-            LiquidFilesTheme {
+            val settings by SettingsRepository.settings.collectAsState()
+            LiquidFilesTheme(settings = settings) {
                 LiquidRoot()
             }
         }
@@ -59,6 +60,7 @@ private fun LiquidRoot() {
     var granted by remember { mutableStateOf(StoragePermission.hasAccess(context)) }
     // Fase 2: gerenciador de apps (overlay) + painel flutuante de tarefas
     var showApps by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     val appsViewModel: AppsViewModel = viewModel()
 
     // Pede POST_NOTIFICATIONS na primeira tarefa (Android 13+) para a fila em segundo plano
@@ -88,6 +90,7 @@ private fun LiquidRoot() {
                 viewModel = viewModel,
                 onPermissionRevoked = { granted = false },
                 onOpenApps = { showApps = true },
+                onOpenSettings = { showSettings = true },
             )
         } else {
             WelcomeScreen(onGranted = { granted = true })
@@ -98,15 +101,20 @@ private fun LiquidRoot() {
 
         // Gerenciador de Apps em overlay de tela cheia
         if (showApps) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(DeepBackground)
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                LiquidAmbientBackground()
                 AppsScreen(
                     viewModel = appsViewModel,
                     onClose = { showApps = false },
                 )
+            }
+        }
+
+        // Tela de Configurações em overlay de tela cheia (tema ativo por trás)
+        if (showSettings) {
+            Box(Modifier.fillMaxSize()) {
+                LiquidAmbientBackground()
+                SettingsScreen(onClose = { showSettings = false })
             }
         }
     }

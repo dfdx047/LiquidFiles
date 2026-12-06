@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,8 +54,8 @@ import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
+import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -69,12 +70,14 @@ fun StorageModeSheet(
     viewModel: FileManagerViewModel,
     onMountSaf: () -> Unit,
     onOpenApps: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val palette = LocalLiquidPalette.current
 
     ModalBottomSheet(
         onDismissRequest = { viewModel.hideSheet() },
-        containerColor = Color(0xF20B1020),
+        containerColor = palette.surface.copy(alpha = 0.97f),
         scrimColor = Color.Black.copy(alpha = 0.6f),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
@@ -106,7 +109,7 @@ fun StorageModeSheet(
 
             StorageRow(
                 icon = Icons.Rounded.PhoneAndroid,
-                tint = LiquidCyan,
+                tint = MaterialTheme.colorScheme.primary,
                 title = "Armazenamento Interno",
                 subtitle = "/storage/emulated/0",
                 onClick = {
@@ -205,6 +208,22 @@ fun StorageModeSheet(
                 subtitle = "Backup de APK, desinstalar, limpar cache e info",
                 onClick = {
                     onOpenApps()
+                    viewModel.hideSheet()
+                },
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            // ---------------------------------------------------- configurações
+            SectionLabel("APP")
+
+            StorageRow(
+                icon = Icons.Rounded.Settings,
+                tint = MaterialTheme.colorScheme.primary,
+                title = "Configurações",
+                subtitle = "Temas, pasta inicial, arquivos ocultos e Sobre",
+                onClick = {
+                    onOpenSettings()
                     viewModel.hideSheet()
                 },
             )
