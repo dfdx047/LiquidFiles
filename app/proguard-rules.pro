@@ -1,0 +1,1 @@
+# ProGuard (minify desabilitado no release, mantido por padrão)

@@ -1,0 +1,73 @@
+package com.dfdx047.liquidfiles.data
+
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class FileKind { FOLDER, IMAGE, VIDEO, AUDIO, APK, ARCHIVE, CODE, TEXT, GENERIC }
+
+data class FileItem(
+    val file: File,
+    val name: String,
+    val isDirectory: Boolean,
+    val size: Long,
+    val lastModified: Long,
+    val kind: FileKind,
+)
+
+private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "ico", "avif", "svg")
+private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp", "ts", "flv", "wmv", "mpg", "mpeg")
+private val AUDIO_EXT = setOf("mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff", "mid", "midi", "amr")
+private val APK_EXT = setOf("apk", "xapk", "apks", "aab")
+private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "cab")
+private val CODE_EXT = setOf(
+    "kt", "kts", "java", "js", "ts", "jsx", "tsx", "py", "c", "cpp", "cc", "h", "hpp",
+    "cs", "go", "rs", "rb", "php", "swift", "lua", "sh", "bash", "zsh", "ps1", "bat",
+    "html", "htm", "css", "scss", "xml", "json", "yaml", "yml", "toml", "sql", "dart",
+    "gradle", "properties", "cmake",
+)
+private val TEXT_EXT = setOf("txt", "md", "log", "csv", "rtf", "ini", "cfg", "diff", "srt")
+
+fun File.kind(): FileKind {
+    if (isDirectory) return FileKind.FOLDER
+    val ext = extension.lowercase(Locale.US)
+    return when {
+        ext in IMAGE_EXT -> FileKind.IMAGE
+        ext in VIDEO_EXT -> FileKind.VIDEO
+        ext in AUDIO_EXT -> FileKind.AUDIO
+        ext in APK_EXT -> FileKind.APK
+        ext in ARCHIVE_EXT -> FileKind.ARCHIVE
+        ext in CODE_EXT -> FileKind.CODE
+        ext in TEXT_EXT -> FileKind.TEXT
+        else -> FileKind.GENERIC
+    }
+}
+
+fun formatSize(bytes: Long): String {
+    if (bytes < 0) return "—"
+    val kb = 1024.0
+    val mb = kb * 1024
+    val gb = mb * 1024
+    val locale = Locale.getDefault()
+    return when {
+        bytes < 1024 -> "$bytes B"
+        bytes < mb -> String.format(locale, "%.1f KB", bytes / kb)
+        bytes < gb -> String.format(locale, "%.1f MB", bytes / mb)
+        else -> String.format(locale, "%.2f GB", bytes / gb)
+    }
+}
+
+fun formatDate(timestamp: Long): String =
+    SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
+
+fun mimeFor(file: File): String {
+    val ext = file.extension.lowercase(Locale.US)
+    return when (ext) {
+        "apk", "xapk", "apks" -> "application/vnd.android.package-archive"
+        "zip" -> "application/zip"
+        "pdf" -> "application/pdf"
+        else -> android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(ext) ?: "*/*"
+    }
+}
