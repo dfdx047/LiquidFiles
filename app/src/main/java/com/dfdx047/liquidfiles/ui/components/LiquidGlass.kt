@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
@@ -44,7 +46,10 @@ import com.dfdx047.liquidfiles.ui.theme.TextPrimary
  *  - Liquid Glass: fundo translúcido em gradiente vertical sutil
  *    (simula refração de luz no topo) + borda fina especular tingida pela
  *    cor de destaque. A opacidade pode ser reduzida via [LocalGlassOpacity]
- *    (controle "Opacidade da barra de tarefas" nas Configurações).
+ *    (controle "Opacidade da barra de tarefas" nas Configurações). Os novos
+ *    controles "Intensidade do Desfoque" e "Transparência do Vidro" (seção
+ *    Liquid Glass nas Configurações) regulam o brilho especular das
+ *    superfícies e o quanto o vidro fica transparente.
  *  - Sólido: superfície sólida limpa + borda sutil (sem blur pesado).
  *  - Synthwave: card escuro com borda em gradiente neon magenta → ciano.
  */
@@ -55,17 +60,34 @@ fun Modifier.liquidGlass(
 ): Modifier {
     val palette = LocalLiquidPalette.current
     val opacity = LocalGlassOpacity.current.coerceIn(0.35f, 1f)
+    // Controles do tema Liquid Glass (Configurações → Liquid Glass)
+    val settings by SettingsRepository.settings.collectAsState()
+    val blur = settings.liquidBlurIntensity.coerceIn(0f, 1f)
+    val transparency = settings.liquidTransparency.coerceIn(0.15f, 0.95f)
     val fill = when (palette.mode) {
-        AppThemeMode.LIQUID_GLASS -> Modifier
-            // Base escura sutil: garante legibilidade sobre as pastas do fundo
-            .background(palette.background.copy(alpha = 0.55f * opacity))
-            .background(
-                Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = 0.15f * opacity),
-                    0.22f to Color.White.copy(alpha = 0.09f * opacity),
-                    1.0f to Color.White.copy(alpha = 0.05f * opacity),
+        AppThemeMode.LIQUID_GLASS -> {
+            // Transparência: quanto maior, mais "vidro" (menos base escura)
+            val baseAlpha = (1f - transparency) * 1.22f * opacity
+            // Desfoque: intensidade espalha/suaviza o brilho especular do vidro
+            // (≈1.05 no padrão 0.65 — visual equivalente ao anterior)
+            val sheen = 0.4f + blur
+            Modifier
+                // Base escura sutil: garante legibilidade sobre as pastas do fundo
+                .background(palette.background.copy(alpha = baseAlpha))
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(
+                            alpha = (0.15f * sheen).coerceAtMost(0.30f) * opacity,
+                        ),
+                        0.22f to Color.White.copy(
+                            alpha = (0.09f * sheen).coerceAtMost(0.20f) * opacity,
+                        ),
+                        1.0f to Color.White.copy(
+                            alpha = (0.05f * sheen).coerceAtMost(0.12f) * opacity,
+                        ),
+                    )
                 )
-            )
+        }
         AppThemeMode.SOLID -> Modifier.background(palette.surface)
         AppThemeMode.SYNTHWAVE -> Modifier.background(
             Brush.verticalGradient(

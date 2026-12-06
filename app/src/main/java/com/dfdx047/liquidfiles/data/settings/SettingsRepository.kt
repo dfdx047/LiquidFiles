@@ -31,15 +31,6 @@ enum class AccentColor(val rotulo: String, val corHex: Long) {
     ROSA("Rosa", 0xFFEC4899),
 }
 
-/** Atalhos rápidos que podem aparecer na barra superior dinâmica. */
-enum class TopBarShortcut(val rotulo: String) {
-    BUSCA("Busca"),
-    ORDENAR("Ordenar"),
-    OCULTOS("Ocultos"),
-    NOVA_PASTA("Nova Pasta"),
-    CONFIGURACOES("Configurações"),
-}
-
 /** Aparência do menu flutuante (FAB / barra de ações). */
 enum class FabStyle(val rotulo: String, val descricao: String) {
     CAPSULA("Cápsula Flutuante", "Pill translúcida que abre Armazenamentos & Modos."),
@@ -58,8 +49,6 @@ data class AppSettings(
     // ------------------------------------------------------------ UI/UX (Fase 4)
     /** Opacidade da barra inferior/painéis flutuantes (35%–100%). */
     val bottomBarOpacity: Float = 0.85f,
-    /** Atalhos visíveis na barra superior dinâmica. */
-    val topBarShortcuts: Set<TopBarShortcut> = TopBarShortcut.entries.toSet(),
     /** Barra superior em modo compacto (menos padding/altura). */
     val topBarCompact: Boolean = false,
     /** Abrir o app já com 2 abas (Interno + Downloads). */
@@ -70,6 +59,11 @@ data class AppSettings(
     val fabStyle: FabStyle = FabStyle.CAPSULA,
     /** Esconder o menu flutuante ao rolar para baixo. */
     val fabHideOnScroll: Boolean = false,
+    // ------------------------------------------------------------ Liquid Glass (controles de vidro)
+    /** Intensidade do desfoque (blur) dos orbes/fundo e superfícies (0–1). */
+    val liquidBlurIntensity: Float = 0.65f,
+    /** Transparência dos cards/componentes em vidro (0.15–0.95). */
+    val liquidTransparency: Float = 0.55f,
 )
 
 /**
@@ -87,12 +81,13 @@ object SettingsRepository {
     private const val KEY_SHOW_HIDDEN = "show_hidden_default"
     private const val KEY_LAST_PATH = "last_opened_path"
     private const val KEY_BOTTOM_BAR_OPACITY = "bottom_bar_opacity"
-    private const val KEY_TOPBAR_SHORTCUTS = "topbar_shortcuts"
     private const val KEY_TOPBAR_COMPACT = "topbar_compact"
     private const val KEY_DUAL_TAB_STARTUP = "dual_tab_startup"
     private const val KEY_DUAL_PANEL = "dual_panel_enabled"
     private const val KEY_FAB_STYLE = "fab_style"
     private const val KEY_FAB_HIDE_ON_SCROLL = "fab_hide_on_scroll"
+    private const val KEY_LIQUID_BLUR = "liquid_blur_intensity"
+    private const val KEY_LIQUID_TRANSPARENCY = "liquid_transparency"
 
     private var prefs: SharedPreferences? = null
 
@@ -119,10 +114,6 @@ object SettingsRepository {
             showHiddenByDefault = p.getBoolean(KEY_SHOW_HIDDEN, false),
             lastOpenedPath = p.getString(KEY_LAST_PATH, null)?.takeIf { it.isNotBlank() },
             bottomBarOpacity = p.getFloat(KEY_BOTTOM_BAR_OPACITY, 0.85f).coerceIn(0.35f, 1f),
-            topBarShortcuts = p.getStringSet(KEY_TOPBAR_SHORTCUTS, null)
-                ?.mapNotNull { name -> runCatching { TopBarShortcut.valueOf(name) }.getOrNull() }
-                ?.toSet()
-                ?: TopBarShortcut.entries.toSet(),
             topBarCompact = p.getBoolean(KEY_TOPBAR_COMPACT, false),
             dualTabStartup = p.getBoolean(KEY_DUAL_TAB_STARTUP, false),
             dualPanelEnabled = p.getBoolean(KEY_DUAL_PANEL, false),
@@ -130,6 +121,8 @@ object SettingsRepository {
                 FabStyle.valueOf(p.getString(KEY_FAB_STYLE, null) ?: "")
             },
             fabHideOnScroll = p.getBoolean(KEY_FAB_HIDE_ON_SCROLL, false),
+            liquidBlurIntensity = p.getFloat(KEY_LIQUID_BLUR, 0.65f).coerceIn(0f, 1f),
+            liquidTransparency = p.getFloat(KEY_LIQUID_TRANSPARENCY, 0.55f).coerceIn(0.15f, 0.95f),
         )
     }
 
@@ -146,11 +139,6 @@ object SettingsRepository {
     fun setBottomBarOpacity(opacity: Float) =
         update { copy(bottomBarOpacity = opacity.coerceIn(0.35f, 1f)) }
 
-    fun setTopBarShortcut(shortcut: TopBarShortcut, enabled: Boolean) = update {
-        val next = if (enabled) topBarShortcuts + shortcut else topBarShortcuts - shortcut
-        copy(topBarShortcuts = next)
-    }
-
     fun setTopBarCompact(compact: Boolean) = update { copy(topBarCompact = compact) }
 
     fun setDualTabStartup(enabled: Boolean) = update { copy(dualTabStartup = enabled) }
@@ -161,11 +149,20 @@ object SettingsRepository {
 
     fun setFabHideOnScroll(hide: Boolean) = update { copy(fabHideOnScroll = hide) }
 
+    fun setLiquidBlurIntensity(intensity: Float) =
+        update { copy(liquidBlurIntensity = intensity.coerceIn(0f, 1f)) }
+
+    fun setLiquidTransparency(transparency: Float) =
+        update { copy(liquidTransparency = transparency.coerceIn(0.15f, 0.95f)) }
+
     /** Registra a última pasta aberta em modo LOCAL (para StartupFolder.LAST_OPENED). */
     fun rememberOpenedPath(path: String) {
         val clean = path.trim().ifEmpty { return }
         if (_settings.value.lastOpenedPath == clean) return
         update { copy(lastOpenedPath = clean) }
+        // commit() síncrono: a última pasta precisa estar gravada em disco antes
+        // de qualquer morte do processo (apply() é assíncrono e podia se perder).
+        prefs?.edit()?.putString(KEY_LAST_PATH, clean)?.commit()
     }
 
     private fun update(transform: AppSettings.() -> AppSettings) {
@@ -179,12 +176,13 @@ object SettingsRepository {
             ?.putBoolean(KEY_SHOW_HIDDEN, next.showHiddenByDefault)
             ?.putString(KEY_LAST_PATH, next.lastOpenedPath)
             ?.putFloat(KEY_BOTTOM_BAR_OPACITY, next.bottomBarOpacity)
-            ?.putStringSet(KEY_TOPBAR_SHORTCUTS, next.topBarShortcuts.map { it.name }.toSet())
             ?.putBoolean(KEY_TOPBAR_COMPACT, next.topBarCompact)
             ?.putBoolean(KEY_DUAL_TAB_STARTUP, next.dualTabStartup)
             ?.putBoolean(KEY_DUAL_PANEL, next.dualPanelEnabled)
             ?.putString(KEY_FAB_STYLE, next.fabStyle.name)
             ?.putBoolean(KEY_FAB_HIDE_ON_SCROLL, next.fabHideOnScroll)
+            ?.putFloat(KEY_LIQUID_BLUR, next.liquidBlurIntensity)
+            ?.putFloat(KEY_LIQUID_TRANSPARENCY, next.liquidTransparency)
             ?.apply()
     }
 

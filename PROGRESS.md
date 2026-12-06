@@ -1,5 +1,28 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — RODADA DE CORREÇÕES: animações suaves + fixes de UX
+
+- Fim do "pulo seco": barra superior com `expandVertically`/`shrinkVertically`
+  (spring StiffnessMediumLow) + fade e `animateContentSize` no container pai
+  (Arquivos, Configurações e Sobre).
+- Troca de aba fluida via `AnimatedContent(activeTabId)` (fade+slide+scale 0.98);
+  Sobre/Configurações/Apps/diálogos (`GlassDialog`) com fade+slide+scale leve.
+- Removida a cápsula ⚡ da barra superior (cortava o título): top bar limpa com
+  voltar, breadcrumb, selo de privilégio e Busca/Configurações discretas; card
+  "Atalhos rápidos" e `TopBarShortcut` excluídos das Configurações.
+- Abertura direta corrigida: `ensureStartupLoaded()` cria/recarrega a aba inicial
+  (Interno/Downloads/Última pasta) sem toque; tocar em pasta agora grava a última
+  pasta e `rememberOpenedPath` persiste com `commit()` síncrono.
+- `BackHandler` respeita a pilha (Sobre→Configurações→Arquivos; Apps limpa
+  seleção/fecha) — nunca sai do app dentro de sub-telas.
+- Material You oculto (AnimatedVisibility) quando o tema é Synthwave.
+- Novas prefs `liquidBlurIntensity` (0–1) e `liquidTransparency` (0.15–0.95) com
+  sliders em Configurações; conectadas ao blur dos orbes e à transparência dos
+  cards em `LiquidGlass.kt`/`LiquidAmbientBackground.kt`.
+- Painel Duplo real: lado a lado (horizontal/tablet) e topo/base (retrato), com
+  borda do painel ativo, toque para ativar e carga imediata ao ligar o switch.
+- Build JDK 17 (`--no-daemon`) → BUILD SUCCESSFUL; APK debug ~99 MB.
+
 ## 2026-12-06 — FASE 4: UI/UX + Modo Horizontal + Personalização + Sobre dedicado
 
 - `FrostedScrollEdge`: alcance ampliado (topo 40dp / base 88dp) + `frostedItemEdge` anima

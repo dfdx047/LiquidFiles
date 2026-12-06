@@ -1,5 +1,6 @@
 package com.dfdx047.liquidfiles.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -86,6 +87,16 @@ fun AppsScreen(
 ) {
     val context = LocalContext.current
     val ui = viewModel.uiState
+
+    // Voltar: limpa a seleção ativa ou fecha a tela e volta para Arquivos —
+    // nunca sai do aplicativo
+    BackHandler {
+        if (ui.selectionMode && ui.selection.isNotEmpty()) {
+            viewModel.clearSelection()
+        } else {
+            onClose()
+        }
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // ------------------------------------------------------------ topo

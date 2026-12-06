@@ -133,6 +133,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private var nextTabId = 1
+    private var startupEnsured = false
 
     init {
         ShizukuManager.init(app)
@@ -163,6 +164,26 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Caminho da pasta Downloads (pública). */
     private fun downloadsPath(): String =
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+
+    /**
+     * Rede de segurança da abertura (chamada pela FilesScreen assim que a
+     * permissão de armazenamento é concedida): garante que exista a aba
+     * inicial ([startupPath]: Interno, Downloads ou Última pasta aberta) e
+     * que o carregamento já tenha sido disparado — sem exigir nenhum toque.
+     */
+    fun ensureStartupLoaded() {
+        if (startupEnsured) return
+        startupEnsured = true
+        if (uiState.tabs.isEmpty()) {
+            addTab(BackendMode.LOCAL, null, startupPath())
+        } else {
+            val tab = activeTab ?: uiState.tabs.first()
+            // Primeira carga pode ter falhado (permissão ainda não efetivada): recarrega
+            if (!tab.loading && tab.items.isEmpty() && tab.pathStack.isNotEmpty()) {
+                loadDirectory(tab.id)
+            }
+        }
+    }
 
     /** Pasta inicial conforme as preferências (Interno / Downloads / Última aberta). */
     private fun startupPath(): String {
@@ -487,7 +508,10 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun navigateToResolved(tabId: Int, path: String) {
+        val tab = findTab(tabId) ?: return
         updateTab(tabId) { it.copy(pathStack = it.pathStack + path, selection = emptySet()) }
+        // Tocar numa pasta também conta como "última pasta aberta"
+        rememberLocalPath(tab, path)
         loadDirectory(tabId)
     }
 

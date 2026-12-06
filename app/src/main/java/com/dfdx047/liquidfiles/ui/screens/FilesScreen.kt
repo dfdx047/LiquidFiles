@@ -5,13 +5,23 @@ import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -115,7 +125,6 @@ import com.dfdx047.liquidfiles.data.installer.InstallMode
 import com.dfdx047.liquidfiles.data.settings.AppSettings
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
-import com.dfdx047.liquidfiles.data.settings.TopBarShortcut
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.SortBy
@@ -203,15 +212,26 @@ fun FilesScreen(
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
     }
 
-    // Painel duplo: modo horizontal/tablet + opção ativa → garante 2 abas abertas
-    val dualPanelRequested = settings.dualPanelEnabled && isWideLayout()
+    // Painel duplo: dois painéis independentes (lado a lado no horizontal/tablet
+    // ou topo/base no retrato) → garante 2 abas abertas com conteúdo já carregado
+    val dualPanelRequested = settings.dualPanelEnabled
     LaunchedEffect(dualPanelRequested, ui.tabs.size) {
         if (dualPanelRequested && ui.tabs.size < 2) {
             viewModel.addTab(BackendMode.LOCAL, null, downloadsPath)
         }
     }
     val dualPanel = dualPanelRequested && ui.tabs.size >= 2
+    val panelsSideBySide = isWideLayout()
     val tabB = if (dualPanel) ui.tabs.firstOrNull { it.id != ui.activeTabId } else null
+    val safRootNameB = tabB?.safRootId?.let { id ->
+        ui.safRoots.firstOrNull { it.id == id }?.displayName
+    }
+
+    // Abre já com a pasta inicial (Interno/Downloads/Última pasta) carregada,
+    // sem exigir nenhum toque do usuário
+    LaunchedEffect(Unit) {
+        viewModel.ensureStartupLoaded()
+    }
     val filteredB = remember(tabB?.items, tabB?.query) {
         val items = tabB?.items ?: emptyList()
         val q = tabB?.query?.trim() ?: ""
@@ -254,26 +274,38 @@ fun FilesScreen(
     val supportsMetadata = tab?.mode == BackendMode.ROOT || tab?.mode == BackendMode.SHIZUKU
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Barra superior dinâmica: esconde ao rolar para baixo, mostra ao rolar para cima
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                // Container pai acompanha o conteúdo sem "pulo seco" quando a
+                // barra superior recolhe/estende ao rolar
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    )
+                ),
+        ) {
+            // Barra superior: recolhe/estende com mola + fade (desliza suave,
+            // sem salto seco da barra de armazenamento/lista abaixo)
             AnimatedVisibility(
                 visible = tracker.visible,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { -it },
+                enter = expandVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ) + fadeIn(tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ) + fadeOut(tween(180)),
             ) {
                 TopBar(
-                    ui = ui,
                     tab = tab,
                     safRootName = safRootName,
                     compact = compact || settings.topBarCompact,
-                    enabledShortcuts = settings.topBarShortcuts,
                     searchFocusRequester = searchFocus,
                     onBack = { viewModel.goBack() },
                     onJump = { viewModel.jumpTo(it) },
-                    onNewFolder = { dialog = FilesDialog.CreateFolder },
                     onOpenSettings = onOpenSettings,
-                    onCycleSort = { cycleSort() },
-                    onToggleHidden = { viewModel.toggleHidden() },
                 )
             }
 
@@ -325,25 +357,170 @@ fun FilesScreen(
             }
 
             if (dualPanel && tab != null && tabB != null) {
-                // ------------------------------------------------- painel duplo lado a lado
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                // --------------------------------- painel duplo: 2 pastas simultâneas
+                // Lado a lado no horizontal/tablet; topo e base no modo retrato.
+                // A borda destaca o painel ativo; tocar em qualquer um o ativa.
+                if (panelsSideBySide) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DualPanelSurface(
+                            active = true,
+                            label = tabLabel(tab, safRootName),
+                            onActivate = {},
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            FileList(
+                                items = filteredItems,
+                                selection = tab.selection,
+                                query = tab.query,
+                                loading = tab.loading,
+                                scrollTracker = tracker,
+                                iconLoader = { viewModel.apkIconFor(it) },
+                                onItemClick = { entry ->
+                                    if (tab.selectionActive) {
+                                        viewModel.toggleSelection(entry.path)
+                                    } else if (ArchiveFormats.isSupported(entry.name)) {
+                                        archiveMenuEntry = entry
+                                    } else {
+                                        viewModel.openEntry(entry)
+                                    }
+                                },
+                                onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
+                            )
+                        }
+                        DualPanelSurface(
+                            active = false,
+                            label = tabLabel(tabB, safRootNameB),
+                            onActivate = { viewModel.switchTab(tabB.id) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            FileList(
+                                items = filteredB,
+                                selection = tabB.selection,
+                                query = tabB.query,
+                                loading = tabB.loading,
+                                scrollTracker = tracker,
+                                iconLoader = { viewModel.apkIconFor(it) },
+                                onItemClick = { entry ->
+                                    // Ações no painel secundário ativam a aba correspondente
+                                    viewModel.switchTab(tabB.id)
+                                    if (tabB.selectionActive) {
+                                        viewModel.toggleSelection(entry.path)
+                                    } else if (ArchiveFormats.isSupported(entry.name)) {
+                                        archiveMenuEntry = entry
+                                    } else {
+                                        viewModel.openEntry(entry)
+                                    }
+                                },
+                                onItemLongClick = { entry ->
+                                    viewModel.switchTab(tabB.id)
+                                    viewModel.toggleSelection(entry.path)
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DualPanelSurface(
+                            active = true,
+                            label = tabLabel(tab, safRootName),
+                            onActivate = {},
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            FileList(
+                                items = filteredItems,
+                                selection = tab.selection,
+                                query = tab.query,
+                                loading = tab.loading,
+                                scrollTracker = tracker,
+                                iconLoader = { viewModel.apkIconFor(it) },
+                                onItemClick = { entry ->
+                                    if (tab.selectionActive) {
+                                        viewModel.toggleSelection(entry.path)
+                                    } else if (ArchiveFormats.isSupported(entry.name)) {
+                                        archiveMenuEntry = entry
+                                    } else {
+                                        viewModel.openEntry(entry)
+                                    }
+                                },
+                                onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
+                            )
+                        }
+                        DualPanelSurface(
+                            active = false,
+                            label = tabLabel(tabB, safRootNameB),
+                            onActivate = { viewModel.switchTab(tabB.id) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            FileList(
+                                items = filteredB,
+                                selection = tabB.selection,
+                                query = tabB.query,
+                                loading = tabB.loading,
+                                scrollTracker = tracker,
+                                iconLoader = { viewModel.apkIconFor(it) },
+                                onItemClick = { entry ->
+                                    viewModel.switchTab(tabB.id)
+                                    if (tabB.selectionActive) {
+                                        viewModel.toggleSelection(entry.path)
+                                    } else if (ArchiveFormats.isSupported(entry.name)) {
+                                        archiveMenuEntry = entry
+                                    } else {
+                                        viewModel.openEntry(entry)
+                                    }
+                                },
+                                onItemLongClick = { entry ->
+                                    viewModel.switchTab(tabB.id)
+                                    viewModel.toggleSelection(entry.path)
+                                },
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Conteúdo da aba ativa com transição suave ao trocar de aba
+                AnimatedContent(
+                    targetState = ui.activeTabId,
+                    label = "tabContent",
+                    transitionSpec = {
+                        (
+                            fadeIn(tween(220)) +
+                                slideInHorizontally(tween(280)) { it / 6 } +
+                                scaleIn(tween(220), initialScale = 0.98f)
+                            ) togetherWith (
+                            fadeOut(tween(160)) +
+                                slideOutHorizontally(tween(240)) { -it / 6 } +
+                                scaleOut(tween(160), targetScale = 0.98f)
+                            )
+                    },
+                ) { tabId ->
+                    val contentTab = ui.tabs.firstOrNull { it.id == tabId }
+                    val contentItems = remember(contentTab?.items, contentTab?.query) {
+                        val items = contentTab?.items ?: emptyList()
+                        val q = contentTab?.query?.trim() ?: ""
+                        if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
+                    }
                     FileList(
-                        modifier = Modifier.weight(1f),
-                        items = filteredItems,
-                        selection = tab.selection,
-                        query = tab.query,
-                        loading = tab.loading,
+                        items = contentItems,
+                        selection = contentTab?.selection ?: emptySet(),
+                        query = contentTab?.query ?: "",
+                        loading = contentTab?.loading ?: false,
                         scrollTracker = tracker,
                         iconLoader = { viewModel.apkIconFor(it) },
                         onItemClick = { entry ->
-                            if (tab.selectionActive) {
+                            if (contentTab?.selectionActive == true) {
                                 viewModel.toggleSelection(entry.path)
                             } else if (ArchiveFormats.isSupported(entry.name)) {
+                                // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
                                 archiveMenuEntry = entry
                             } else {
                                 viewModel.openEntry(entry)
@@ -351,51 +528,7 @@ fun FilesScreen(
                         },
                         onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
                     )
-                    FileList(
-                        modifier = Modifier.weight(1f),
-                        items = filteredB,
-                        selection = tabB.selection,
-                        query = tabB.query,
-                        loading = tabB.loading,
-                        scrollTracker = tracker,
-                        iconLoader = { viewModel.apkIconFor(it) },
-                        onItemClick = { entry ->
-                            // Ações no painel secundário ativam a aba correspondente
-                            viewModel.switchTab(tabB.id)
-                            if (tabB.selectionActive) {
-                                viewModel.toggleSelection(entry.path)
-                            } else if (ArchiveFormats.isSupported(entry.name)) {
-                                archiveMenuEntry = entry
-                            } else {
-                                viewModel.openEntry(entry)
-                            }
-                        },
-                        onItemLongClick = { entry ->
-                            viewModel.switchTab(tabB.id)
-                            viewModel.toggleSelection(entry.path)
-                        },
-                    )
                 }
-            } else {
-                FileList(
-                    items = filteredItems,
-                    selection = tab?.selection ?: emptySet(),
-                    query = tab?.query ?: "",
-                    loading = tab?.loading ?: false,
-                    scrollTracker = tracker,
-                    iconLoader = { viewModel.apkIconFor(it) },
-                    onItemClick = { entry ->
-                        if (tab?.selectionActive == true) {
-                            viewModel.toggleSelection(entry.path)
-                        } else if (ArchiveFormats.isSupported(entry.name)) {
-                            // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
-                            archiveMenuEntry = entry
-                        } else {
-                            viewModel.openEntry(entry)
-                        }
-                    },
-                    onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
-                )
             }
         }
 
@@ -691,28 +824,21 @@ fun FilesScreen(
 // ---------------------------------------------------------------------- top bar
 
 /**
- * Barra superior dinâmica e limpa: botão voltar, breadcrumb clicável, selo de
- * privilégio e uma cápsula de atalhos que expande sob demanda apenas as ações
- * escolhidas pelo usuário em Configurações ("Personalização da barra superior").
+ * Barra superior limpa: botão voltar, breadcrumb clicável com espaço de sobra,
+ * selo de privilégio (Root/Shizuku/SAF) e ícones discretos de Busca e
+ * Configurações — sem cápsula expansível (que cortava o nome da pasta).
  * Em modo compacto/horizontal os paddings encolhem para liberar área útil.
  */
 @Composable
 private fun TopBar(
-    ui: RootUiState,
     tab: TabState?,
     safRootName: String?,
     compact: Boolean,
-    enabledShortcuts: Set<TopBarShortcut>,
     searchFocusRequester: FocusRequester,
     onBack: () -> Unit,
     onJump: (String) -> Unit,
-    onNewFolder: () -> Unit,
     onOpenSettings: () -> Unit,
-    onCycleSort: () -> Unit,
-    onToggleHidden: () -> Unit,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-    val shortcuts = TopBarShortcut.entries.filter { it in enabledShortcuts }
     val hPad = if (compact) 10.dp else 14.dp
     val vPad = if (compact) 3.dp else 8.dp
     val btnSize = if (compact) 36.dp else 42.dp
@@ -733,7 +859,7 @@ private fun TopBar(
             size = btnSize,
         )
 
-        // Breadcrumb clicável
+        // Breadcrumb clicável (com espaço de sobra — nada corta o título)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -766,7 +892,7 @@ private fun TopBar(
                             text = label,
                             color = if (isLast) TextPrimary else TextSecondary,
                             fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -788,82 +914,86 @@ private fun TopBar(
 
         PrivilegeBadge(tab?.mode)
 
-        // ------------------------------------------------------------ cápsula dinâmica de atalhos
+        // Ícones discretos — sem expandir nada que corte o título
+        GlassIconButton(
+            icon = Icons.Rounded.Search,
+            contentDescription = "Buscar nesta pasta",
+            onClick = { runCatching { searchFocusRequester.requestFocus() } },
+            size = btnSize,
+        )
+        GlassIconButton(
+            icon = Icons.Rounded.Settings,
+            contentDescription = "Configurações",
+            onClick = onOpenSettings,
+            size = btnSize,
+        )
+    }
+}
+
+/**
+ * Superfície de um dos dois painéis do "Painel Duplo": etiqueta com o nome da
+ * pasta, borda de destaque no painel ativo e toque para ativá-lo.
+ */
+@Composable
+private fun DualPanelSurface(
+    active: Boolean,
+    label: String,
+    onActivate: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val palette = LocalLiquidPalette.current
+    Column(modifier) {
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            AnimatedVisibility(
-                visible = menuExpanded && shortcuts.isNotEmpty(),
-                enter = fadeIn() + expandHorizontally(),
-                exit = fadeOut() + shrinkHorizontally(),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    shortcuts.forEach { shortcut ->
-                        when (shortcut) {
-                            TopBarShortcut.BUSCA -> GlassIconButton(
-                                icon = Icons.Rounded.Search,
-                                contentDescription = "Buscar nesta pasta",
-                                onClick = {
-                                    menuExpanded = false
-                                    runCatching { searchFocusRequester.requestFocus() }
-                                },
-                                size = btnSize,
-                            )
-                            TopBarShortcut.ORDENAR -> GlassIconButton(
-                                icon = Icons.Rounded.Sort,
-                                contentDescription = "Alternar ordenação",
-                                onClick = onCycleSort,
-                                size = btnSize,
-                            )
-                            TopBarShortcut.OCULTOS -> GlassIconButton(
-                                icon = if (tab?.showHidden == true) {
-                                    Icons.Rounded.Visibility
-                                } else {
-                                    Icons.Rounded.VisibilityOff
-                                },
-                                contentDescription = "Mostrar/ocultar arquivos ocultos",
-                                onClick = onToggleHidden,
-                                size = btnSize,
-                                tint = if (tab?.showHidden == true) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    TextPrimary
-                                },
-                            )
-                            TopBarShortcut.NOVA_PASTA -> GlassIconButton(
-                                icon = Icons.Rounded.CreateNewFolder,
-                                contentDescription = "Nova pasta",
-                                onClick = {
-                                    menuExpanded = false
-                                    onNewFolder()
-                                },
-                                size = btnSize,
-                            )
-                            TopBarShortcut.CONFIGURACOES -> GlassIconButton(
-                                icon = Icons.Rounded.Settings,
-                                contentDescription = "Configurações",
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenSettings()
-                                },
-                                size = btnSize,
-                            )
-                        }
-                    }
-                }
-            }
-            GlassIconButton(
-                icon = if (menuExpanded) Icons.Rounded.Close else Icons.Rounded.Bolt,
-                contentDescription = if (menuExpanded) {
-                    "Fechar atalhos rápidos"
-                } else {
-                    "Atalhos rápidos"
-                },
-                onClick = { menuExpanded = !menuExpanded },
-                size = btnSize,
-                tint = if (menuExpanded) MaterialTheme.colorScheme.primary else TextPrimary,
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .background(
+                        if (active) palette.accent else TextSecondary.copy(alpha = 0.45f),
+                        CircleShape,
+                    ),
             )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                color = if (active) TextPrimary else TextSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (active) {
+                Text(
+                    text = "ATIVO",
+                    color = palette.accent,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(20.dp))
+                .border(
+                    width = if (active) 2.dp else 1.dp,
+                    color = if (active) {
+                        palette.accent.copy(alpha = 0.75f)
+                    } else {
+                        Color.White.copy(alpha = 0.10f)
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .clickable(onClick = onActivate),
+        ) {
+            content()
         }
     }
 }

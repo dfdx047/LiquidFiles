@@ -1,5 +1,12 @@
 package com.dfdx047.liquidfiles.ui.dialogs
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +28,11 @@ import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,8 +42,13 @@ import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** Base de diálogo "vidro fosco" sobre fundo escurecido. */
+/**
+ * Base de diálogo "vidro fosco" sobre fundo escurecido, com transição suave
+ * ao abrir (fade + escala + slide) e ao fechar (fade + escala).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassDialog(
@@ -44,51 +61,73 @@ fun GlassDialog(
     dismissText: String = "Cancelar",
     content: @Composable () -> Unit,
 ) {
+    var closing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    // Fecha com animação: espera o exit completar antes de remover a janela
+    fun requestDismiss() {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                delay(190)
+                onDismiss()
+            }
+        }
+    }
+
     BasicAlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .imePadding(),
-            contentAlignment = Alignment.Center,
+        AnimatedVisibility(
+            visible = !closing,
+            enter = fadeIn(tween(200)) +
+                scaleIn(tween(240), initialScale = 0.92f) +
+                slideInVertically(tween(260)) { it / 24 },
+            exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.92f),
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .padding(horizontal = 28.dp)
-                    .widthInMax()
-                    .liquidGlass(RoundedCornerShape(28.dp))
-                    .padding(22.dp),
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .imePadding(),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = title,
-                    style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                )
-                Spacer(Modifier.height(14.dp))
-                content()
-                Spacer(Modifier.height(22.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 28.dp)
+                        .widthInMax()
+                        .liquidGlass(RoundedCornerShape(28.dp))
+                        .padding(22.dp),
                 ) {
-                    if (dismissText.isNotEmpty()) {
-                        GlassButton(
-                            text = dismissText,
-                            onClick = onDismiss,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                    }
-                    GlassButton(
-                        text = confirmText,
-                        onClick = onConfirm,
-                        enabled = confirmEnabled,
-                        fill = !danger,
-                        contentColor = if (danger) Color(0xFFFF8A96) else Color(0xFF04222B),
+                    Text(
+                        text = title,
+                        style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
                     )
+                    Spacer(Modifier.height(14.dp))
+                    content()
+                    Spacer(Modifier.height(22.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (dismissText.isNotEmpty()) {
+                            GlassButton(
+                                text = dismissText,
+                                onClick = { requestDismiss() },
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        GlassButton(
+                            text = confirmText,
+                            onClick = onConfirm,
+                            enabled = confirmEnabled && !closing,
+                            fill = !danger,
+                            contentColor = if (danger) Color(0xFFFF8A96) else Color(0xFF04222B),
+                        )
+                    }
                 }
             }
         }

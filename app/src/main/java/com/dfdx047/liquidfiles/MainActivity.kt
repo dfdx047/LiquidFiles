@@ -7,8 +7,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -84,6 +93,16 @@ private fun LiquidRoot() {
         // Orbes de luz ambiente por trás de todo o conteúdo
         LiquidAmbientBackground()
 
+        // Rede de segurança da pilha de voltar: com Configurações ou Apps
+        // abertos, voltar fecha a camada do topo — nunca sai do aplicativo.
+        // (As telas filhas registram handlers mais específicos e têm prioridade.)
+        BackHandler(enabled = showApps || showSettings) {
+            when {
+                showApps -> showApps = false
+                else -> showSettings = false
+            }
+        }
+
         if (granted) {
             val viewModel: FileManagerViewModel = viewModel()
             FilesScreen(
@@ -99,8 +118,20 @@ private fun LiquidRoot() {
         // Painel flutuante Liquid Glass da fila de tarefas (minimizável em pill)
         TaskPanel(modifier = Modifier.align(Alignment.BottomEnd))
 
+        // Transições suaves de tela cheia: fade + slide + escala leve
+        val overlayEnter = fadeIn(tween(220)) +
+            slideInVertically(tween(300)) { it / 10 } +
+            scaleIn(tween(240), initialScale = 0.98f)
+        val overlayExit = fadeOut(tween(180)) +
+            slideOutVertically(tween(260)) { it / 10 } +
+            scaleOut(tween(200), targetScale = 0.98f)
+
         // Gerenciador de Apps em overlay de tela cheia
-        if (showApps) {
+        AnimatedVisibility(
+            visible = showApps,
+            enter = overlayEnter,
+            exit = overlayExit,
+        ) {
             Box(Modifier.fillMaxSize()) {
                 LiquidAmbientBackground()
                 AppsScreen(
@@ -111,7 +142,11 @@ private fun LiquidRoot() {
         }
 
         // Tela de Configurações em overlay de tela cheia (tema ativo por trás)
-        if (showSettings) {
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = overlayEnter,
+            exit = overlayExit,
+        ) {
             Box(Modifier.fillMaxSize()) {
                 LiquidAmbientBackground()
                 SettingsScreen(onClose = { showSettings = false })

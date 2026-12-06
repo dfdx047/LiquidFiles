@@ -2,11 +2,22 @@ package com.dfdx047.liquidfiles.ui.screens
 
 import android.os.Build
 import android.os.Environment
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,7 +79,6 @@ import com.dfdx047.liquidfiles.data.settings.AppThemeMode
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
-import com.dfdx047.liquidfiles.data.settings.TopBarShortcut
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
@@ -89,20 +99,48 @@ import kotlin.math.roundToInt
 /**
  * Tela de Configurações (PT-BR): Aparência com prévia dos 3 temas, cor de
  * destaque personalizada + Material You (Android 12+) — inclusive no Liquid
- * Glass —, personalização da barra superior, menu flutuante (FAB), modo duas
- * abas/painel duplo, opacidade da barra de tarefas e o card clicável
- * "Sobre o LiquidFiles" que abre a sub-tela dedicada.
+ * Glass —, controles de desfoque/transparência do Liquid Glass, modo
+ * compacto da barra superior, menu flutuante (FAB), modo duas abas/painel
+ * duplo, opacidade da barra de tarefas e o card clicável "Sobre o
+ * LiquidFiles" que abre a sub-tela dedicada.
  */
 @Composable
 fun SettingsScreen(onClose: () -> Unit) {
-    val settings by SettingsRepository.settings.collectAsState()
     var showAbout by remember { mutableStateOf(false) }
 
-    // Sub-tela "Sobre" dedicada
-    if (showAbout) {
-        AboutScreen(onBack = { showAbout = false })
-        return
+    // Pilha de voltar real: "Sobre" fecha primeiro e volta para Configurações;
+    // com Configurações aberta, voltar fecha-a e volta para a tela de arquivos
+    // — nunca sai do aplicativo.
+    BackHandler(enabled = showAbout) { showAbout = false }
+    BackHandler(enabled = !showAbout) { onClose() }
+
+    // Transição suave entre Configurações e a sub-tela "Sobre"
+    AnimatedContent(
+        targetState = showAbout,
+        label = "settingsAbout",
+        transitionSpec = {
+            (
+                fadeIn(tween(220)) +
+                    slideInVertically(tween(280)) { it / 12 } +
+                    scaleIn(tween(220), initialScale = 0.98f)
+                ) togetherWith (
+                fadeOut(tween(160)) +
+                    slideOutVertically(tween(240)) { it / 12 } +
+                    scaleOut(tween(160), targetScale = 0.98f)
+                )
+        },
+    ) { about ->
+        if (about) {
+            AboutScreen(onBack = { showAbout = false })
+        } else {
+            SettingsBody(onClose = onClose, onOpenAbout = { showAbout = true })
+        }
     }
+}
+
+@Composable
+private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
+    val settings by SettingsRepository.settings.collectAsState()
 
     val palette = LocalLiquidPalette.current
     val scrollState = rememberScrollState()
@@ -117,10 +155,15 @@ fun SettingsScreen(onClose: () -> Unit) {
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // ------------------------------------------------------------ top bar (auto-ocultável)
+        // Recolhe/estende com mola + fade: o conteúdo abaixo desliza sem pulo seco
         AnimatedVisibility(
             visible = tracker.visible,
-            enter = fadeIn() + slideInVertically { it },
-            exit = fadeOut() + slideOutVertically { -it },
+            enter = expandVertically(
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            ) + fadeIn(tween(220)),
+            exit = shrinkVertically(
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            ) + fadeOut(tween(180)),
         ) {
             Row(
                 modifier = Modifier
@@ -173,6 +216,13 @@ fun SettingsScreen(onClose: () -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Container acompanha o conteúdo sem pulo seco ao recolher a barra
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        )
+                    )
                     .nestedScroll(tracker)
                     .frostedScrollEdge(scrollState)
                     .verticalScroll(scrollState)
@@ -235,54 +285,146 @@ fun SettingsScreen(onClose: () -> Unit) {
                     }
                 }
 
-                SwitchRow(
-                    title = "Material You (Cores Dinâmicas)",
-                    subtitle = if (supportsDynamic) {
-                        "Usa as cores do papel de parede do sistema (Android 12+) no " +
-                            "Liquid Glass e no tema Sólido."
-                    } else {
-                        "Indisponível neste aparelho (requer Android 12+)."
-                    },
-                    checked = settings.materialYou && supportsDynamic,
-                    enabled = supportsDynamic,
-                    onCheckedChange = { SettingsRepository.setMaterialYou(it) },
-                )
+                // Material You só faz sentido nos temas Sólido e Liquid Glass —
+                //some suavemente quando o tema Synthwave está ativo
+                AnimatedVisibility(
+                    visible = settings.themeMode != AppThemeMode.SYNTHWAVE,
+                    enter = expandVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    ) + fadeIn(tween(220)),
+                    exit = shrinkVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    ) + fadeOut(tween(180)),
+                ) {
+                    SwitchRow(
+                        title = "Material You (Cores Dinâmicas)",
+                        subtitle = if (supportsDynamic) {
+                            "Usa as cores do papel de parede do sistema (Android 12+) no " +
+                                "Liquid Glass e no tema Sólido."
+                        } else {
+                            "Indisponível neste aparelho (requer Android 12+)."
+                        },
+                        checked = settings.materialYou && supportsDynamic,
+                        enabled = supportsDynamic,
+                        onCheckedChange = { SettingsRepository.setMaterialYou(it) },
+                    )
+                }
 
-                // ------------------------------------------------ Barra superior
-                SectionLabel("BARRA SUPERIOR")
-
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                // ------------------------------------------------ Liquid Glass (desfoque/transparência)
+                AnimatedVisibility(
+                    visible = settings.themeMode == AppThemeMode.LIQUID_GLASS,
+                    enter = expandVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    ) + fadeIn(tween(220)),
+                    exit = shrinkVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    ) + fadeOut(tween(180)),
+                ) {
                     Column {
-                        Text(
-                            text = "Atalhos rápidos visíveis",
-                            color = TextPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Escolha o que aparece na cápsula expansível da barra superior.",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        TopBarShortcut.entries.forEach { shortcut ->
-                            ShortcutToggleRow(
-                                title = shortcut.rotulo,
-                                subtitle = when (shortcut) {
-                                    TopBarShortcut.BUSCA -> "Foca no campo de busca da pasta"
-                                    TopBarShortcut.ORDENAR -> "Alterna Nome → Data → Tamanho"
-                                    TopBarShortcut.OCULTOS -> "Mostra/oculta arquivos ocultos"
-                                    TopBarShortcut.NOVA_PASTA -> "Cria pasta no diretório atual"
-                                    TopBarShortcut.CONFIGURACOES -> "Abre esta tela"
-                                },
-                                checked = shortcut in settings.topBarShortcuts,
-                                onCheckedChange = {
-                                    SettingsRepository.setTopBarShortcut(shortcut, it)
-                                },
-                            )
+                        SectionLabel("LIQUID GLASS")
+
+                        LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                            Column {
+                                // ---- Intensidade do desfoque
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Intensidade do Desfoque",
+                                        color = TextPrimary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "${(settings.liquidBlurIntensity * 100).roundToInt()}%",
+                                        color = palette.accent,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Controla o blur dos orbes do fundo e o brilho " +
+                                        "das superfícies em vidro (0% a 100%).",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                Slider(
+                                    value = settings.liquidBlurIntensity,
+                                    onValueChange = { SettingsRepository.setLiquidBlurIntensity(it) },
+                                    valueRange = 0f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = palette.accent,
+                                        activeTrackColor = palette.accent,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                                    ),
+                                )
+                                Row {
+                                    Text(
+                                        text = "0%",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "100%",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+
+                                Spacer(Modifier.height(14.dp))
+
+                                // ---- Transparência do vidro
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Transparência do Vidro",
+                                        color = TextPrimary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "${(settings.liquidTransparency * 100).roundToInt()}%",
+                                        color = palette.accent,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Controla quão transparente ficam os cards e " +
+                                        "componentes em vidro (15% a 95%).",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                Slider(
+                                    value = settings.liquidTransparency,
+                                    onValueChange = { SettingsRepository.setLiquidTransparency(it) },
+                                    valueRange = 0.15f..0.95f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = palette.accent,
+                                        activeTrackColor = palette.accent,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                                    ),
+                                )
+                                Row {
+                                    Text(
+                                        text = "15%",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "95%",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+
+                // ------------------------------------------------ Barra superior
+                SectionLabel("BARRA SUPERIOR")
 
                 SwitchRow(
                     title = "Modo compacto da barra superior",
@@ -336,8 +478,10 @@ fun SettingsScreen(onClose: () -> Unit) {
                 )
 
                 SwitchRow(
-                    title = "Painel duplo lado a lado",
-                    subtitle = "Em modo horizontal/tablet, exibe duas listas simultâneas para copiar/mover rápido.",
+                    title = "Painel duplo (duas pastas)",
+                    subtitle = "Exibe duas abas simultâneas — lado a lado no horizontal/" +
+                        "tablet, topo e base no retrato. Toque em um painel para ativá-lo " +
+                        "e copiar/mover entre eles.",
                     checked = settings.dualPanelEnabled,
                     onCheckedChange = { SettingsRepository.setDualPanelEnabled(it) },
                 )
@@ -442,7 +586,7 @@ fun SettingsScreen(onClose: () -> Unit) {
                 LiquidGlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showAbout = true },
+                        .clickable(onClick = onOpenAbout),
                     shape = RoundedCornerShape(22.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -712,49 +856,6 @@ private fun SwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.accent,
-                checkedTrackColor = palette.accent.copy(alpha = 0.40f),
-                checkedBorderColor = palette.accent,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
-                uncheckedBorderColor = Color.White.copy(alpha = 0.25f),
-            ),
-        )
-    }
-}
-
-/** Linha compacta de switch dentro de um card (atalhos da barra superior). */
-@Composable
-private fun ShortcutToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val palette = LocalLiquidPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .padding(vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 10.dp),
-        ) {
-            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = subtitle,
-                color = TextSecondary,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = palette.accent,
                 checkedTrackColor = palette.accent.copy(alpha = 0.40f),
