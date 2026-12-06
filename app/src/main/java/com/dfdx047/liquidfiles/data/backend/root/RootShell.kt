@@ -48,9 +48,18 @@ object RootShell {
         val p = process
         if (p != null && p.isAlive) return true
         return try {
-            val np = ProcessBuilder("su")
-                .redirectErrorStream(false)
-                .start()
+            // v0.1.1: `su --mount-master` primeiro — no Magisk/KernelSU/APatch
+            // ele publica os namespaces corretos e enxerga /data e /storage;
+            // fallback automático para `su` puro quando o flag não existe
+            val np = runCatching {
+                ProcessBuilder("su", "--mount-master")
+                    .redirectErrorStream(false)
+                    .start()
+            }.getOrElse {
+                ProcessBuilder("su")
+                    .redirectErrorStream(false)
+                    .start()
+            }
             startReader(np)
             process = np
             writer = np.outputStream.bufferedWriter()

@@ -135,6 +135,8 @@ data class EditorUi(
     /** true quando o arquivo excedeu o limite de leitura (conteúdo parcial). */
     val truncated: Boolean = false,
     val error: String? = null,
+    /** v0.1.1: abre já em Modo Edição (arquivo recém-criado/vazio). */
+    val startInEditMode: Boolean = false,
 )
 
 class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -376,6 +378,19 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         if (tab.selectionActive) updateTab(tab.id) { it.copy(selection = emptySet()) }
     }
 
+    /** v0.1.1: seleção contínua por arraste — garante que [path] fique selecionado. */
+    fun beginDragSelection(path: String) {
+        val tab = activeTab ?: return
+        if (path !in tab.selection) updateTab(tab.id) { it.copy(selection = it.selection + path) }
+    }
+
+    /** v0.1.1: soma ao conjunto selecionado os caminhos da faixa arrastada. */
+    fun extendDragSelection(paths: List<String>) {
+        if (paths.isEmpty()) return
+        val tab = activeTab ?: return
+        updateTab(tab.id) { it.copy(selection = it.selection + paths) }
+    }
+
     // ---------------------------------------------------------------- transferência (cross-aba/backend)
 
     fun beginTransfer(move: Boolean) {
@@ -477,7 +492,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                         isDirectory = false,
                         size = 0,
                         lastModified = System.currentTimeMillis(),
-                    )
+                    ),
+                    startInEditMode = true,
                 )
             }
         }
@@ -489,9 +505,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     private val maxEditorBytes = 10L * 1024 * 1024
 
     /** Abre o leitor/editor embutido para [entry] em qualquer backend. */
-    fun openTextEditor(entry: BackendEntry) {
+    fun openTextEditor(entry: BackendEntry, startInEditMode: Boolean = false) {
         val tab = activeTab ?: return
-        uiState = uiState.copy(editor = EditorUi(entry))
+        uiState = uiState.copy(editor = EditorUi(entry, startInEditMode = startInEditMode))
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
             uiState = uiState.copy(

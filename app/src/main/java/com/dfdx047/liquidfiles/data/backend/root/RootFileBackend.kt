@@ -26,21 +26,61 @@ class RootFileBackend : FileBackend {
 
     override suspend fun list(path: String): List<BackendEntry> = withContext(Dispatchers.IO) {
         val target = path.ifBlank { "/" }
-        val res = runFind(target) ?: return@withContext emptyList()
-        res.out.mapNotNull { parseFindLine(it, target) }
+        // v0.1.1: find -printf (GNU/toybox novo) → find sem mtime → laço stat
+        runFind(target) ?: runStatList(target) ?: emptyList()
     }
 
-    private fun runFind(target: String): ShellResult? {
+    private fun runFind(target: String): List<BackendEntry>? {
         // Formato completo com mtime; fallback sem %T@ para toybox antigo
         val full = RootShell.execDetached(
             "find ${shq(target)} -mindepth 1 -maxdepth 1 -printf '$FIND_PRINTF_FMT' 2>/dev/null"
         )
         if (full != null && full.isSuccess && (full.out.isNotEmpty() || isEmptyDir(target))) {
-            return full
+            return full.out.mapNotNull { parseFindLine(it, target) }
         }
-        return RootShell.execDetached(
+        val noMtime = RootShell.execDetached(
             "find ${shq(target)} -mindepth 1 -maxdepth 1 -printf '$FIND_PRINTF_FMT_NO_MTIME' 2>/dev/null"
         )
+        if (noMtime != null && noMtime.isSuccess && (noMtime.out.isNotEmpty() || isEmptyDir(target))) {
+            return noMtime.out.mapNotNull { parseFindLine(it, target) }
+        }
+        return null
+    }
+
+    /**
+     * Fallback p/ toybox padrão sem `-printf` (Magisk/KernelSU/APatch, Android
+     * 10–16): laço `for` + `stat -c`. Caminhos citados com aspas (espaços,
+     * parênteses e acentos seguros); `.`/`..` e globs sem match são ignorados;
+     * symlink é lido com lstat (%F = "symbolic link").
+     */
+    private fun runStatList(target: String): List<BackendEntry>? {
+        val clean = target.trimEnd('/').ifEmpty { "/" }
+        val script = "for f in ${shq(clean)}/* ${shq(clean)}/.*; do " +
+            "[ -e \"\$f\" ] || [ -L \"\$f\" ] || continue; " +
+            "n=\${f##*/}; " +
+            "case \"\$n\" in .|..) continue;; esac; " +
+            "t=\$(stat -c '%F' -- \"\$f\" 2>/dev/null); " +
+            "s=\$(stat -c '%s' -- \"\$f\" 2>/dev/null); " +
+            "m=\$(stat -c '%Y' -- \"\$f\" 2>/dev/null); " +
+            "echo \"\$t|\$s|\$m|\$f\"; done"
+        val res = RootShell.execDetached(script) ?: return null
+        if (res.out.isEmpty()) return if (isEmptyDir(target)) emptyList() else null
+        return res.out.mapNotNull { line ->
+            val parts = line.split('|')
+            if (parts.size < 4) return@mapNotNull null
+            val type = parts[0]
+            val size = parts[1].toLongOrNull() ?: -1
+            val mtime = parts[2].toLongOrNull() ?: -1
+            val full = parts[3]
+            BackendEntry(
+                name = full.substringAfterLast('/'),
+                path = full,
+                isDirectory = type.contains("directory"),
+                isSymlink = type.contains("link"),
+                size = if (size > 0) size else -1,
+                lastModified = if (mtime > 0) mtime * 1000 else -1,
+            )
+        }
     }
 
     private fun isEmptyDir(target: String): Boolean {

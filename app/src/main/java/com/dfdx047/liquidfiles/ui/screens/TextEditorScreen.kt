@@ -10,11 +10,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -103,7 +107,8 @@ fun TextEditorScreen(
     // ------------------------------------------------------------- estado
     var textFieldValue by remember(editor.entry.path) { mutableStateOf(TextFieldValue()) }
     var contentLoaded by remember(editor.entry.path) { mutableStateOf(false) }
-    var isEditing by remember(editor.entry.path) { mutableStateOf(false) }
+    // v0.1.1: arquivo recém-criado (ou vazio) abre direto em Modo Edição
+    var isEditing by remember(editor.entry.path) { mutableStateOf(editor.startInEditMode) }
     var showPreview by remember(editor.entry.path) { mutableStateOf(false) }
     var showLineNumbers by remember { mutableStateOf(true) }
     var wrapText by remember { mutableStateOf(false) }
@@ -125,6 +130,15 @@ fun TextEditorScreen(
         if (!editor.loading && !contentLoaded) {
             textFieldValue = TextFieldValue(editor.content)
             contentLoaded = true
+        }
+    }
+
+    // v0.1.1: ao entrar em Modo Edição (novo arquivo ou botão "Editar"),
+    // foca o campo e sobe o teclado automaticamente — nunca fica sem digitar
+    LaunchedEffect(isEditing, contentLoaded, editor.loading) {
+        if (isEditing && contentLoaded && !editor.loading) {
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
         }
     }
 
@@ -202,6 +216,11 @@ fun TextEditorScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            // v0.1.1: barra superior nunca atrás da câmera/notch; teclado
+            // nunca cobre o texto digitado
+            .statusBarsPadding()
+            .displayCutoutPadding()
+            .navigationBarsPadding()
             .imePadding(),
     ) {
         // ------------------------------------------------------ barra superior
@@ -243,12 +262,8 @@ fun TextEditorScreen(
                 GlassButton(
                     text = "Editar",
                     icon = Icons.Rounded.Edit,
-                    onClick = {
-                        isEditing = true
-                        scope.launch {
-                            runCatching { focusRequester.requestFocus() }
-                        }
-                    },
+                    // v0.1.1: o LaunchedEffect(isEditing) foca o campo e sobe o teclado
+                    onClick = { isEditing = true },
                 )
             } else {
                 GlassButton(
@@ -482,6 +497,8 @@ fun TextEditorScreen(
                                 cursorBrush = SolidColor(palette.accent),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    // v0.1.1: área clicável mínima generosa p/ tocar e digitar
+                                    .defaultMinSize(minHeight = 300.dp)
                                     .focusRequester(focusRequester)
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                             )
@@ -520,6 +537,8 @@ fun TextEditorScreen(
                                     textStyle = monoStyle,
                                     cursorBrush = SolidColor(palette.accent),
                                     modifier = Modifier
+                                        // v0.1.1: área clicável mínima generosa p/ tocar e digitar
+                                        .defaultMinSize(minHeight = 300.dp)
                                         .focusRequester(focusRequester)
                                         .padding(
                                             start = if (showLineNumbers) 0.dp else 16.dp,

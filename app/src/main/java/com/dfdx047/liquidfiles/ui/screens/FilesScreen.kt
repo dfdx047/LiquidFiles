@@ -22,9 +22,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -99,11 +101,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -117,6 +123,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.data.archive.ArchiveFormats
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
@@ -415,6 +424,8 @@ fun FilesScreen(
                                     }
                                 },
                                 onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
+                                onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
+                                onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
                             )
                         }
                         DualPanelSurface(
@@ -451,6 +462,14 @@ fun FilesScreen(
                                 onItemLongClick = { entry ->
                                     viewModel.switchTab(tabB.id)
                                     viewModel.toggleSelection(entry.path)
+                                },
+                                onDragBegin = { entry ->
+                                    viewModel.switchTab(tabB.id)
+                                    viewModel.beginDragSelection(entry.path)
+                                },
+                                onDragExtend = { paths ->
+                                    viewModel.switchTab(tabB.id)
+                                    viewModel.extendDragSelection(paths)
                                 },
                             )
                         }
@@ -489,6 +508,8 @@ fun FilesScreen(
                                     }
                                 },
                                 onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
+                                onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
+                                onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
                             )
                         }
                         DualPanelSurface(
@@ -523,6 +544,14 @@ fun FilesScreen(
                                 onItemLongClick = { entry ->
                                     viewModel.switchTab(tabB.id)
                                     viewModel.toggleSelection(entry.path)
+                                },
+                                onDragBegin = { entry ->
+                                    viewModel.switchTab(tabB.id)
+                                    viewModel.beginDragSelection(entry.path)
+                                },
+                                onDragExtend = { paths ->
+                                    viewModel.switchTab(tabB.id)
+                                    viewModel.extendDragSelection(paths)
                                 },
                             )
                         }
@@ -573,6 +602,8 @@ fun FilesScreen(
                             }
                         },
                         onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
+                        onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
+                        onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
                     )
                 }
             }
@@ -739,6 +770,7 @@ fun FilesScreen(
         FloatingMenu(
             settings = settings,
             hidden = !tracker.visible,
+            selectionActive = (tab?.selectionActive == true),
             onNewFolder = { dialog = FilesDialog.CreateFolder },
             onNewFile = { dialog = FilesDialog.CreateFile },
             onOpenSheet = { viewModel.showSheet() },
@@ -1122,13 +1154,16 @@ private fun DualPanelSurface(
 private fun BoxScope.FloatingMenu(
     settings: AppSettings,
     hidden: Boolean,
+    selectionActive: Boolean = false,
     onNewFolder: () -> Unit,
     onNewFile: () -> Unit,
     onOpenSheet: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val show = !settings.fabHideOnScroll || !hidden
+    // v0.1.1: com a seleção aberta, o FloatingMenu (nos 3 estilos) some por
+    // completo para não sobrepor a barra de ferramentas de seleção
+    val show = !selectionActive && (!settings.fabHideOnScroll || !hidden)
     // A barra acoplada ocupa a base inteira; os demais estilos ficam no canto
     val alignMod = when (settings.fabStyle) {
         FabStyle.BARRA_BASE -> Modifier.align(Alignment.BottomCenter)
@@ -1597,6 +1632,8 @@ private fun FileList(
     onItemMoreClick: (BackendEntry) -> Unit,
     onItemClick: (BackendEntry) -> Unit,
     onItemLongClick: (BackendEntry) -> Unit,
+    onDragBegin: (BackendEntry) -> Unit = {},
+    onDragExtend: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Box(modifier) {
@@ -1638,13 +1675,90 @@ private fun FileList(
         }
 
         val listState = rememberLazyListState()
+
+        // ------------------------------------------------- seleção contínua por arraste
+        // v0.1.1: segurar + deslizar (estilo Solid Explorer) seleciona todos os
+        // itens percorridos, com auto-rolagem perto das bordas da lista
+        val dragScope = rememberCoroutineScope()
+        val dragDensity = LocalDensity.current
+        var listHeightPx by remember { mutableStateOf(0) }
+        var dragging by remember { mutableStateOf(false) }
+        var lastIndex by remember { mutableStateOf(-1) }
+        var autoScrollJob by remember { mutableStateOf<Job?>(null) }
+
+        fun stopAutoScroll() {
+            autoScrollJob?.cancel()
+            autoScrollJob = null
+        }
+
+        /** Seleciona a faixa entre o último índice tocado e o item em [y]. */
+        fun selectAtViewportY(y: Float) {
+            val current = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { y >= it.offset && y < it.offset + it.size }?.index ?: return
+            if (current == lastIndex) return
+            val lo = minOf(lastIndex, current)
+            val hi = maxOf(lastIndex, current)
+            val paths = buildList {
+                for (i in lo..hi) items.getOrNull(i)?.let { add(it.path) }
+            }
+            onDragExtend(paths)
+            lastIndex = current
+        }
+
+        /** Rolagem automática suave quando o dedo chega perto das bordas. */
+        fun startAutoScroll(direction: Int) {
+            if (autoScrollJob?.isActive == true) return
+            val edgePx = with(dragDensity) { 96.dp.toPx() }
+            autoScrollJob = dragScope.launch {
+                while (dragging) {
+                    // rolagem suave em pixels via ScrollScope (API pública)
+                    listState.scroll(MutatePriority.UserInput) { scrollBy(direction * 26f) }
+                    // dedo parado na borda: a seleção continua avançando
+                    selectAtViewportY(
+                        if (direction < 0) edgePx * 0.6f
+                        else listHeightPx - edgePx * 0.6f
+                    )
+                    delay(16)
+                }
+            }
+        }
+
+        fun onDragStart(index: Int, entry: BackendEntry) {
+            dragging = true
+            lastIndex = index
+            onDragBegin(entry)
+        }
+
+        fun onDragMove(index: Int, change: PointerInputChange) {
+            val rowTop = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == index }?.offset ?: return
+            val y = rowTop + change.position.y
+            selectAtViewportY(y)
+            val h = listHeightPx
+            val edgePx = with(dragDensity) { 96.dp.toPx() }
+            if (h > 0) {
+                when {
+                    y < edgePx -> startAutoScroll(-1)
+                    y > h - edgePx -> startAutoScroll(1)
+                    else -> stopAutoScroll()
+                }
+            }
+        }
+
+        fun onDragEnd() {
+            dragging = false
+            lastIndex = -1
+            stopAutoScroll()
+        }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 // Esconde/mostra a barra superior conforme a direção da rolagem
                 .nestedScroll(scrollTracker)
                 // Esmaecimento em vidro fosco nas bordas (tema ativo)
-                .frostedScrollEdge(listState),
+                .frostedScrollEdge(listState)
+                .onSizeChanged { listHeightPx = it.height },
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             state = listState,
@@ -1659,6 +1773,14 @@ private fun FileList(
                     onMoreClick = { onItemMoreClick(entry) },
                     onTap = { onItemClick(entry) },
                     onLongPress = { onItemLongClick(entry) },
+                    dragModifier = Modifier.pointerInput(entry.path, index) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { onDragStart(index, entry) },
+                            onDrag = { change, _ -> onDragMove(index, change) },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() },
+                        )
+                    },
                 )
             }
         }
@@ -1675,6 +1797,7 @@ private fun FileRow(
     onMoreClick: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
+    dragModifier: Modifier = Modifier,
 ) {
     val iconColor = kindColor(entry.kind)
     // Fase 2: ícone real de APK/XAPK carregado de forma assíncrona (com cache)
@@ -1702,6 +1825,9 @@ private fun FileRow(
                     Modifier
                 }
             )
+            // v0.1.1: segurar + arrastar seleciona continuamente (em paralelo
+            // ao toque curto/toque longo simples acima)
+            .then(dragModifier)
             .pointerInput(entry.path) {
                 detectTapGestures(
                     onTap = { onTap() },

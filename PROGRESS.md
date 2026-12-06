@@ -1,5 +1,14 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — v0.1.1-BETA: 4 correções de teste real + seleção por arraste + auditoria Root
+
+- **Editor**: raiz com `statusBarsPadding/displayCutoutPadding/navigationBarsPadding/imePadding` (nada atrás da câmera/notch; teclado não cobre o texto); arquivo recém-criado abre direto em Modo Edição; botão "Editar" foca o campo e sobe o teclado via `LaunchedEffect(isEditing)` + `keyboard.show()`; `defaultMinSize(300.dp)` no `BasicTextField`.
+- **FloatingMenu**: oculto com AnimatedVisibility nos 3 estilos de `FabStyle` quando há seleção (`selectionActive`), sem sobrepor a barra de ferramentas; volta suave ao limpar.
+- **Drag-to-select**: `detectDragGesturesAfterLongPress` por linha, mapeamento Y→índice via `visibleItemsInfo`, faixa `lastIndex..currentIndex`, auto-rolagem a 96dp das bordas (`ScrollScope.scrollBy`); ligado nos 5 `FileList` (incluindo painel duplo).
+- **Root**: shell persistente tenta `su --mount-master` (fallback `su`); 3º fallback de listagem `for`+`stat -c` para toybox sem `-printf` (aspas POSIX p/ espaços/acentos, symlinks via `%F`).
+- `versionName 0.1.1-beta`/`versionCode 2`; `assembleDebug`+`assembleRelease` → BUILD SUCCESSFUL; APK assinado 4,4 MB em `release/LiquidFiles-v0.1.1-beta-release.apk`.
+- Release no GitHub **ainda não criada** — aguardando teste real do APK no celular.
+
 ## 2026-12-06 — LANÇAMENTO v0.1-beta: APK Release + screenshots + docs trilíngue + GitHub
 
 - `app/build.gradle.kts`: versionName `0.1-beta`/versionCode 1, `isMinifyEnabled`+`isShrinkResources` no release, `signingConfigs.release` lendo `keystore.properties`.
