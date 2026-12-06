@@ -20,7 +20,7 @@ enum class StartupFolder(val rotulo: String) {
     LAST_OPENED("Última pasta aberta"),
 }
 
-/** Paleta de cor de destaque do tema Sólido (Material You desligado). */
+/** Paleta de cor de destaque (Material You desligado). */
 enum class AccentColor(val rotulo: String, val corHex: Long) {
     CIANO("Ciano", 0xFF22D3EE),
     AZUL_ELETTRICO("Azul Elétrico", 0xFF3B82F6),
@@ -31,6 +31,22 @@ enum class AccentColor(val rotulo: String, val corHex: Long) {
     ROSA("Rosa", 0xFFEC4899),
 }
 
+/** Atalhos rápidos que podem aparecer na barra superior dinâmica. */
+enum class TopBarShortcut(val rotulo: String) {
+    BUSCA("Busca"),
+    ORDENAR("Ordenar"),
+    OCULTOS("Ocultos"),
+    NOVA_PASTA("Nova Pasta"),
+    CONFIGURACOES("Configurações"),
+}
+
+/** Aparência do menu flutuante (FAB / barra de ações). */
+enum class FabStyle(val rotulo: String, val descricao: String) {
+    CAPSULA("Cápsula Flutuante", "Pill translúcida que abre Armazenamentos & Modos."),
+    BARRA_BASE("Barra Acoplada na Base", "Barra de ações fixa grudada na base da tela."),
+    FAB_CIRCULAR("Botão Circular Expansível", "FAB que expande os atalhos sob demanda."),
+}
+
 /** Preferências do app (estado imutável publicado pelo repository). */
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.LIQUID_GLASS,
@@ -39,6 +55,21 @@ data class AppSettings(
     val startupFolder: StartupFolder = StartupFolder.INTERNAL,
     val showHiddenByDefault: Boolean = false,
     val lastOpenedPath: String? = null,
+    // ------------------------------------------------------------ UI/UX (Fase 4)
+    /** Opacidade da barra inferior/painéis flutuantes (35%–100%). */
+    val bottomBarOpacity: Float = 0.85f,
+    /** Atalhos visíveis na barra superior dinâmica. */
+    val topBarShortcuts: Set<TopBarShortcut> = TopBarShortcut.entries.toSet(),
+    /** Barra superior em modo compacto (menos padding/altura). */
+    val topBarCompact: Boolean = false,
+    /** Abrir o app já com 2 abas (Interno + Downloads). */
+    val dualTabStartup: Boolean = false,
+    /** Painel duplo lado a lado em modo horizontal/tablet. */
+    val dualPanelEnabled: Boolean = false,
+    /** Aparência do menu flutuante (FAB / barra de ações). */
+    val fabStyle: FabStyle = FabStyle.CAPSULA,
+    /** Esconder o menu flutuante ao rolar para baixo. */
+    val fabHideOnScroll: Boolean = false,
 )
 
 /**
@@ -55,6 +86,13 @@ object SettingsRepository {
     private const val KEY_STARTUP_FOLDER = "startup_folder"
     private const val KEY_SHOW_HIDDEN = "show_hidden_default"
     private const val KEY_LAST_PATH = "last_opened_path"
+    private const val KEY_BOTTOM_BAR_OPACITY = "bottom_bar_opacity"
+    private const val KEY_TOPBAR_SHORTCUTS = "topbar_shortcuts"
+    private const val KEY_TOPBAR_COMPACT = "topbar_compact"
+    private const val KEY_DUAL_TAB_STARTUP = "dual_tab_startup"
+    private const val KEY_DUAL_PANEL = "dual_panel_enabled"
+    private const val KEY_FAB_STYLE = "fab_style"
+    private const val KEY_FAB_HIDE_ON_SCROLL = "fab_hide_on_scroll"
 
     private var prefs: SharedPreferences? = null
 
@@ -80,6 +118,18 @@ object SettingsRepository {
             },
             showHiddenByDefault = p.getBoolean(KEY_SHOW_HIDDEN, false),
             lastOpenedPath = p.getString(KEY_LAST_PATH, null)?.takeIf { it.isNotBlank() },
+            bottomBarOpacity = p.getFloat(KEY_BOTTOM_BAR_OPACITY, 0.85f).coerceIn(0.35f, 1f),
+            topBarShortcuts = p.getStringSet(KEY_TOPBAR_SHORTCUTS, null)
+                ?.mapNotNull { name -> runCatching { TopBarShortcut.valueOf(name) }.getOrNull() }
+                ?.toSet()
+                ?: TopBarShortcut.entries.toSet(),
+            topBarCompact = p.getBoolean(KEY_TOPBAR_COMPACT, false),
+            dualTabStartup = p.getBoolean(KEY_DUAL_TAB_STARTUP, false),
+            dualPanelEnabled = p.getBoolean(KEY_DUAL_PANEL, false),
+            fabStyle = enumOr(FabStyle.CAPSULA) {
+                FabStyle.valueOf(p.getString(KEY_FAB_STYLE, null) ?: "")
+            },
+            fabHideOnScroll = p.getBoolean(KEY_FAB_HIDE_ON_SCROLL, false),
         )
     }
 
@@ -92,6 +142,24 @@ object SettingsRepository {
     fun setStartupFolder(folder: StartupFolder) = update { copy(startupFolder = folder) }
 
     fun setShowHiddenByDefault(enabled: Boolean) = update { copy(showHiddenByDefault = enabled) }
+
+    fun setBottomBarOpacity(opacity: Float) =
+        update { copy(bottomBarOpacity = opacity.coerceIn(0.35f, 1f)) }
+
+    fun setTopBarShortcut(shortcut: TopBarShortcut, enabled: Boolean) = update {
+        val next = if (enabled) topBarShortcuts + shortcut else topBarShortcuts - shortcut
+        copy(topBarShortcuts = next)
+    }
+
+    fun setTopBarCompact(compact: Boolean) = update { copy(topBarCompact = compact) }
+
+    fun setDualTabStartup(enabled: Boolean) = update { copy(dualTabStartup = enabled) }
+
+    fun setDualPanelEnabled(enabled: Boolean) = update { copy(dualPanelEnabled = enabled) }
+
+    fun setFabStyle(style: FabStyle) = update { copy(fabStyle = style) }
+
+    fun setFabHideOnScroll(hide: Boolean) = update { copy(fabHideOnScroll = hide) }
 
     /** Registra a última pasta aberta em modo LOCAL (para StartupFolder.LAST_OPENED). */
     fun rememberOpenedPath(path: String) {
@@ -110,6 +178,13 @@ object SettingsRepository {
             ?.putString(KEY_STARTUP_FOLDER, next.startupFolder.name)
             ?.putBoolean(KEY_SHOW_HIDDEN, next.showHiddenByDefault)
             ?.putString(KEY_LAST_PATH, next.lastOpenedPath)
+            ?.putFloat(KEY_BOTTOM_BAR_OPACITY, next.bottomBarOpacity)
+            ?.putStringSet(KEY_TOPBAR_SHORTCUTS, next.topBarShortcuts.map { it.name }.toSet())
+            ?.putBoolean(KEY_TOPBAR_COMPACT, next.topBarCompact)
+            ?.putBoolean(KEY_DUAL_TAB_STARTUP, next.dualTabStartup)
+            ?.putBoolean(KEY_DUAL_PANEL, next.dualPanelEnabled)
+            ?.putString(KEY_FAB_STYLE, next.fabStyle.name)
+            ?.putBoolean(KEY_FAB_HIDE_ON_SCROLL, next.fabHideOnScroll)
             ?.apply()
     }
 

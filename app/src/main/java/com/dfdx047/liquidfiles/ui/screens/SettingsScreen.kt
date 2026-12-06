@@ -1,11 +1,12 @@
 package com.dfdx047.liquidfiles.ui.screens
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,32 +29,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BorderBottom
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,76 +65,105 @@ import androidx.compose.runtime.collectAsState
 import com.dfdx047.liquidfiles.BuildConfig
 import com.dfdx047.liquidfiles.data.settings.AccentColor
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
+import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
+import com.dfdx047.liquidfiles.data.settings.TopBarShortcut
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
+import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
 import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.DeepSurface
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
-import com.dfdx047.liquidfiles.ui.theme.SynthElectricViolet
 import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
 import com.dfdx047.liquidfiles.ui.theme.SynthNight
 import com.dfdx047.liquidfiles.ui.theme.SynthNightSurface
 import com.dfdx047.liquidfiles.ui.theme.SynthNeonCyan
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import kotlin.math.roundToInt
 
 /**
  * Tela de Configurações (PT-BR): Aparência com prévia dos 3 temas, cor de
- * destaque personalizada + Material You (Android 12+), pasta inicial,
- * arquivos ocultos por padrão e a seção Sobre com os links do projeto.
+ * destaque personalizada + Material You (Android 12+) — inclusive no Liquid
+ * Glass —, personalização da barra superior, menu flutuante (FAB), modo duas
+ * abas/painel duplo, opacidade da barra de tarefas e o card clicável
+ * "Sobre o LiquidFiles" que abre a sub-tela dedicada.
  */
 @Composable
 fun SettingsScreen(onClose: () -> Unit) {
-    val context = LocalContext.current
     val settings by SettingsRepository.settings.collectAsState()
+    var showAbout by remember { mutableStateOf(false) }
+
+    // Sub-tela "Sobre" dedicada
+    if (showAbout) {
+        AboutScreen(onBack = { showAbout = false })
+        return
+    }
+
     val palette = LocalLiquidPalette.current
     val scrollState = rememberScrollState()
+    val tracker = rememberAutoHideTracker()
+    val compact = isCompactHeight()
     val downloadsPath = remember {
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
     }
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // Paleta e Material You valem para Liquid Glass e Sólido
+    val showsAccentPalette = settings.themeMode != AppThemeMode.SYNTHWAVE
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        // ------------------------------------------------------------ top bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        // ------------------------------------------------------------ top bar (auto-ocultável)
+        AnimatedVisibility(
+            visible = tracker.visible,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { -it },
         ) {
-            GlassIconButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Voltar",
-                onClick = onClose,
-            )
-            Box(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .liquidGlass(RoundedCornerShape(50)),
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = if (compact) 10.dp else 14.dp,
+                        vertical = if (compact) 3.dp else 8.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                GlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Voltar",
+                    onClick = onClose,
+                    size = if (compact) 36.dp else 42.dp,
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .liquidGlass(RoundedCornerShape(50)),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Configurações",
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = if (compact) 14.dp else 18.dp,
+                            vertical = if (compact) 8.dp else 12.dp,
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Configurações",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -141,10 +173,11 @@ fun SettingsScreen(onClose: () -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(tracker)
                     .frostedScrollEdge(scrollState)
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 150.dp),
+                    .padding(horizontal = if (compact) 12.dp else 16.dp)
+                    .padding(bottom = 60.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // ------------------------------------------------ Aparência
@@ -163,8 +196,8 @@ fun SettingsScreen(onClose: () -> Unit) {
                     }
                 }
 
-                // Cor de destaque (somente no tema Sólido)
-                if (settings.themeMode == AppThemeMode.SOLID) {
+                // Cor de destaque (Liquid Glass e Sólido)
+                if (showsAccentPalette) {
                     LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                         Column {
                             Text(
@@ -177,7 +210,8 @@ fun SettingsScreen(onClose: () -> Unit) {
                                 text = if (settings.materialYou && supportsDynamic) {
                                     "Material You está ativo — desative para escolher a cor."
                                 } else {
-                                    "Escolha a cor principal da interface (tema Sólido)."
+                                    "A cor escolhida tinge orbes, brilhos, botões e seleções " +
+                                        "(Liquid Glass e Sólido)."
                                 },
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall,
@@ -204,7 +238,8 @@ fun SettingsScreen(onClose: () -> Unit) {
                 SwitchRow(
                     title = "Material You (Cores Dinâmicas)",
                     subtitle = if (supportsDynamic) {
-                        "No tema Sólido, usa as cores do papel de parede do sistema (Android 12+)."
+                        "Usa as cores do papel de parede do sistema (Android 12+) no " +
+                            "Liquid Glass e no tema Sólido."
                     } else {
                         "Indisponível neste aparelho (requer Android 12+)."
                     },
@@ -212,6 +247,152 @@ fun SettingsScreen(onClose: () -> Unit) {
                     enabled = supportsDynamic,
                     onCheckedChange = { SettingsRepository.setMaterialYou(it) },
                 )
+
+                // ------------------------------------------------ Barra superior
+                SectionLabel("BARRA SUPERIOR")
+
+                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                    Column {
+                        Text(
+                            text = "Atalhos rápidos visíveis",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Escolha o que aparece na cápsula expansível da barra superior.",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        TopBarShortcut.entries.forEach { shortcut ->
+                            ShortcutToggleRow(
+                                title = shortcut.rotulo,
+                                subtitle = when (shortcut) {
+                                    TopBarShortcut.BUSCA -> "Foca no campo de busca da pasta"
+                                    TopBarShortcut.ORDENAR -> "Alterna Nome → Data → Tamanho"
+                                    TopBarShortcut.OCULTOS -> "Mostra/oculta arquivos ocultos"
+                                    TopBarShortcut.NOVA_PASTA -> "Cria pasta no diretório atual"
+                                    TopBarShortcut.CONFIGURACOES -> "Abre esta tela"
+                                },
+                                checked = shortcut in settings.topBarShortcuts,
+                                onCheckedChange = {
+                                    SettingsRepository.setTopBarShortcut(shortcut, it)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                SwitchRow(
+                    title = "Modo compacto da barra superior",
+                    subtitle = "Reduz paddings e alturas — ideal em modo horizontal.",
+                    checked = settings.topBarCompact,
+                    onCheckedChange = { SettingsRepository.setTopBarCompact(it) },
+                )
+
+                // ------------------------------------------------ Menu flutuante
+                SectionLabel("MENU FLUTUANTE (FAB / BARRA DE AÇÕES)")
+
+                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                    Column {
+                        Text(
+                            text = "Aparência",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FabStyle.entries.forEach { style ->
+                            StartupOptionRow(
+                                icon = when (style) {
+                                    FabStyle.CAPSULA -> Icons.Rounded.Bolt
+                                    FabStyle.BARRA_BASE -> Icons.Rounded.BorderBottom
+                                    FabStyle.FAB_CIRCULAR -> Icons.Rounded.Circle
+                                },
+                                title = style.rotulo,
+                                subtitle = style.descricao,
+                                selected = settings.fabStyle == style,
+                                onClick = { SettingsRepository.setFabStyle(style) },
+                            )
+                        }
+                    }
+                }
+
+                SwitchRow(
+                    title = "Esconder ao rolar",
+                    subtitle = "O menu flutuante some ao rolar para baixo e volta ao rolar para cima.",
+                    checked = settings.fabHideOnScroll,
+                    onCheckedChange = { SettingsRepository.setFabHideOnScroll(it) },
+                )
+
+                // ------------------------------------------------ Abas / painel duplo
+                SectionLabel("ABAS E PAINEL DUAS ABAS")
+
+                SwitchRow(
+                    title = "Abrir com 2 abas",
+                    subtitle = "Inicia o app com as abas Interno + Downloads (aplica na próxima abertura).",
+                    checked = settings.dualTabStartup,
+                    onCheckedChange = { SettingsRepository.setDualTabStartup(it) },
+                )
+
+                SwitchRow(
+                    title = "Painel duplo lado a lado",
+                    subtitle = "Em modo horizontal/tablet, exibe duas listas simultâneas para copiar/mover rápido.",
+                    checked = settings.dualPanelEnabled,
+                    onCheckedChange = { SettingsRepository.setDualPanelEnabled(it) },
+                )
+
+                // ------------------------------------------------ Opacidade da barra
+                SectionLabel("OPACIDADE DA BARRA DE TAREFAS")
+
+                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Barra inferior e painéis flutuantes",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = "${(settings.bottomBarOpacity * 100).roundToInt()}%",
+                                color = palette.accent,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Controla quão opaca ou translúcida fica a barra de " +
+                                "tarefas/ações inferior (35% a 100%).",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Slider(
+                            value = settings.bottomBarOpacity,
+                            onValueChange = { SettingsRepository.setBottomBarOpacity(it) },
+                            valueRange = 0.35f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.accent,
+                                activeTrackColor = palette.accent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                            ),
+                        )
+                        Row {
+                            Text(
+                                text = "35%",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = "100%",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
 
                 // ------------------------------------------------ Arquivos
                 SectionLabel("ARQUIVOS")
@@ -255,39 +436,58 @@ fun SettingsScreen(onClose: () -> Unit) {
                     onCheckedChange = { SettingsRepository.setShowHiddenByDefault(it) },
                 )
 
-                // ------------------------------------------------ Sobre
+                // ------------------------------------------------ Sobre (card clicável)
                 SectionLabel("SOBRE")
 
-                AboutCard(context)
-
-                AboutLinkRow(
-                    icon = Icons.Rounded.Code,
-                    tint = Color(0xFFC9D1D9),
-                    title = "GitHub",
-                    subtitle = "github.com/dfdx047",
-                    url = "https://github.com/dfdx047",
-                )
-                AboutLinkRow(
-                    icon = Icons.Rounded.PlayArrow,
-                    tint = Color(0xFFFF4E45),
-                    title = "YouTube",
-                    subtitle = "youtube.com/@DFDX47",
-                    url = "https://www.youtube.com/@DFDX47",
-                )
-                AboutLinkRow(
-                    icon = Icons.Rounded.Forum,
-                    tint = Color(0xFF5865F2),
-                    title = "Discord",
-                    subtitle = "discord.gg/nXSANX9V6k",
-                    url = "https://discord.gg/nXSANX9V6k",
-                )
-                AboutLinkRow(
-                    icon = Icons.Rounded.Coffee,
-                    tint = Color(0xFFFF5E5B),
-                    title = "Ko-fi — Apoiar o projeto",
-                    subtitle = "ko-fi.com/dfdx047",
-                    url = "https://ko-fi.com/dfdx047",
-                )
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAbout = true },
+                    shape = RoundedCornerShape(22.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.accent.copy(alpha = 0.14f))
+                                .border(
+                                    1.dp,
+                                    palette.accent.copy(alpha = 0.35f),
+                                    RoundedCornerShape(14.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WaterDrop,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sobre o LiquidFiles",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = "Versão ${BuildConfig.VERSION_NAME} · DFD / dfdx047 · links do projeto",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Abrir Sobre",
+                            tint = TextSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -322,9 +522,9 @@ private fun ThemePreviewCard(
             .clip(shape)
             .background(
                 when (mode) {
-                    AppThemeMode.LIQUID_GLASS -> Brush.verticalGradient(listOf(DeepBackground, DeepSurface))
-                    AppThemeMode.SOLID -> Brush.verticalGradient(listOf(Color(0xFF0A0A0E), Color(0xFF101014)))
-                    AppThemeMode.SYNTHWAVE -> Brush.verticalGradient(listOf(SynthNight, SynthNightSurface))
+                    AppThemeMode.LIQUID_GLASS -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(DeepBackground, DeepSurface))
+                    AppThemeMode.SOLID -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF0A0A0E), Color(0xFF101014)))
+                    AppThemeMode.SYNTHWAVE -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(SynthNight, SynthNightSurface))
                 }
             )
             .border(
@@ -343,23 +543,23 @@ private fun ThemePreviewCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(
                     when (mode) {
-                        AppThemeMode.LIQUID_GLASS -> Brush.verticalGradient(listOf(Color(0xFF081020), Color(0xFF0B1020)))
-                        AppThemeMode.SOLID -> Brush.verticalGradient(listOf(Color(0xFF08080C), Color(0xFF08080C)))
-                        AppThemeMode.SYNTHWAVE -> Brush.verticalGradient(listOf(Color(0xFF120826), SynthNight))
+                        AppThemeMode.LIQUID_GLASS -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF081020), Color(0xFF0B1020)))
+                        AppThemeMode.SOLID -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF08080C), Color(0xFF08080C)))
+                        AppThemeMode.SYNTHWAVE -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF120826), SynthNight))
                     }
                 ),
             contentAlignment = Alignment.Center,
         ) {
             when (mode) {
                 AppThemeMode.LIQUID_GLASS -> {
-                    // brilho ciano + mini card de vidro
+                    // brilho na cor de destaque + mini card de vidro
                     Box(
                         Modifier
                             .align(Alignment.TopStart)
                             .size(40.dp)
                             .background(
-                                Brush.radialGradient(
-                                    0f to LiquidCyan.copy(alpha = 0.5f),
+                                androidx.compose.ui.graphics.Brush.radialGradient(
+                                    0f to accent.copy(alpha = 0.5f),
                                     1f to Color.Transparent,
                                 )
                             )
@@ -398,7 +598,7 @@ private fun ThemePreviewCard(
                             .align(Alignment.BottomEnd)
                             .size(44.dp)
                             .background(
-                                Brush.radialGradient(
+                                androidx.compose.ui.graphics.Brush.radialGradient(
                                     0f to SynthMagenta.copy(alpha = 0.4f),
                                     1f to Color.Transparent,
                                 )
@@ -411,7 +611,7 @@ private fun ThemePreviewCard(
                             .background(SynthNightSurface)
                             .border(
                                 1.dp,
-                                Brush.horizontalGradient(listOf(SynthMagenta, SynthNeonCyan)),
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(SynthMagenta, SynthNeonCyan)),
                                 RoundedCornerShape(8.dp),
                             )
                     )
@@ -524,7 +724,50 @@ private fun SwitchRow(
     }
 }
 
-/** Opção de pasta inicial com rádio circular. */
+/** Linha compacta de switch dentro de um card (atalhos da barra superior). */
+@Composable
+private fun ShortcutToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val palette = LocalLiquidPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+        ) {
+            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = subtitle,
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.accent,
+                checkedTrackColor = palette.accent.copy(alpha = 0.40f),
+                checkedBorderColor = palette.accent,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                uncheckedBorderColor = Color.White.copy(alpha = 0.25f),
+            ),
+        )
+    }
+}
+
+/** Opção com rádio circular (pastas iniciais e estilos de FAB). */
 @Composable
 private fun StartupOptionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -588,133 +831,4 @@ private fun StartupOptionRow(
             )
         }
     }
-}
-
-/** Cartão "Sobre": ícone do app, nome, versão dinâmica e crédito. */
-@Composable
-private fun AboutCard(context: Context) {
-    val palette = LocalLiquidPalette.current
-    val appIcon = remember {
-        runCatching {
-            context.packageManager.getApplicationIcon(context.packageName).toImageBitmapSafe()
-        }.getOrNull()
-    }
-    LiquidGlassCard(shape = RoundedCornerShape(22.dp)) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(Color.White.copy(alpha = 0.06f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (appIcon != null) {
-                        Image(
-                            bitmap = appIcon,
-                            contentDescription = "Ícone do app",
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(12.dp)),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.WaterDrop,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(
-                        text = "LiquidFiles",
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Text(
-                        text = "Versão ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
-                        color = TextSecondary,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "Gerenciador de arquivos com visual Liquid Glass: navegue, organize, " +
-                    "compacte, extraia e instale apps — com Root, Shizuku ou SAF. " +
-                    "Seus arquivos nunca saem do aparelho.",
-                color = TextSecondary,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Desenvolvido por DFD / dfdx047",
-                color = palette.accent,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
-}
-
-/** Linha clicável de link (GitHub/YouTube/Discord/Ko-fi) que abre no navegador. */
-@Composable
-private fun AboutLinkRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tint: Color,
-    title: String,
-    subtitle: String,
-    url: String,
-) {
-    val context = LocalContext.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlass(RoundedCornerShape(18.dp))
-            .clickable { openUrl(context, url) }
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .background(tint.copy(alpha = 0.14f), CircleShape)
-                .border(1.dp, tint.copy(alpha = 0.35f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 12.dp),
-        ) {
-            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-            Text(subtitle, color = TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-        }
-        Icon(
-            imageVector = Icons.Rounded.OpenInNew,
-            contentDescription = "Abrir no navegador",
-            tint = TextSecondary.copy(alpha = 0.6f),
-            modifier = Modifier.size(15.dp),
-        )
-    }
-}
-
-private fun openUrl(context: Context, url: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
-}
-
-private fun android.graphics.drawable.Drawable.toImageBitmapSafe(): androidx.compose.ui.graphics.ImageBitmap {
-    val w = intrinsicWidth.coerceAtLeast(1)
-    val h = intrinsicHeight.coerceAtLeast(1)
-    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(bmp)
-    setBounds(0, 0, w, h)
-    draw(canvas)
-    return bmp.asImageBitmap()
 }

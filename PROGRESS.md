@@ -1,5 +1,27 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — FASE 4: UI/UX + Modo Horizontal + Personalização + Sobre dedicado
+
+- `FrostedScrollEdge`: alcance ampliado (topo 40dp / base 88dp) + `frostedItemEdge` anima
+  alpha/scale (0.95→1) dos itens nas zonas de esmaecimento (via `layoutInfo`); máscara
+  `DstIn` única de 100% da altura mantida.
+- `AdaptiveUi`: `isCompactHeight`/`isWideLayout` + `AutoHideTracker` (nestedScroll) — top
+  bar esconde ao rolar para baixo e volta ao subir (Arquivos/Configurações); paddings
+  compactos em modo horizontal.
+- Material You + paleta de 7 cores também no **Liquid Glass**: cor tingindo orbes,
+  brilhos especulares, botões, ícones e seleções.
+- Barra superior dinâmica: cápsula ⚡ expansível com atalhos configuráveis (Busca,
+  Ordenar, Ocultos, Nova Pasta, Configurações) + modo compacto.
+- `FloatingMenu` (FAB): Cápsula Flutuante, Barra Acoplada na Base ou Botão Circular
+  Expansível, com opção "Esconder ao rolar".
+- Opacidade da barra inferior/painéis: slider 35%–100% (padrão 85%) via `LocalGlassOpacity`
+  (seleção, pílulas e `TaskPanel`).
+- Modo Duas Abas (Interno + Downloads ao iniciar) e Painel Duplo lado a lado em
+  horizontal/tablet.
+- "Sobre" virou card clicável (`>`) → sub-tela `AboutScreen` (voltar, ícone, versão
+  `BuildConfig`, DFD/dfdx047, GitHub/YouTube/Discord/Ko-fi).
+- Build JDK 17 (`--no-daemon`) → BUILD SUCCESSFUL; APK debug ~99 MB.
+
 ## 2026-12-06 — FASE 3: Temas + Configurações + Sobre + Esmaecimento de rolagem
 
 - `SettingsRepository` (SharedPreferences + `StateFlow`): tema, Material You, cor de

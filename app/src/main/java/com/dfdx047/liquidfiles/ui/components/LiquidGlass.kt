@@ -33,7 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
+import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
 import com.dfdx047.liquidfiles.ui.theme.SynthNeonCyan
@@ -42,7 +42,9 @@ import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 /**
  * Base "vidro líquido" adaptada ao tema ativo ([LocalLiquidPalette]):
  *  - Liquid Glass: fundo translúcido em gradiente vertical sutil
- *    (simula refração de luz no topo) + borda fina especular.
+ *    (simula refração de luz no topo) + borda fina especular tingida pela
+ *    cor de destaque. A opacidade pode ser reduzida via [LocalGlassOpacity]
+ *    (controle "Opacidade da barra de tarefas" nas Configurações).
  *  - Sólido: superfície sólida limpa + borda sutil (sem blur pesado).
  *  - Synthwave: card escuro com borda em gradiente neon magenta → ciano.
  */
@@ -52,19 +54,23 @@ fun Modifier.liquidGlass(
     borderWidth: Dp = 1.dp,
 ): Modifier {
     val palette = LocalLiquidPalette.current
+    val opacity = LocalGlassOpacity.current.coerceIn(0.35f, 1f)
     val fill = when (palette.mode) {
-        AppThemeMode.LIQUID_GLASS -> Modifier.background(
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.15f),
-                0.22f to Color.White.copy(alpha = 0.09f),
-                1.0f to Color.White.copy(alpha = 0.05f),
+        AppThemeMode.LIQUID_GLASS -> Modifier
+            // Base escura sutil: garante legibilidade sobre as pastas do fundo
+            .background(palette.background.copy(alpha = 0.55f * opacity))
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.15f * opacity),
+                    0.22f to Color.White.copy(alpha = 0.09f * opacity),
+                    1.0f to Color.White.copy(alpha = 0.05f * opacity),
+                )
             )
-        )
         AppThemeMode.SOLID -> Modifier.background(palette.surface)
         AppThemeMode.SYNTHWAVE -> Modifier.background(
             Brush.verticalGradient(
-                0.0f to palette.surface.copy(alpha = 0.94f),
-                1.0f to palette.surface,
+                0.0f to palette.surface.copy(alpha = 0.94f * opacity),
+                1.0f to palette.surface.copy(alpha = opacity),
             )
         )
     }
@@ -72,10 +78,10 @@ fun Modifier.liquidGlass(
         AppThemeMode.LIQUID_GLASS -> Modifier.border(
             width = borderWidth,
             brush = Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.38f),
-                0.45f to Color.White.copy(alpha = 0.03f),
-                0.75f to Color.White.copy(alpha = 0.05f),
-                1.0f to LiquidCyan.copy(alpha = 0.18f),
+                0.0f to Color.White.copy(alpha = 0.38f * opacity),
+                0.45f to Color.White.copy(alpha = 0.03f * opacity),
+                0.75f to Color.White.copy(alpha = 0.05f * opacity),
+                1.0f to palette.accent.copy(alpha = 0.22f * opacity),
             ),
             shape = shape,
         )
@@ -87,9 +93,9 @@ fun Modifier.liquidGlass(
         AppThemeMode.SYNTHWAVE -> Modifier.border(
             width = borderWidth,
             brush = Brush.linearGradient(
-                0.0f to SynthMagenta.copy(alpha = 0.50f),
-                0.5f to Color(0xFF9D4EDD).copy(alpha = 0.30f),
-                1.0f to SynthNeonCyan.copy(alpha = 0.45f),
+                0.0f to SynthMagenta.copy(alpha = 0.50f * opacity),
+                0.5f to Color(0xFF9D4EDD).copy(alpha = 0.30f * opacity),
+                1.0f to SynthNeonCyan.copy(alpha = 0.45f * opacity),
             ),
             shape = shape,
         )

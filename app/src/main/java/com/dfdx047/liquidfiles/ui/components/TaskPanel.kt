@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,10 +52,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.data.tasks.TaskState
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
+import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -66,6 +69,8 @@ import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 @Composable
 fun TaskPanel(modifier: Modifier = Modifier) {
     val tasks by TaskManager.tasks.collectAsStateWithLifecycle()
+    // Opacidade do painel controlada em Configurações ("Opacidade da barra de tarefas")
+    val settings by SettingsRepository.settings.collectAsStateWithLifecycle()
     val visible = tasks.isNotEmpty()
     val active = tasks.count { it.status == TaskStatus.RUNNING || it.status == TaskStatus.QUEUED }
     var minimized by remember { mutableStateOf(false) }
@@ -76,7 +81,8 @@ fun TaskPanel(modifier: Modifier = Modifier) {
         exit = fadeOut() + scaleOut(targetScale = 0.9f),
         modifier = modifier,
     ) {
-        Column(
+        CompositionLocalProvider(LocalGlassOpacity provides settings.bottomBarOpacity) {
+            Column(
             modifier = Modifier
                 .padding(horizontal = 14.dp)
                 .navigationBarsPadding()
@@ -154,6 +160,7 @@ fun TaskPanel(modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
         }
     }
 }

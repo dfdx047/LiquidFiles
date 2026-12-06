@@ -25,14 +25,19 @@ import com.dfdx047.liquidfiles.data.settings.AppThemeMode
 import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.DeepSurface
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
-import com.dfdx047.liquidfiles.ui.theme.LiquidBlue
-import com.dfdx047.liquidfiles.ui.theme.LiquidCyan
-import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.SynthElectricViolet
 import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
 import com.dfdx047.liquidfiles.ui.theme.SynthNight
 import com.dfdx047.liquidfiles.ui.theme.SynthNightSurface
 import com.dfdx047.liquidfiles.ui.theme.SynthNeonCyan
+
+/** Mistura linear entre duas cores (t = 0 → a, t = 1 → b). */
+private fun mix(a: Color, b: Color, t: Float): Color = Color(
+    red = a.red + (b.red - a.red) * t,
+    green = a.green + (b.green - a.green) * t,
+    blue = a.blue + (b.blue - a.blue) * t,
+    alpha = a.alpha + (b.alpha - a.alpha) * t,
+)
 
 /**
  * Fundo ambiente conforme o tema ativo:
@@ -83,8 +88,10 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
         if (!showOrbs) return@Box
         when (palette.mode) {
             AppThemeMode.LIQUID_GLASS -> {
+                // Orbes tingidos pela cor de destaque (personalizada ou Material You)
+                val orbMid = mix(palette.accent, palette.accent2, 0.5f)
                 Orb(
-                    color = LiquidCyan,
+                    color = palette.accent,
                     size = 380.dp,
                     alignment = Alignment.TopStart,
                     offsetX = (-90 + drift * 40).dp,
@@ -92,7 +99,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alpha = 0.55f,
                 )
                 Orb(
-                    color = LiquidBlue,
+                    color = orbMid,
                     size = 420.dp,
                     alignment = Alignment.CenterEnd,
                     offsetX = (120 - drift * 50).dp,
@@ -100,7 +107,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alpha = 0.42f,
                 )
                 Orb(
-                    color = LiquidViolet,
+                    color = palette.accent2,
                     size = 360.dp,
                     alignment = Alignment.BottomStart,
                     offsetX = (-60 + drift * 30).dp,

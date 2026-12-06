@@ -35,26 +35,6 @@ val SynthMagenta = Color(0xFFFF2A85)
 val SynthNeonCyan = Color(0xFF00F0FF)
 val SynthElectricViolet = Color(0xFF9D4EDD)
 
-private val LiquidColorScheme = darkColorScheme(
-    primary = LiquidCyan,
-    onPrimary = Color(0xFF00363F),
-    primaryContainer = Color(0xFF0E7490),
-    onPrimaryContainer = Color(0xFFCFFAFE),
-    secondary = LiquidBlue,
-    onSecondary = Color(0xFF001B3F),
-    tertiary = LiquidViolet,
-    onTertiary = Color(0xFF23003A),
-    background = DeepBackground,
-    onBackground = TextPrimary,
-    surface = DeepSurface,
-    onSurface = TextPrimary,
-    surfaceVariant = Color(0xFF141B2E),
-    onSurfaceVariant = TextSecondary,
-    outline = Color(0xFF3C4A63),
-    error = Color(0xFFFF6B7A),
-    onError = Color(0xFF4C0013),
-)
-
 private val SynthwaveColorScheme = darkColorScheme(
     primary = SynthNeonCyan,
     onPrimary = Color(0xFF003238),
@@ -147,6 +127,12 @@ private val LiquidGlassPalette = LiquidPalette(
 
 val LocalLiquidPalette = staticCompositionLocalOf { LiquidGlassPalette }
 
+/**
+ * Escala de opacidade (0,35–1,0) aplicada ao vidro de barras inferiores e
+ * painéis flutuantes. Quem fornece o valor decide a opacidade; o padrão é 1.
+ */
+val LocalGlassOpacity = staticCompositionLocalOf { 1f }
+
 private val LiquidTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = FontFamily.Default,
@@ -192,9 +178,35 @@ private val LiquidTypography = Typography(
     ),
 )
 
+/** Esquema escuro profundo do Liquid Glass tingido pela cor de destaque. */
+private fun liquidDarkScheme(accent: Color): ColorScheme {
+    val onAccent = if (accent.luminance() > 0.5f) Color(0xFF04222B) else Color.White
+    return darkColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = mix(accent, Color.Black, 0.55f),
+        onPrimaryContainer = Color.White,
+        secondary = mix(accent, Color.White, 0.25f),
+        onSecondary = onAccent,
+        tertiary = mix(accent, Color.Black, 0.35f),
+        onTertiary = Color.White,
+        background = DeepBackground,
+        onBackground = TextPrimary,
+        surface = DeepSurface,
+        onSurface = TextPrimary,
+        surfaceVariant = Color(0xFF141B2E),
+        onSurfaceVariant = TextSecondary,
+        outline = Color(0xFF3C4A63),
+        error = Color(0xFFFF6B7A),
+        onError = Color(0xFF4C0013),
+    )
+}
+
 /**
  * Tema do app conforme as preferências:
- *  - Liquid Glass (padrão): fundo escuro profundo + orbes animados.
+ *  - Liquid Glass (padrão): fundo escuro profundo + orbes animados, com cor
+ *    de destaque personalizada ou Material You (Android 12+) tingindo orbes,
+ *    brilhos, botões e seleções.
  *  - Sólido: Material You (Android 12+) ou esquema escuro limpo com cor fixa.
  *  - Synthwave: roxo-noite + neon magenta/ciano.
  */
@@ -204,23 +216,47 @@ fun LiquidFilesTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // Cor de destaque efetiva (Material You tem prioridade quando ativo)
+    val dynamicScheme = if (settings.materialYou && supportsDynamic) {
+        runCatching { dynamicDarkColorScheme(context) }.getOrNull()
+    } else {
+        null
+    }
+    val chosenAccent = when {
+        settings.themeMode == AppThemeMode.SYNTHWAVE -> SynthNeonCyan
+        dynamicScheme != null -> dynamicScheme.primary
+        else -> settings.accent.corHex.toColor()
+    }
     val scheme = when (settings.themeMode) {
-        AppThemeMode.LIQUID_GLASS -> LiquidColorScheme
-        AppThemeMode.SYNTHWAVE -> SynthwaveColorScheme
-        AppThemeMode.SOLID -> {
-            val dynamic = settings.materialYou &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            if (dynamic) {
-                runCatching { dynamicDarkColorScheme(context) }
-                    .getOrNull()
-                    ?: solidDarkScheme(settings.accent.corHex.toColor())
+        AppThemeMode.LIQUID_GLASS -> {
+            if (dynamicScheme != null) {
+                // Cores dinâmicas do papel de parede, mantendo o fundo profundo
+                dynamicScheme.copy(
+                    background = DeepBackground,
+                    onBackground = TextPrimary,
+                    surface = DeepSurface,
+                    onSurface = TextPrimary,
+                    surfaceVariant = Color(0xFF141B2E),
+                    onSurfaceVariant = TextSecondary,
+                    outline = Color(0xFF3C4A63),
+                )
             } else {
-                solidDarkScheme(settings.accent.corHex.toColor())
+                liquidDarkScheme(chosenAccent)
             }
         }
+        AppThemeMode.SYNTHWAVE -> SynthwaveColorScheme
+        AppThemeMode.SOLID -> solidDarkScheme(chosenAccent)
     }
     val palette = when (settings.themeMode) {
-        AppThemeMode.LIQUID_GLASS -> LiquidGlassPalette
+        AppThemeMode.LIQUID_GLASS -> LiquidGlassPalette.copy(
+            accent = scheme.primary,
+            accent2 = if (scheme.primary == LiquidCyan) {
+                LiquidViolet
+            } else {
+                mix(scheme.primary, LiquidViolet, 0.5f)
+            },
+        )
         AppThemeMode.SYNTHWAVE -> LiquidPalette(
             mode = AppThemeMode.SYNTHWAVE,
             accent = SynthNeonCyan,

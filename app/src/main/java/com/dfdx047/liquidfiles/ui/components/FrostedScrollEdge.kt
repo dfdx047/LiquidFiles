@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -19,6 +20,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
+import kotlin.math.min
+
+/** Alcance padrão do esmaecimento superior (mais visível e elegante). */
+val FrostedEdgeTopDefault: Dp = 40.dp
+
+/** Alcance padrão do esmaecimento inferior (72–88.dp conforme o espaço). */
+val FrostedEdgeBottomDefault: Dp = 88.dp
 
 /**
  * Efeito esmaecido em "vidro fosco" nas bordas de rolagem (superior e
@@ -29,9 +37,9 @@ import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
  *  - UM ÚNICO drawRect cobrindo 100% da altura com BlendMode.DstIn e um
  *    verticalGradient cujas paradas são proporcionais à altura real
  *    (topStop/bottomStop). O centro fica 100% opaco (Color.Black) e apenas a
- *    faixa estreita do topo/base desce o alfa até transparente — nunca o meio.
+ *    faixa da borda desce o alfa até transparente — nunca o meio.
  *  - O acabamento de vidro fosco/brilho (SrcOver) é desenhado só dentro da
- *    faixa estreita da borda, com alfa bem baixo.
+ *    faixa da borda, com alfa bem baixo.
  *
  * Nenhuma camada intercepta toques. Aplicar no contêiner rolável com o
  * modifier ANTES do modifier de rolagem:
@@ -40,8 +48,8 @@ import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 @Composable
 fun Modifier.frostedScrollEdge(
     scrollState: LazyListState,
-    topHeight: Dp = 28.dp,
-    bottomHeight: Dp = 32.dp,
+    topHeight: Dp = FrostedEdgeTopDefault,
+    bottomHeight: Dp = FrostedEdgeBottomDefault,
 ): Modifier {
     val topVisible by derivedStateOf {
         scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0
@@ -54,12 +62,59 @@ fun Modifier.frostedScrollEdge(
 @Composable
 fun Modifier.frostedScrollEdge(
     scrollState: androidx.compose.foundation.ScrollState,
-    topHeight: Dp = 28.dp,
-    bottomHeight: Dp = 32.dp,
+    topHeight: Dp = FrostedEdgeTopDefault,
+    bottomHeight: Dp = FrostedEdgeBottomDefault,
 ): Modifier {
     val topVisible by derivedStateOf { scrollState.value > 0 }
     val bottomVisible by derivedStateOf { scrollState.canScrollForward }
     return frostedScrollEdges(topVisible, bottomVisible, topHeight, bottomHeight)
+}
+
+/**
+ * Animação de desaparecimento dos itens do [LazyColumn]: conforme cada item
+ * visível entra nas zonas de esmaecimento superior/inferior, seu alfa desce
+ * suavemente a 0 e a escala encolhe de 1f para 0.95f — as capas/cards
+ * parecem mergulhar dentro do vidro fosco ao rolar.
+ *
+ * Uso dentro do `items { }` do LazyColumn, com o MESMO [scrollState]:
+ * `Modifier.frostedItemEdge(listState, index)`
+ */
+@Composable
+fun Modifier.frostedItemEdge(
+    scrollState: LazyListState,
+    itemIndex: Int,
+    topHeight: Dp = FrostedEdgeTopDefault,
+    bottomHeight: Dp = FrostedEdgeBottomDefault,
+): Modifier {
+    val density = LocalDensity.current
+    val topPx = with(density) { topHeight.toPx() }
+    val bottomPx = with(density) { bottomHeight.toPx() }
+    // Proximidade 0..1 calculada a partir do layoutInfo (segura e reativa)
+    val visibility by remember(scrollState, itemIndex, topPx, bottomPx) {
+        derivedStateOf {
+            if (topPx <= 0f && bottomPx <= 0f) return@derivedStateOf 1f
+            val layout = scrollState.layoutInfo
+            val item = layout.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+                ?: return@derivedStateOf 1f
+            val size = item.size.toFloat().coerceAtLeast(1f)
+            // Distância da borda inferior do item até o fim da zona superior
+            val topFactor = (item.offset + item.size).toFloat() / topPx
+            // Distância da borda superior do item até o fim da zona inferior
+            val bottomFactor = (layout.viewportEndOffset - item.offset) / bottomPx
+            min(topFactor, bottomFactor).coerceIn(0f, 1f)
+        }
+    }
+    val alpha by animateFloatAsState(
+        targetValue = visibility,
+        animationSpec = tween(durationMillis = 150),
+        label = "frostedItemAlpha",
+    )
+    val scale = 0.95f + 0.05f * alpha
+    return this.graphicsLayer {
+        this.alpha = alpha
+        scaleX = scale
+        scaleY = scale
+    }
 }
 
 @Composable

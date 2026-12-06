@@ -145,12 +145,24 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
         FileOpener.cleanOldCache(app)
         // Abre direto na pasta inicial configurada (padrão: /storage/emulated/0)
+        val settings = SettingsRepository.settings.value
         addTab(BackendMode.LOCAL, null, startupPath())
+        // Modo Duas Abas: abre também uma segunda aba em Downloads
+        if (settings.dualTabStartup) {
+            addTab(BackendMode.LOCAL, null, downloadsPath())
+            uiState.tabs.firstOrNull()?.let { first ->
+                uiState = uiState.copy(activeTabId = first.id)
+            }
+        }
         refreshStorage()
         refreshSafRoots()
         refreshShizuku()
         refreshRootStatus()
     }
+
+    /** Caminho da pasta Downloads (pública). */
+    private fun downloadsPath(): String =
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
 
     /** Pasta inicial conforme as preferências (Interno / Downloads / Última aberta). */
     private fun startupPath(): String {

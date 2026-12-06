@@ -6,8 +6,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -17,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -76,6 +81,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,9 +91,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -100,18 +112,27 @@ import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.installer.InstallMode
+import com.dfdx047.liquidfiles.data.settings.AppSettings
+import com.dfdx047.liquidfiles.data.settings.FabStyle
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.settings.TopBarShortcut
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.SortBy
 import com.dfdx047.liquidfiles.ui.TabState
 import com.dfdx047.liquidfiles.ui.crumbsFor
+import com.dfdx047.liquidfiles.ui.components.AutoHideTracker
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
+import com.dfdx047.liquidfiles.ui.components.frostedItemEdge
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
+import com.dfdx047.liquidfiles.ui.components.isCompactHeight
+import com.dfdx047.liquidfiles.ui.components.isWideLayout
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
 import com.dfdx047.liquidfiles.ui.dialogs.ArchiveAction
 import com.dfdx047.liquidfiles.ui.dialogs.ArchiveActionsSheet
 import com.dfdx047.liquidfiles.ui.dialogs.CompressDialog
@@ -125,6 +146,8 @@ import com.dfdx047.liquidfiles.ui.dialogs.InPlaceConfirmDialog
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
 import com.dfdx047.liquidfiles.ui.dialogs.TestResultDialog
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
+import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
+import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -171,8 +194,42 @@ fun FilesScreen(
         }
     }
 
+    // Fase 4: personalizações de UI/UX (opacidade, barra superior, painel duplo, FAB)
+    val settings by SettingsRepository.settings.collectAsState()
+    val compact = isCompactHeight()
+    val tracker = rememberAutoHideTracker()
+    val searchFocus = remember { FocusRequester() }
+    val downloadsPath = remember {
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+    }
+
+    // Painel duplo: modo horizontal/tablet + opção ativa → garante 2 abas abertas
+    val dualPanelRequested = settings.dualPanelEnabled && isWideLayout()
+    LaunchedEffect(dualPanelRequested, ui.tabs.size) {
+        if (dualPanelRequested && ui.tabs.size < 2) {
+            viewModel.addTab(BackendMode.LOCAL, null, downloadsPath)
+        }
+    }
+    val dualPanel = dualPanelRequested && ui.tabs.size >= 2
+    val tabB = if (dualPanel) ui.tabs.firstOrNull { it.id != ui.activeTabId } else null
+    val filteredB = remember(tabB?.items, tabB?.query) {
+        val items = tabB?.items ?: emptyList()
+        val q = tabB?.query?.trim() ?: ""
+        if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
+    }
+
     val tab = ui.tabs.firstOrNull { it.id == ui.activeTabId }
     val safRootName = tab?.safRootId?.let { id -> ui.safRoots.firstOrNull { it.id == id }?.displayName }
+
+    fun cycleSort() {
+        viewModel.setSortBy(
+            when (tab?.sortBy) {
+                SortBy.NAME -> SortBy.DATE
+                SortBy.DATE -> SortBy.SIZE
+                else -> SortBy.NAME
+            }
+        )
+    }
 
     // Botão físico/gesto de voltar — respeita a pilha da aba ativa
     BackHandler(
@@ -198,40 +255,46 @@ fun FilesScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            TopBar(
-                ui = ui,
-                tab = tab,
-                safRootName = safRootName,
-                onBack = { viewModel.goBack() },
-                onJump = { viewModel.jumpTo(it) },
-                onNewFolder = { dialog = FilesDialog.CreateFolder },
-                onOpenSheet = { viewModel.showSheet() },
-                onOpenSettings = onOpenSettings,
-            )
+            // Barra superior dinâmica: esconde ao rolar para baixo, mostra ao rolar para cima
+            AnimatedVisibility(
+                visible = tracker.visible,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { -it },
+            ) {
+                TopBar(
+                    ui = ui,
+                    tab = tab,
+                    safRootName = safRootName,
+                    compact = compact || settings.topBarCompact,
+                    enabledShortcuts = settings.topBarShortcuts,
+                    searchFocusRequester = searchFocus,
+                    onBack = { viewModel.goBack() },
+                    onJump = { viewModel.jumpTo(it) },
+                    onNewFolder = { dialog = FilesDialog.CreateFolder },
+                    onOpenSettings = onOpenSettings,
+                    onCycleSort = { cycleSort() },
+                    onToggleHidden = { viewModel.toggleHidden() },
+                )
+            }
 
             TabStrip(
                 tabs = ui.tabs,
                 activeId = ui.activeTabId,
                 safRoots = ui.safRoots,
+                compact = compact,
                 onSelect = { viewModel.switchTab(it) },
                 onClose = { viewModel.closeTab(it) },
                 onAdd = { viewModel.addTabSameModeAsActive() },
             )
 
-            StorageCard(ui)
+            StorageCard(ui, compact = compact)
 
             SearchRow(
                 tab = tab,
+                compact = compact,
+                focusRequester = searchFocus,
                 onQueryChange = { viewModel.setQuery(it) },
-                onCycleSort = {
-                    viewModel.setSortBy(
-                        when (tab?.sortBy) {
-                            SortBy.NAME -> SortBy.DATE
-                            SortBy.DATE -> SortBy.SIZE
-                            else -> SortBy.NAME
-                        }
-                    )
-                },
+                onCycleSort = { cycleSort() },
                 onToggleDirection = { viewModel.toggleAscending() },
                 onToggleHidden = { viewModel.toggleHidden() },
             )
@@ -261,34 +324,97 @@ fun FilesScreen(
                 )
             }
 
-            FileList(
-                items = filteredItems,
-                selection = tab?.selection ?: emptySet(),
-                query = tab?.query ?: "",
-                loading = tab?.loading ?: false,
-                iconLoader = { viewModel.apkIconFor(it) },
-                onItemClick = { entry ->
-                    if (tab?.selectionActive == true) {
-                        viewModel.toggleSelection(entry.path)
-                    } else if (ArchiveFormats.isSupported(entry.name)) {
-                        // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
-                        archiveMenuEntry = entry
-                    } else {
-                        viewModel.openEntry(entry)
-                    }
-                },
-                onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
-            )
+            if (dualPanel && tab != null && tabB != null) {
+                // ------------------------------------------------- painel duplo lado a lado
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FileList(
+                        modifier = Modifier.weight(1f),
+                        items = filteredItems,
+                        selection = tab.selection,
+                        query = tab.query,
+                        loading = tab.loading,
+                        scrollTracker = tracker,
+                        iconLoader = { viewModel.apkIconFor(it) },
+                        onItemClick = { entry ->
+                            if (tab.selectionActive) {
+                                viewModel.toggleSelection(entry.path)
+                            } else if (ArchiveFormats.isSupported(entry.name)) {
+                                archiveMenuEntry = entry
+                            } else {
+                                viewModel.openEntry(entry)
+                            }
+                        },
+                        onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
+                    )
+                    FileList(
+                        modifier = Modifier.weight(1f),
+                        items = filteredB,
+                        selection = tabB.selection,
+                        query = tabB.query,
+                        loading = tabB.loading,
+                        scrollTracker = tracker,
+                        iconLoader = { viewModel.apkIconFor(it) },
+                        onItemClick = { entry ->
+                            // Ações no painel secundário ativam a aba correspondente
+                            viewModel.switchTab(tabB.id)
+                            if (tabB.selectionActive) {
+                                viewModel.toggleSelection(entry.path)
+                            } else if (ArchiveFormats.isSupported(entry.name)) {
+                                archiveMenuEntry = entry
+                            } else {
+                                viewModel.openEntry(entry)
+                            }
+                        },
+                        onItemLongClick = { entry ->
+                            viewModel.switchTab(tabB.id)
+                            viewModel.toggleSelection(entry.path)
+                        },
+                    )
+                }
+            } else {
+                FileList(
+                    items = filteredItems,
+                    selection = tab?.selection ?: emptySet(),
+                    query = tab?.query ?: "",
+                    loading = tab?.loading ?: false,
+                    scrollTracker = tracker,
+                    iconLoader = { viewModel.apkIconFor(it) },
+                    onItemClick = { entry ->
+                        if (tab?.selectionActive == true) {
+                            viewModel.toggleSelection(entry.path)
+                        } else if (ArchiveFormats.isSupported(entry.name)) {
+                            // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
+                            archiveMenuEntry = entry
+                        } else {
+                            viewModel.openEntry(entry)
+                        }
+                    },
+                    onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
+                )
+            }
         }
 
         // ------------------------------------------------------------ barras flutuantes
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        // Opacidade controlada em Configurações ("Opacidade da barra de tarefas")
+        CompositionLocalProvider(LocalGlassOpacity provides settings.bottomBarOpacity) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 10.dp,
+                        // Barra acoplada na base: sobe as pílulas para não sobrepor
+                        bottom = if (settings.fabStyle == FabStyle.BARRA_BASE) 78.dp else 10.dp,
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
             AnimatedVisibility(
                 visible = ui.message != null,
                 enter = fadeIn() + slideInVertically { it },
@@ -427,7 +553,18 @@ fun FilesScreen(
                     }
                 }
             }
+            }
         }
+
+        // Menu flutuante (FAB / barra de ações) — estilo escolhido em Configurações
+        FloatingMenu(
+            settings = settings,
+            hidden = !tracker.visible,
+            onNewFolder = { dialog = FilesDialog.CreateFolder },
+            onOpenSheet = { viewModel.showSheet() },
+            onOpenApps = onOpenApps,
+            onOpenSettings = onOpenSettings,
+        )
 
         if (ui.busyMessage != null) {
             BusyOverlay(ui.busyMessage!!)
@@ -553,29 +690,47 @@ fun FilesScreen(
 
 // ---------------------------------------------------------------------- top bar
 
+/**
+ * Barra superior dinâmica e limpa: botão voltar, breadcrumb clicável, selo de
+ * privilégio e uma cápsula de atalhos que expande sob demanda apenas as ações
+ * escolhidas pelo usuário em Configurações ("Personalização da barra superior").
+ * Em modo compacto/horizontal os paddings encolhem para liberar área útil.
+ */
 @Composable
 private fun TopBar(
     ui: RootUiState,
     tab: TabState?,
     safRootName: String?,
+    compact: Boolean,
+    enabledShortcuts: Set<TopBarShortcut>,
+    searchFocusRequester: FocusRequester,
     onBack: () -> Unit,
     onJump: (String) -> Unit,
     onNewFolder: () -> Unit,
-    onOpenSheet: () -> Unit,
     onOpenSettings: () -> Unit,
+    onCycleSort: () -> Unit,
+    onToggleHidden: () -> Unit,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val shortcuts = TopBarShortcut.entries.filter { it in enabledShortcuts }
+    val hPad = if (compact) 10.dp else 14.dp
+    val vPad = if (compact) 3.dp else 8.dp
+    val btnSize = if (compact) 36.dp else 42.dp
+    val gap = if (compact) 6.dp else 10.dp
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = hPad, vertical = vPad),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         GlassIconButton(
             icon = Icons.AutoMirrored.Rounded.ArrowBack,
             contentDescription = "Voltar",
             onClick = onBack,
             enabled = tab?.canGoBack == true,
+            size = btnSize,
         )
 
         // Breadcrumb clicável
@@ -587,7 +742,10 @@ private fun TopBar(
             Row(
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(
+                        horizontal = if (compact) 12.dp else 16.dp,
+                        vertical = if (compact) 8.dp else 12.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (tab != null) {
@@ -630,22 +788,256 @@ private fun TopBar(
 
         PrivilegeBadge(tab?.mode)
 
-        GlassIconButton(
-            icon = Icons.Rounded.CreateNewFolder,
-            contentDescription = "Nova pasta",
-            onClick = onNewFolder,
-        )
-        GlassIconButton(
-            icon = Icons.Rounded.Settings,
-            contentDescription = "Configurações",
-            onClick = onOpenSettings,
-        )
-        GlassIconButton(
-            icon = Icons.Rounded.Layers,
-            contentDescription = "Armazenamentos & Modos",
-            onClick = onOpenSheet,
-        )
+        // ------------------------------------------------------------ cápsula dinâmica de atalhos
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AnimatedVisibility(
+                visible = menuExpanded && shortcuts.isNotEmpty(),
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally(),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shortcuts.forEach { shortcut ->
+                        when (shortcut) {
+                            TopBarShortcut.BUSCA -> GlassIconButton(
+                                icon = Icons.Rounded.Search,
+                                contentDescription = "Buscar nesta pasta",
+                                onClick = {
+                                    menuExpanded = false
+                                    runCatching { searchFocusRequester.requestFocus() }
+                                },
+                                size = btnSize,
+                            )
+                            TopBarShortcut.ORDENAR -> GlassIconButton(
+                                icon = Icons.Rounded.Sort,
+                                contentDescription = "Alternar ordenação",
+                                onClick = onCycleSort,
+                                size = btnSize,
+                            )
+                            TopBarShortcut.OCULTOS -> GlassIconButton(
+                                icon = if (tab?.showHidden == true) {
+                                    Icons.Rounded.Visibility
+                                } else {
+                                    Icons.Rounded.VisibilityOff
+                                },
+                                contentDescription = "Mostrar/ocultar arquivos ocultos",
+                                onClick = onToggleHidden,
+                                size = btnSize,
+                                tint = if (tab?.showHidden == true) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    TextPrimary
+                                },
+                            )
+                            TopBarShortcut.NOVA_PASTA -> GlassIconButton(
+                                icon = Icons.Rounded.CreateNewFolder,
+                                contentDescription = "Nova pasta",
+                                onClick = {
+                                    menuExpanded = false
+                                    onNewFolder()
+                                },
+                                size = btnSize,
+                            )
+                            TopBarShortcut.CONFIGURACOES -> GlassIconButton(
+                                icon = Icons.Rounded.Settings,
+                                contentDescription = "Configurações",
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenSettings()
+                                },
+                                size = btnSize,
+                            )
+                        }
+                    }
+                }
+            }
+            GlassIconButton(
+                icon = if (menuExpanded) Icons.Rounded.Close else Icons.Rounded.Bolt,
+                contentDescription = if (menuExpanded) {
+                    "Fechar atalhos rápidos"
+                } else {
+                    "Atalhos rápidos"
+                },
+                onClick = { menuExpanded = !menuExpanded },
+                size = btnSize,
+                tint = if (menuExpanded) MaterialTheme.colorScheme.primary else TextPrimary,
+            )
+        }
     }
+}
+
+// ---------------------------------------------------------------------- menu flutuante
+
+/**
+ * Menu flutuante (FAB / barra de ações) com 3 aparências configuráveis:
+ *  - Cápsula Flutuante: pill translúcida que abre "Armazenamentos & Modos".
+ *  - Barra Acoplada na Base: barra de ações fixa na base da tela.
+ *  - Botão Circular Expansível: FAB que expande os atalhos sob demanda.
+ * Com "Esconder ao rolar" ativo, some ao rolar para baixo junto com a top bar.
+ */
+@Composable
+private fun BoxScope.FloatingMenu(
+    settings: AppSettings,
+    hidden: Boolean,
+    onNewFolder: () -> Unit,
+    onOpenSheet: () -> Unit,
+    onOpenApps: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val show = !settings.fabHideOnScroll || !hidden
+    // A barra acoplada ocupa a base inteira; os demais estilos ficam no canto
+    val alignMod = when (settings.fabStyle) {
+        FabStyle.BARRA_BASE -> Modifier.align(Alignment.BottomCenter)
+        else -> Modifier.align(Alignment.BottomStart)
+    }
+    AnimatedVisibility(
+        visible = show,
+        enter = fadeIn() + slideInVertically { it },
+        exit = fadeOut() + slideOutVertically { it },
+        modifier = alignMod,
+    ) {
+        when (settings.fabStyle) {
+            // ------------------------------------------------------------ Cápsula Flutuante
+            FabStyle.CAPSULA -> GlassPill(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, bottom = 14.dp)
+                    .clickable(onClick = onOpenSheet),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Ações",
+                    color = TextPrimary,
+                    style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            // ------------------------------------------------------------ Barra Acoplada na Base
+            FabStyle.BARRA_BASE -> Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassIconButton(
+                    icon = Icons.Rounded.CreateNewFolder,
+                    contentDescription = "Nova pasta",
+                    onClick = onNewFolder,
+                    size = 40.dp,
+                )
+                GlassIconButton(
+                    icon = Icons.Rounded.Layers,
+                    contentDescription = "Armazenamentos & Modos",
+                    onClick = onOpenSheet,
+                    size = 40.dp,
+                )
+                GlassIconButton(
+                    icon = Icons.Rounded.Android,
+                    contentDescription = "Apps Instalados",
+                    onClick = onOpenApps,
+                    size = 40.dp,
+                )
+                GlassIconButton(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Configurações",
+                    onClick = onOpenSettings,
+                    size = 40.dp,
+                )
+            }
+
+            // ------------------------------------------------------------ Botão Circular Expansível
+            FabStyle.FAB_CIRCULAR -> FabCircular(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, bottom = 14.dp),
+                onNewFolder = onNewFolder,
+                onOpenSheet = onOpenSheet,
+                onOpenApps = onOpenApps,
+                onOpenSettings = onOpenSettings,
+            )
+        }
+    }
+}
+
+/** FAB circular que expande 4 mini-botões de atalho acima dele. */
+@Composable
+private fun FabCircular(
+    modifier: Modifier = Modifier,
+    onNewFolder: () -> Unit,
+    onOpenSheet: () -> Unit,
+    onOpenApps: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val palette = LocalLiquidPalette.current
+    var expanded by remember { mutableStateOf(false) }
+    Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FabMiniButton(Icons.Rounded.CreateNewFolder, "Nova pasta") {
+                    expanded = false
+                    onNewFolder()
+                }
+                FabMiniButton(Icons.Rounded.Layers, "Armazenamentos & Modos") {
+                    expanded = false
+                    onOpenSheet()
+                }
+                FabMiniButton(Icons.Rounded.Android, "Apps Instalados") {
+                    expanded = false
+                    onOpenApps()
+                }
+                FabMiniButton(Icons.Rounded.Settings, "Configurações") {
+                    expanded = false
+                    onOpenSettings()
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(palette.accent, palette.accent2)))
+                .clickable { expanded = !expanded },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Bolt,
+                contentDescription = if (expanded) "Fechar menu" else "Abrir menu de ações",
+                tint = if (palette.accent.luminance() > 0.5f) Color(0xFF04222B) else Color.White,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+/** Mini-botão circular do FAB expandido. */
+@Composable
+private fun FabMiniButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    GlassIconButton(
+        icon = icon,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        size = 42.dp,
+    )
 }
 
 /** Selo sutil de privilégio ativo. */
@@ -701,6 +1093,7 @@ private fun TabStrip(
     tabs: List<TabState>,
     activeId: Int,
     safRoots: List<com.dfdx047.liquidfiles.data.backend.saf.SafRoot>,
+    compact: Boolean,
     onSelect: (Int) -> Unit,
     onClose: (Int) -> Unit,
     onAdd: () -> Unit,
@@ -708,7 +1101,7 @@ private fun TabStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = if (compact) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -776,13 +1169,16 @@ private fun TabStrip(
 // ---------------------------------------------------------------------- storage
 
 @Composable
-private fun StorageCard(ui: RootUiState) {
+private fun StorageCard(ui: RootUiState, compact: Boolean) {
     LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
+            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 2.dp else 4.dp),
         shape = RoundedCornerShape(20.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+        contentPadding = PaddingValues(
+            horizontal = 16.dp,
+            vertical = if (compact) 8.dp else 13.dp,
+        ),
     ) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -830,6 +1226,8 @@ private fun StorageCard(ui: RootUiState) {
 @Composable
 private fun SearchRow(
     tab: TabState?,
+    compact: Boolean,
+    focusRequester: FocusRequester,
     onQueryChange: (String) -> Unit,
     onCycleSort: () -> Unit,
     onToggleDirection: () -> Unit,
@@ -838,7 +1236,7 @@ private fun SearchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 3.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -846,6 +1244,7 @@ private fun SearchRow(
             value = tab?.query ?: "",
             onValueChange = onQueryChange,
             placeholder = "Buscar nesta pasta…",
+            focusRequester = focusRequester,
             modifier = Modifier.weight(1f),
         )
         GlassChip(
@@ -918,11 +1317,13 @@ private fun FileList(
     selection: Set<String>,
     query: String,
     loading: Boolean,
+    scrollTracker: AutoHideTracker,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onItemClick: (BackendEntry) -> Unit,
     onItemLongClick: (BackendEntry) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier) {
         if (items.isEmpty() && !loading) {
             Column(
                 modifier = Modifier
@@ -964,15 +1365,19 @@ private fun FileList(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                // Esconde/mostra a barra superior conforme a direção da rolagem
+                .nestedScroll(scrollTracker)
                 // Esmaecimento em vidro fosco nas bordas (tema ativo)
                 .frostedScrollEdge(listState),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             state = listState,
         ) {
-            items(items, key = { it.path }) { entry ->
+            itemsIndexed(items, key = { _, entry -> entry.path }) { index, entry ->
                 FileRow(
                     entry = entry,
+                    index = index,
+                    listState = listState,
                     selected = entry.path in selection,
                     iconLoader = iconLoader,
                     onTap = { onItemClick(entry) },
@@ -986,6 +1391,8 @@ private fun FileList(
 @Composable
 private fun FileRow(
     entry: BackendEntry,
+    index: Int,
+    listState: androidx.compose.foundation.lazy.LazyListState,
     selected: Boolean,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onTap: () -> Unit,
@@ -1006,6 +1413,8 @@ private fun FileRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            // Itens mergulham suavemente no vidro fosco ao entrar/sair das bordas
+            .frostedItemEdge(listState, index)
             .then(
                 if (selected) {
                     Modifier
