@@ -59,11 +59,25 @@ data class AppSettings(
     val fabStyle: FabStyle = FabStyle.CAPSULA,
     /** Esconder o menu flutuante ao rolar para baixo. */
     val fabHideOnScroll: Boolean = false,
+    // ------------------------------------------------------------ Exibição da Lista
+    /** Exibir a quantidade de itens dentro de cada pasta antes de abri-la. */
+    val showFolderItemCount: Boolean = true,
+    /** Exibir a data das pastas na lista. */
+    val showFolderDate: Boolean = true,
+    /** Exibir a data de criação dos arquivos na lista (além da tela de detalhes). */
+    val showFileCreationDate: Boolean = true,
     // ------------------------------------------------------------ Liquid Glass (controles de vidro)
     /** Intensidade do desfoque (blur) dos orbes/fundo e superfícies (0–1). */
     val liquidBlurIntensity: Float = 0.65f,
     /** Transparência dos cards/componentes em vidro (0.15–0.95). */
     val liquidTransparency: Float = 0.55f,
+    // ------------------------------------------------------------ OLED / Extração / Lixeira (Etapa 1)
+    /** Preto puro (#000000) nas telas OLED, mantendo os efeitos de vidro. */
+    val pureBlack: Boolean = false,
+    /** Margem de segurança de espaço livre (MB) antes de extrair/compactar. */
+    val keepFreeMb: Int = 512,
+    /** Dias de retenção antes da limpeza automática da lixeira. */
+    val trashRetentionDays: Int = 30,
 )
 
 /**
@@ -88,6 +102,12 @@ object SettingsRepository {
     private const val KEY_FAB_HIDE_ON_SCROLL = "fab_hide_on_scroll"
     private const val KEY_LIQUID_BLUR = "liquid_blur_intensity"
     private const val KEY_LIQUID_TRANSPARENCY = "liquid_transparency"
+    private const val KEY_SHOW_FOLDER_ITEM_COUNT = "show_folder_item_count"
+    private const val KEY_SHOW_FOLDER_DATE = "show_folder_date"
+    private const val KEY_SHOW_FILE_CREATION_DATE = "show_file_creation_date"
+    private const val KEY_PURE_BLACK = "pure_black"
+    private const val KEY_KEEP_FREE_MB = "keep_free_mb"
+    private const val KEY_TRASH_RETENTION_DAYS = "trash_retention_days"
 
     private var prefs: SharedPreferences? = null
 
@@ -123,6 +143,12 @@ object SettingsRepository {
             fabHideOnScroll = p.getBoolean(KEY_FAB_HIDE_ON_SCROLL, false),
             liquidBlurIntensity = p.getFloat(KEY_LIQUID_BLUR, 0.65f).coerceIn(0f, 1f),
             liquidTransparency = p.getFloat(KEY_LIQUID_TRANSPARENCY, 0.55f).coerceIn(0.15f, 0.95f),
+            showFolderItemCount = p.getBoolean(KEY_SHOW_FOLDER_ITEM_COUNT, true),
+            showFolderDate = p.getBoolean(KEY_SHOW_FOLDER_DATE, true),
+            showFileCreationDate = p.getBoolean(KEY_SHOW_FILE_CREATION_DATE, true),
+            pureBlack = p.getBoolean(KEY_PURE_BLACK, false),
+            keepFreeMb = p.getInt(KEY_KEEP_FREE_MB, 512).coerceIn(64, 8192),
+            trashRetentionDays = p.getInt(KEY_TRASH_RETENTION_DAYS, 30).coerceIn(1, 365),
         )
     }
 
@@ -155,6 +181,20 @@ object SettingsRepository {
     fun setLiquidTransparency(transparency: Float) =
         update { copy(liquidTransparency = transparency.coerceIn(0.15f, 0.95f)) }
 
+    fun setShowFolderItemCount(enabled: Boolean) = update { copy(showFolderItemCount = enabled) }
+
+    fun setShowFolderDate(enabled: Boolean) = update { copy(showFolderDate = enabled) }
+
+    fun setShowFileCreationDate(enabled: Boolean) = update { copy(showFileCreationDate = enabled) }
+
+    fun setPureBlack(enabled: Boolean) = update { copy(pureBlack = enabled) }
+
+    fun setKeepFreeMb(megabytes: Int) =
+        update { copy(keepFreeMb = megabytes.coerceIn(64, 8192)) }
+
+    fun setTrashRetentionDays(days: Int) =
+        update { copy(trashRetentionDays = days.coerceIn(1, 365)) }
+
     /** Registra a última pasta aberta em modo LOCAL (para StartupFolder.LAST_OPENED). */
     fun rememberOpenedPath(path: String) {
         val clean = path.trim().ifEmpty { return }
@@ -183,6 +223,12 @@ object SettingsRepository {
             ?.putBoolean(KEY_FAB_HIDE_ON_SCROLL, next.fabHideOnScroll)
             ?.putFloat(KEY_LIQUID_BLUR, next.liquidBlurIntensity)
             ?.putFloat(KEY_LIQUID_TRANSPARENCY, next.liquidTransparency)
+            ?.putBoolean(KEY_SHOW_FOLDER_ITEM_COUNT, next.showFolderItemCount)
+            ?.putBoolean(KEY_SHOW_FOLDER_DATE, next.showFolderDate)
+            ?.putBoolean(KEY_SHOW_FILE_CREATION_DATE, next.showFileCreationDate)
+            ?.putBoolean(KEY_PURE_BLACK, next.pureBlack)
+            ?.putInt(KEY_KEEP_FREE_MB, next.keepFreeMb)
+            ?.putInt(KEY_TRASH_RETENTION_DAYS, next.trashRetentionDays)
             ?.apply()
     }
 

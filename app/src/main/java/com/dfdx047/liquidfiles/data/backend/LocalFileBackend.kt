@@ -5,6 +5,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Backend padrão usando java.io.File — cobre /storage/emulated/0 e volumes
@@ -25,6 +27,7 @@ class LocalFileBackend : FileBackend {
                 isSymlink = false,
                 size = if (it.isDirectory) -1 else it.length(),
                 lastModified = it.lastModified(),
+                createdAt = createdAtOf(it),
             )
         } ?: emptyList()
     }
@@ -38,8 +41,28 @@ class LocalFileBackend : FileBackend {
             isDirectory = f.isDirectory,
             size = if (f.isDirectory) -1 else f.length(),
             lastModified = f.lastModified(),
+            createdAt = createdAtOf(f),
         )
     }
+
+    override suspend fun countChildren(path: String, includeHidden: Boolean): Int? =
+        withContext(Dispatchers.IO) {
+            val dir = File(path)
+            if (!dir.isDirectory) return@withContext null
+            val children = dir.list() ?: return@withContext null
+            if (includeHidden) children.size else children.count { !it.startsWith(".") }
+        }
+
+    /**
+     * Birth time nativo (minSdk 29): `BasicFileAttributes.creationTime()`;
+     * fallback seguro para `lastModified` quando o sistema de arquivos
+     * devolve 0 (comum em sdcardfs/FUSE).
+     */
+    private fun createdAtOf(f: File): Long? = runCatching {
+        val created = Files.readAttributes(f.toPath(), BasicFileAttributes::class.java)
+            .creationTime().toMillis()
+        if (created > 0) created else f.lastModified().takeIf { it > 0 }
+    }.getOrNull()
 
     override suspend fun mkdir(path: String): Boolean = withContext(Dispatchers.IO) {
         File(path).mkdirs() || File(path).isDirectory

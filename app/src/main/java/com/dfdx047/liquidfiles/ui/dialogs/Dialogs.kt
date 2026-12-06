@@ -24,8 +24,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
@@ -166,18 +170,26 @@ fun CreateFileDialog(
 }
 
 /** Ações do menu de contexto de um arquivo/pasta. */
-enum class FileAction { OPEN, OPEN_AS_TEXT, COMPRESS, RENAME, DETAILS, DELETE, INSTALL }
+enum class FileAction {
+    OPEN, OPEN_AS_TEXT, COMPRESS, RENAME, DETAILS, DELETE, INSTALL,
+    /** Etapa 2: cópia direta para o currentPath da outra aba (um toque). */
+    COPY_TO_OTHER_TAB,
+    /** Etapa 2: movimento direto para o currentPath da outra aba (um toque). */
+    MOVE_TO_OTHER_TAB,
+}
 
 /**
  * Menu de contexto (gaveta) de um único arquivo ou pasta: Abrir, Abrir como
- * texto (editor embutido), Compactar, Renomear, Detalhes, Excluir e Instalar
- * (quando o item for um pacote .apk/.xapk/.apks/.apkm).
+ * texto (editor embutido), Compactar, Copiar/Mover para a outra aba (quando
+ * houver 2+ abas abertas), Renomear, Detalhes, Excluir e Instalar (quando o
+ * item for um pacote .apk/.xapk/.apks/.apkm).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileActionsSheet(
     entry: BackendEntry,
     isPackage: Boolean,
+    hasOtherTab: Boolean = false,
     onAction: (FileAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -230,6 +242,16 @@ fun FileActionsSheet(
                 onAction(FileAction.COMPRESS)
                 onDismiss()
             }
+            if (hasOtherTab) {
+                ActionRow(Icons.Rounded.ContentCopy, "Copiar para a outra aba", "Copia direto para a pasta atual da outra aba") {
+                    onAction(FileAction.COPY_TO_OTHER_TAB)
+                    onDismiss()
+                }
+                ActionRow(Icons.Rounded.DriveFileMove, "Mover para a outra aba", "Move direto para a pasta atual da outra aba") {
+                    onAction(FileAction.MOVE_TO_OTHER_TAB)
+                    onDismiss()
+                }
+            }
             ActionRow(Icons.Rounded.DriveFileRenameOutline, "Renomear", "Mudar o nome do item") {
                 onAction(FileAction.RENAME)
                 onDismiss()
@@ -244,7 +266,7 @@ fun FileActionsSheet(
                     onDismiss()
                 }
             }
-            ActionRow(Icons.Rounded.Delete, "Excluir", "Remove permanentemente (sem lixeira)") {
+            ActionRow(Icons.Rounded.Delete, "Excluir", "Move para a Lixeira (.LiquidTrash) ou exclui permanentemente") {
                 onAction(FileAction.DELETE)
                 onDismiss()
             }
@@ -275,25 +297,34 @@ fun RenameDialog(
     }
 }
 
+/**
+ * Diálogo de exclusão (Etapa 2 — Lixeira Inteligente): a ação principal move
+ * os itens para a Lixeira (.LiquidTrash, restauráveis por
+ * [SettingsRepository]'s `trashRetentionDays`); o botão secundário destrutivo
+ * exclui permanentemente (com fallback automático quando a Lixeira falha).
+ */
 @Composable
 fun DeleteDialog(
     entries: List<BackendEntry>,
     onDismiss: () -> Unit,
-    onDelete: (List<BackendEntry>) -> Unit,
+    onDelete: (List<BackendEntry>, Boolean) -> Unit,
 ) {
+    val retentionDays = SettingsRepository.settings.value.trashRetentionDays
+    val single = entries.size == 1
     GlassDialog(
         onDismiss = onDismiss,
-        title = if (entries.size == 1) "Excluir item?" else "Excluir ${entries.size} itens?",
-        confirmText = "Excluir",
-        danger = true,
-        onConfirm = { onDelete(entries) },
+        title = if (single) "Excluir item?" else "Excluir ${entries.size} itens?",
+        confirmText = "Mover para a Lixeira",
+        onConfirm = { onDelete(entries, true) },
     ) {
         DialogScrollContent {
             Text(
-                text = if (entries.size == 1) {
-                    "\"${entries.first().name}\" será excluído permanentemente. Esta ação não pode ser desfeita."
+                text = if (single) {
+                    "\"${entries.first().name}\" será movido para a Lixeira e poderá ser " +
+                        "restaurado por até $retentionDays dias."
                 } else {
-                    "Os itens selecionados serão excluídos permanentemente. Esta ação não pode ser desfeita:"
+                    "Os itens selecionados serão movidos para a Lixeira e poderão ser " +
+                        "restaurados por até $retentionDays dias:"
                 },
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
@@ -313,6 +344,13 @@ fun DeleteDialog(
                     color = TextSecondary,
                 )
             }
+            Spacer(Modifier.height(14.dp))
+            GlassButton(
+                text = "Excluir permanentemente",
+                onClick = { onDelete(entries, false) },
+                icon = Icons.Rounded.DeleteForever,
+                contentColor = Color(0xFFFF8A96),
+            )
         }
     }
 }

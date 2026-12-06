@@ -5,6 +5,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 // Assinatura release: credenciais em keystore.properties (NUNCA commitar)
@@ -91,6 +92,11 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.27.1")   // 7z, tar, tar.gz, tar.bz2, tar.xz, zip
     implementation("org.tukaani:xz:1.10")                           // LZMA2/XZ (exigido pelo 7z e tar.xz)
     implementation("net.lingala.zip4j:zip4j:2.11.5")                // ZIP com senha AES-256
+
+    // Etapa 1 — base para as próximas etapas (lixeira, miniaturas, rotas tipadas)
+    implementation("androidx.datastore:datastore-preferences:1.1.7") // preferências reativas (base da Etapa 2)
+    implementation("io.coil-kt.coil3:coil-compose:3.3.0")            // Coil 3 — carregamento de imagens/miniaturas
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0") // rotas tipadas/serialização
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

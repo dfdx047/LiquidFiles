@@ -67,6 +67,13 @@ fun formatSize(bytes: Long): String {
 fun formatDate(timestamp: Long): String =
     SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
 
+/** Rótulo PT-BR da contagem de itens de uma pasta ("Vazia"/"1 item"/"X itens"). */
+fun folderCountLabel(count: Int): String = when {
+    count <= 0 -> "Vazia"
+    count == 1 -> "1 item"
+    else -> "$count itens"
+}
+
 fun mimeFor(file: File): String = mimeForName(file.name)
 
 fun mimeForName(name: String): String {

@@ -1,5 +1,14 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — ETAPAS 1+2 CONCLUÍDAS: Lixeira Inteligente + Navegador multi-abas (wiring final)
+
+- **Etapa 1 — Lixeira**: `TrashManager` (pasta oculta `.LiquidTrash` + índice JSON serializado): mover para a lixeira, restaurar ao caminho original (sufixo " (1)" anti-colisão via backend de origem), excluir permanente, esvaziar e limpeza automática na inicialização por `trashRetentionDays` (1–365, padrão 30); `deleteEntries` usa a lixeira com fallback de exclusão permanente.
+- **Etapa 1 — Configurações/base**: `pureBlack` (OLED), `keepFreeMb` (margem para extrair/compactar), contagem de itens e datas em pastas/arquivos, retenção da lixeira; plugin kotlinx-serialization + deps (DataStore, Coil 3) e `FileBackend.createFile`/contagem/birth-time nos 4 backends.
+- **Etapa 2 — Navegador**: abas laterais com `BrowserTabState` (scroll e erro preservados por aba), clipboard GLOBAL entre abas (copiar/mover cross-backend), abertura SEMPRE com 2 abas (Interno + Downloads); `FilesScreen` reescrito sobre esse estado.
+- **Etapa 2 — Wiring**: linha "Lixeira" no `StorageModeSheet` → `onOpenTrash` (via `FilesScreen`) → `MainActivity` (`showTrash`, overlay em tela cheia com fade/slide/escala + pilha de voltar); `TrashScreen` Liquid Glass: pílula com "Esvaziar" (desabilitada se vazia), cabeçalho com retenção + total de itens/tamanho, estado vazio, restaurar (via `BackendRouter.backendFor`) / excluir permanente por item e `GlassDialog` de confirmação; `viewModel.reloadAllTabs()` após restaurar; switch "Abrir com 2 abas" virou informativo (desabilitado).
+- Build JDK 17 (`--no-daemon`) `:app:assembleDebug` → **BUILD SUCCESSFUL** (corrigidos `readIndex`/`writeIndex` suspend no `TrashManager` e `tab?.isLoading` no `FilesScreen`).
+- Etapa 3 (miniaturas/rotas tipadas): ainda não iniciada.
+
 ## 2026-12-06 — FIX seleção por arraste (v0.1.1.2) validada em aparelho
 - Causa raiz: drag-after-long-press por linha recebia coordenadas locais inconsistentes e pointerInput duplicado; loop morria ~5–28 ms após `onDragStart` (zero `onDrag`).
 - Correção em `FilesScreen.kt`: seleção por arraste movida para a `LazyColumn` (espaço do viewport da lista), eventos consumidos no loop, `userScrollEnabled=false` durante o arraste; highlight com modifiers sempre presentes na cadeia (evita recriação do nó de ponteiro).

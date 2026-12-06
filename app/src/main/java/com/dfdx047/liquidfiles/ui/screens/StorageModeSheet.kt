@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -71,6 +72,7 @@ fun StorageModeSheet(
     onMountSaf: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTrash: () -> Unit,
 ) {
     val context = LocalContext.current
     val palette = LocalLiquidPalette.current
@@ -224,6 +226,17 @@ fun StorageModeSheet(
                 subtitle = "Temas, pasta inicial, arquivos ocultos e Sobre",
                 onClick = {
                     onOpenSettings()
+                    viewModel.hideSheet()
+                },
+            )
+
+            StorageRow(
+                icon = Icons.Rounded.Delete,
+                tint = Color(0xFFFF8A96),
+                title = "Lixeira",
+                subtitle = "Restaurar ou excluir definitivamente os arquivos excluídos",
+                onClick = {
+                    onOpenTrash()
                     viewModel.hideSheet()
                 },
             )

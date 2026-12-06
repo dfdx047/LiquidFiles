@@ -8,6 +8,7 @@ import com.dfdx047.liquidfiles.data.backend.FIND_PRINTF_FMT_NO_MTIME
 import com.dfdx047.liquidfiles.data.backend.ShellResult
 import com.dfdx047.liquidfiles.data.backend.parseFindLine
 import com.dfdx047.liquidfiles.data.backend.shq
+import com.dfdx047.liquidfiles.data.backend.withBirthTimes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.FilterInputStream
@@ -31,7 +32,22 @@ class ShizukuFileBackend : FileBackend {
     override suspend fun list(path: String): List<BackendEntry> = withContext(Dispatchers.IO) {
         val target = path.ifBlank { "/" }
         val res = runFind(target) ?: return@withContext emptyList()
-        res.out.mapNotNull { parseFindLine(it, target) }
+        val entries = res.out.mapNotNull { parseFindLine(it, target) }
+        // v0.1.1.3: birth time via `stat -c %W` em lote (fallback interno %Y)
+        withBirthTimes(entries) { cmd -> ShizukuManager.exec(cmd) }
+    }
+
+    override suspend fun countChildren(path: String, includeHidden: Boolean): Int? {
+        val target = path.ifBlank { "/" }
+        // `ls -A` lista todos exceto "." e ".."; sem permissão/pasta
+        // inexistente → exit ≠ 0 → null (a UI então omite a contagem)
+        val res = ShizukuManager.exec(
+            "[ -d ${shq(target)} ] && ls -A -- ${shq(target)} 2>/dev/null"
+        ) ?: return null
+        if (!res.isSuccess) return null
+        val names = res.out.map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+        return if (includeHidden) names.size else names.count { !it.startsWith(".") }
     }
 
     private suspend fun runFind(target: String): ShellResult? {

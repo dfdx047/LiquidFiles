@@ -23,6 +23,7 @@ import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.BackendTransfer
 import com.dfdx047.liquidfiles.data.backend.FileOpener
+import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
 import com.dfdx047.liquidfiles.data.backend.TransferSource
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
@@ -41,6 +42,7 @@ import com.dfdx047.liquidfiles.data.tasks.TaskKind
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.data.tasks.TaskState
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
+import com.dfdx047.liquidfiles.data.trash.TrashManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,23 +55,33 @@ data class StorageInfo(val total: Long, val available: Long) {
     val fractionUsed: Float get() = if (total <= 0) 0f else used.toFloat() / total.toFloat()
 }
 
-/** Estado completo de UMA aba (pilha, modo/backend, busca, ordenação, seleção). */
-data class TabState(
+/**
+ * Estado completo de UMA aba lateral do navegador (Etapa 2): pilha de
+ * caminhos, modo/backend, busca, ordenação, seleção, posição de rolagem
+ * preservada entre trocas de aba (HorizontalPager) e erro de listagem.
+ */
+data class BrowserTabState(
     val id: Int,
     val mode: BackendMode,
     val safRootId: String? = null,
     val pathStack: List<String> = emptyList(),
     val items: List<BackendEntry> = emptyList(),
-    val loading: Boolean = false,
+    val isLoading: Boolean = false,
     val query: String = "",
     val sortBy: SortBy = SortBy.NAME,
     val ascending: Boolean = true,
     val showHidden: Boolean = false,
-    val selection: Set<String> = emptySet(),
+    val selectedPaths: Set<String> = emptySet(),
+    /** Etapa 2: índice do primeiro item visível (scroll preservado por aba). */
+    val scrollIndex: Int = 0,
+    /** Etapa 2: offset de rolagem em pixels do item [scrollIndex]. */
+    val scrollOffset: Int = 0,
+    /** Etapa 2: erro de listagem da aba (null = sem erro). */
+    val error: String? = null,
 ) {
     val currentPath: String get() = pathStack.lastOrNull() ?: ""
     val canGoBack: Boolean get() = pathStack.size > 1
-    val selectionActive: Boolean get() = selection.isNotEmpty()
+    val selectionActive: Boolean get() = selectedPaths.isNotEmpty()
 }
 
 /** Origem pendente de uma transferência (pode estar em OUTRA aba/backend). */
@@ -82,12 +94,28 @@ data class PendingSource(
     val isDirectory: Boolean,
 )
 
-data class PendingTransfer(val sources: List<PendingSource>, val move: Boolean)
+/** Ação do clipboard global (copiar mantém a origem; mover remove). */
+enum class ClipboardAction { COPY, MOVE }
+
+/**
+ * Clipboard GLOBAL compartilhado entre todas as abas (Etapa 2): copiar/mover
+ * na aba 1 e deslizar para a aba 2 mantém "Colar aqui" disponível. As fontes
+ * carregam tab+backend de origem para permitir transferência cross-backend.
+ */
+data class GlobalClipboardState(
+    val sources: List<PendingSource>,
+    val action: ClipboardAction = ClipboardAction.COPY,
+) {
+    /** Caminhos de origem (forma resumida pedida na especificação). */
+    val sourcePaths: List<String> get() = sources.map { it.path }
+    val isMove: Boolean get() = action == ClipboardAction.MOVE
+}
 
 data class RootUiState(
-    val tabs: List<TabState> = emptyList(),
+    val tabs: List<BrowserTabState> = emptyList(),
     val activeTabId: Int = -1,
-    val pending: PendingTransfer? = null,
+    /** Clipboard global entre abas (null = nada pendente). */
+    val clipboard: GlobalClipboardState? = null,
     val storage: StorageInfo? = null,
     val rootStatus: RootStatus = RootStatus.UNKNOWN,
     val shizukuState: ShizukuState = ShizukuState(ShizukuStatus.NOT_INSTALLED),
@@ -160,20 +188,51 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             refreshShizuku()
         }
         FileOpener.cleanOldCache(app)
-        // Abre direto na pasta inicial configurada (padrão: /storage/emulated/0)
-        val settings = SettingsRepository.settings.value
-        addTab(BackendMode.LOCAL, null, startupPath())
-        // Modo Duas Abas: abre também uma segunda aba em Downloads
-        if (settings.dualTabStartup) {
-            addTab(BackendMode.LOCAL, null, downloadsPath())
-            uiState.tabs.firstOrNull()?.let { first ->
-                uiState = uiState.copy(activeTabId = first.id)
-            }
-        }
+        // Etapa 2: o navegador abre SEMPRE com 2 abas laterais padrão
+        // (pasta inicial configurada + a outra entre Interno/Downloads).
+        // Abas extras podem ser abertas com "+" e fechadas pelo "×" da TabStrip.
+        val primary = startupPath()
+        val secondary = if (primary == downloadsPath()) "/storage/emulated/0" else downloadsPath()
+        addTab(BackendMode.LOCAL, null, primary)
+        addTab(BackendMode.LOCAL, null, secondary)
+        uiState = uiState.copy(activeTabId = uiState.tabs.first().id)
         refreshStorage()
         refreshSafRoots()
         refreshShizuku()
         refreshRootStatus()
+        // Etapa 2: limpeza automática da lixeira na inicialização
+        // (itens mais velhos que trashRetentionDays são removidos).
+        viewModelScope.launch(Dispatchers.IO) {
+            val trashBackend = LocalFileBackend()
+            try {
+                TrashManager.cleanupExpired(
+                    trashBackend,
+                    SettingsRepository.settings.value.trashRetentionDays,
+                )
+            } finally {
+                trashBackend.close()
+            }
+        }
+        // Exibição da lista: ao LIGAR uma opção, recarrega as abas afetadas
+        // para que contagem/datas apareçam imediatamente (desligar é só UI).
+        viewModelScope.launch {
+            var prev = SettingsRepository.settings.value
+            SettingsRepository.settings.collect { s ->
+                val countTurnedOn = s.showFolderItemCount && !prev.showFolderItemCount
+                val dateTurnedOn =
+                    (s.showFileCreationDate && !prev.showFileCreationDate) ||
+                        (s.showFolderDate && !prev.showFolderDate)
+                prev = s
+                if (countTurnedOn) {
+                    uiState.tabs.forEach { loadDirectory(it.id) }
+                } else if (dateTurnedOn) {
+                    // Local/SAF sempre trazem createdAt; Root/Shizuku precisam recolistar
+                    uiState.tabs
+                        .filter { it.mode == BackendMode.ROOT || it.mode == BackendMode.SHIZUKU }
+                        .forEach { loadDirectory(it.id) }
+                }
+            }
+        }
     }
 
     /** Caminho da pasta Downloads (pública). */
@@ -194,7 +253,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             val tab = activeTab ?: uiState.tabs.first()
             // Primeira carga pode ter falhado (permissão ainda não efetivada): recarrega
-            if (!tab.loading && tab.items.isEmpty() && tab.pathStack.isNotEmpty()) {
+            if (!tab.isLoading && tab.items.isEmpty() && tab.pathStack.isNotEmpty()) {
                 loadDirectory(tab.id)
             }
         }
@@ -213,7 +272,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Registra a última pasta aberta (somente modo LOCAL) para a opção "Última pasta aberta". */
-    private fun rememberLocalPath(tab: TabState, path: String) {
+    private fun rememberLocalPath(tab: BrowserTabState, path: String) {
         if (tab.mode == BackendMode.LOCAL && path.isNotBlank()) {
             SettingsRepository.rememberOpenedPath(path)
         }
@@ -221,12 +280,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- abas
 
-    val activeTab: TabState? get() = uiState.tabs.firstOrNull { it.id == uiState.activeTabId }
+    val activeTab: BrowserTabState? get() = uiState.tabs.firstOrNull { it.id == uiState.activeTabId }
 
     fun addTab(mode: BackendMode, safRootId: String?, path: String? = null) {
         val id = nextTabId++
         val p = path ?: router.defaultPathFor(mode, safRootId)
-        val tab = TabState(
+        val tab = BrowserTabState(
             id = id,
             mode = mode,
             safRootId = safRootId,
@@ -259,12 +318,15 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun switchTab(id: Int) {
+        // Etapa 2: o HorizontalPager já sincroniza a aba visível — evitar
+        // cópias de estado redundantes quando a aba tocada já está ativa.
+        if (id == uiState.activeTabId) return
         if (id in uiState.tabs.map { it.id }) uiState = uiState.copy(activeTabId = id)
     }
 
-    private fun findTab(id: Int): TabState? = uiState.tabs.firstOrNull { it.id == id }
+    private fun findTab(id: Int): BrowserTabState? = uiState.tabs.firstOrNull { it.id == id }
 
-    private fun updateTab(tabId: Int, transform: (TabState) -> TabState) {
+    private fun updateTab(tabId: Int, transform: (BrowserTabState) -> BrowserTabState) {
         uiState = uiState.copy(tabs = uiState.tabs.map { if (it.id == tabId) transform(it) else it })
     }
 
@@ -274,7 +336,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         val joined = joinPath(tab.currentPath, child)
         if (joined == tab.currentPath) return
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack + joined, selection = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = it.pathStack + joined, selectedPaths = emptySet()) }
         rememberLocalPath(tab, joined)
         loadDirectory(tab.id)
     }
@@ -283,7 +345,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun openAbsolute(path: String) {
         val tab = activeTab ?: return
         if (path == tab.currentPath) return
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack + path, selection = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = it.pathStack + path, selectedPaths = emptySet()) }
         rememberLocalPath(tab, path)
         loadDirectory(tab.id)
     }
@@ -292,7 +354,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         val idx = tab.pathStack.indexOf(path)
         if (idx < 0 || path == tab.currentPath) return
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack.take(idx + 1), selection = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = it.pathStack.take(idx + 1), selectedPaths = emptySet()) }
         rememberLocalPath(tab, path)
         loadDirectory(tab.id)
     }
@@ -300,7 +362,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun goBack(): Boolean {
         val tab = activeTab ?: return false
         if (!tab.canGoBack) return false
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack.dropLast(1), selection = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = it.pathStack.dropLast(1), selectedPaths = emptySet()) }
         rememberLocalPath(tab, uiState.tabs.first { it.id == tab.id }.currentPath)
         loadDirectory(tab.id)
         return true
@@ -312,7 +374,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = findTab(tabId) ?: return
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
-            updateTab(tabId) { it.copy(items = emptyList(), loading = false) }
+            updateTab(tabId) { it.copy(items = emptyList(), isLoading = false) }
             showMessage("Privilégio indisponível para esta aba")
             return
         }
@@ -320,7 +382,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val sortBy = tab.sortBy
         val ascending = tab.ascending
         val showHidden = tab.showHidden
-        updateTab(tabId) { it.copy(loading = true) }
+        updateTab(tabId) { it.copy(isLoading = true) }
         viewModelScope.launch {
             val raw = withContext(Dispatchers.IO) { backend.list(path) }
             backend.close()
@@ -337,7 +399,48 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             if (ascending) cmp else -cmp
                         }
                 )
-            updateTab(tabId) { it.copy(items = filtered, loading = false) }
+            updateTab(tabId) { it.copy(items = filtered, isLoading = false) }
+            // v0.1.1.3: contagem de itens das pastas — só com a opção ligada
+            // e SEMPRE fora da listagem principal (não bloqueia a UI)
+            if (SettingsRepository.settings.value.showFolderItemCount) {
+                refreshFolderCounts(tabId, path, showHidden, filtered)
+            }
+        }
+    }
+
+    /**
+     * Conta os filhos diretos das pastas de [items] e aplica `itemCount` de
+     * forma assíncrona. Descarta o resultado se a aba navegou para outro
+     * caminho ou está recarregando (evita sobrescrever uma listagem nova).
+     */
+    private fun refreshFolderCounts(
+        tabId: Int,
+        expectedPath: String,
+        includeHidden: Boolean,
+        items: List<BackendEntry>,
+    ) {
+        val tab = findTab(tabId) ?: return
+        val folders = items.filter { it.isDirectory }
+        if (folders.isEmpty()) return
+        val backend = router.backendFor(tab.mode, tab.safRootId) ?: return
+        viewModelScope.launch {
+            val counts = withContext(Dispatchers.IO) {
+                folders.mapNotNull { folder ->
+                    val count = runCatching { backend.countChildren(folder.path, includeHidden) }
+                        .getOrNull()
+                    count?.let { folder.path to it }
+                }.toMap()
+            }
+            backend.close()
+            if (counts.isEmpty()) return@launch
+            updateTab(tabId) { t ->
+                if (t.currentPath != expectedPath || t.isLoading) t
+                else t.copy(
+                    items = t.items.map { e ->
+                        counts[e.path]?.let { e.copy(itemCount = it) } ?: e
+                    }
+                )
+            }
         }
     }
 
@@ -369,77 +472,152 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSelection(path: String) {
         val tab = activeTab ?: return
         updateTab(tab.id) {
-            it.copy(selection = if (path in it.selection) it.selection - path else it.selection + path)
+            it.copy(selectedPaths = if (path in it.selectedPaths) it.selectedPaths - path else it.selectedPaths + path)
         }
     }
 
     fun clearSelection() {
         val tab = activeTab ?: return
-        if (tab.selectionActive) updateTab(tab.id) { it.copy(selection = emptySet()) }
+        if (tab.selectionActive) updateTab(tab.id) { it.copy(selectedPaths = emptySet()) }
     }
 
     /** v0.1.1: seleção contínua por arraste — garante que [path] fique selecionado. */
     fun beginDragSelection(path: String) {
         val tab = activeTab ?: return
-        if (path !in tab.selection) updateTab(tab.id) { it.copy(selection = it.selection + path) }
+        if (path !in tab.selectedPaths) updateTab(tab.id) { it.copy(selectedPaths = it.selectedPaths + path) }
     }
 
     /** v0.1.1: soma ao conjunto selecionado os caminhos da faixa arrastada. */
     fun extendDragSelection(paths: List<String>) {
         if (paths.isEmpty()) return
         val tab = activeTab ?: return
-        updateTab(tab.id) { it.copy(selection = it.selection + paths) }
+        updateTab(tab.id) { it.copy(selectedPaths = it.selectedPaths + paths) }
     }
 
     // ---------------------------------------------------------------- transferência (cross-aba/backend)
 
     fun beginTransfer(move: Boolean) {
         val tab = activeTab ?: return
-        val selection = tab.selection
-        if (selection.isEmpty()) return
+        val selected = tab.selectedPaths
+        if (selected.isEmpty()) return
         val byPath = tab.items.associateBy { it.path }
-        val sources = selection.mapNotNull { p ->
+        val sources = selected.mapNotNull { p ->
             byPath[p]?.let {
                 PendingSource(tab.id, tab.mode, tab.safRootId, it.path, it.name, it.isDirectory)
             } ?: PendingSource(tab.id, tab.mode, tab.safRootId, p, p.substringAfterLast('/'), false)
         }
-        uiState = uiState.copy(pending = PendingTransfer(sources, move))
-        updateTab(tab.id) { it.copy(selection = emptySet()) }
+        uiState = uiState.copy(
+            clipboard = GlobalClipboardState(
+                sources,
+                if (move) ClipboardAction.MOVE else ClipboardAction.COPY,
+            )
+        )
+        updateTab(tab.id) { it.copy(selectedPaths = emptySet()) }
     }
 
     fun cancelPending() {
-        if (uiState.pending != null) uiState = uiState.copy(pending = null)
+        if (uiState.clipboard != null) uiState = uiState.copy(clipboard = null)
     }
 
     fun pasteHere() {
-        val pending = uiState.pending ?: return
+        val clipboard = uiState.clipboard ?: return
         val dstTab = activeTab ?: return
         val dstBackend = router.backendFor(dstTab.mode, dstTab.safRootId)
         if (dstBackend == null) {
-            uiState = uiState.copy(pending = null)
+            uiState = uiState.copy(clipboard = null)
             showMessage("Backend de destino indisponível")
             return
         }
-        uiState = uiState.copy(pending = null, busyMessage = "Transferindo…")
+        uiState = uiState.copy(clipboard = null, busyMessage = "Transferindo…")
         viewModelScope.launch {
             val sources = withContext(Dispatchers.IO) {
-                pending.sources.mapNotNull { ps ->
+                clipboard.sources.mapNotNull { ps ->
                     val b = router.backendFor(ps.mode, ps.safRootId)
                     b?.let { TransferSource(it, ps.path, ps.name, ps.isDirectory) }
                 }
             }
             val done = withContext(Dispatchers.IO) {
-                BackendTransfer.transferToDir(sources, dstBackend, dstTab.currentPath, pending.move)
+                BackendTransfer.transferToDir(
+                    sources, dstBackend, dstTab.currentPath, clipboard.isMove
+                )
             }
             dstBackend.close()
-            val verb = if (pending.move) "movido(s)" else "copiado(s)"
+            val verb = if (clipboard.isMove) "movido(s)" else "copiado(s)"
             uiState = uiState.copy(
                 busyMessage = null,
                 message = if (done > 0) "$done ${if (done == 1) "item" else "itens"} $verb" else "Nada foi transferido",
             )
             // Recarrega a aba de destino e as abas de origem afetadas
-            val affected = (pending.sources.map { it.tabId } + dstTab.id).distinct()
+            val affected = (clipboard.sources.map { it.tabId } + dstTab.id).distinct()
             affected.forEach { loadDirectory(it) }
+            refreshStorage()
+        }
+    }
+
+    // ---------------------------------------------------------------- Etapa 2: abas laterais
+
+    /**
+     * Persiste a posição de rolagem de uma aba (HorizontalPager): ao voltar
+     * para a página, a [FileList] restaura [index]/[offset] em vez de começar
+     * do topo. Chamada de forma barata — o estado só muda quando a posição
+     * visível realmente muda.
+     */
+    fun saveTabScroll(tabId: Int, index: Int, offset: Int) {
+        val tab = findTab(tabId) ?: return
+        if (tab.scrollIndex == index && tab.scrollOffset == offset) return
+        updateTab(tabId) { it.copy(scrollIndex = index, scrollOffset = offset) }
+    }
+
+    /**
+     * Copia/move [entries] DIRETO para o currentPath de outra aba (um único
+     * toque, sem passar pelo clipboard). Recarrega as duas abas afetadas ao
+     * concluir. Requer pelo menos 2 abas abertas.
+     */
+    fun transferEntriesToOtherTab(entries: List<BackendEntry>, move: Boolean) {
+        val src = activeTab ?: return
+        if (entries.isEmpty()) return
+        val dst = uiState.tabs.firstOrNull { it.id != src.id }
+        if (dst == null) {
+            showMessage("Abra outra aba (+) para transferir")
+            return
+        }
+        val byPath = src.items.associateBy { it.path }
+        val sources = entries.mapNotNull { e ->
+            val entry = byPath[e.path] ?: e
+            PendingSource(src.id, src.mode, src.safRootId, entry.path, entry.name, entry.isDirectory)
+        }
+        val srcTabId = src.id
+        val dstTabId = dst.id
+        uiState = uiState.copy(busyMessage = "Transferindo…")
+        updateTab(srcTabId) { it.copy(selectedPaths = it.selectedPaths - entries.map { e -> e.path }.toSet()) }
+        viewModelScope.launch {
+            val dstTab = findTab(dstTabId)
+            val dstBackend = dstTab?.let { router.backendFor(it.mode, it.safRootId) }
+            if (dstTab == null || dstBackend == null) {
+                uiState = uiState.copy(busyMessage = null)
+                showMessage("Backend de destino indisponível")
+                return@launch
+            }
+            val transferSources = withContext(Dispatchers.IO) {
+                sources.mapNotNull { ps ->
+                    val b = router.backendFor(ps.mode, ps.safRootId)
+                    b?.let { TransferSource(it, ps.path, ps.name, ps.isDirectory) }
+                }
+            }
+            val dstPath = dstTab.currentPath
+            val done = withContext(Dispatchers.IO) {
+                BackendTransfer.transferToDir(transferSources, dstBackend, dstPath, move)
+            }
+            dstBackend.close()
+            val verb = if (move) "movido(s)" else "copiado(s)"
+            uiState = uiState.copy(
+                busyMessage = null,
+                message = if (done > 0) {
+                    "$done ${if (done == 1) "item" else "itens"} $verb para outra aba"
+                } else "Nada foi transferido",
+            )
+            loadDirectory(srcTabId)
+            loadDirectory(dstTabId)
             refreshStorage()
         }
     }
@@ -609,22 +787,49 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteEntries(entries: List<BackendEntry>) {
+    /**
+     * Exclui [entries] da aba ativa. Com [toTrash] = true (padrão) e backend
+     * com caminho absoluto (LOCAL/ROOT/SHIZUKU), move para a Lixeira
+     * Inteligente (.LiquidTrash com índice JSON) em vez de apagar; SAF e
+     * falhas caem para exclusão permanente.
+     */
+    fun deleteEntries(entries: List<BackendEntry>, toTrash: Boolean = true) {
         val tab = activeTab ?: return
         if (entries.isEmpty()) return
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) { showMessage("Backend indisponível"); return }
+        val tabId = tab.id
+        val useTrash = toTrash && tab.mode != BackendMode.SAF
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Excluindo…")
-            val ok = withContext(Dispatchers.IO) { entries.all { backend.delete(it.path) } }
+            uiState = uiState.copy(busyMessage = if (useTrash) "Movendo para a Lixeira…" else "Excluindo…")
+            val result = withContext(Dispatchers.IO) {
+                if (useTrash) {
+                    val moved = runCatching { TrashManager.moveToTrash(backend, entries) }
+                        .getOrDefault(-1)
+                    if (moved == entries.size) {
+                        true to true
+                    } else {
+                        // Lixeira indisponível/falhou: exclusão permanente como fallback
+                        entries.all { backend.delete(it.path) } to false
+                    }
+                } else {
+                    entries.all { backend.delete(it.path) } to false
+                }
+            }
             backend.close()
+            val (ok, wentToTrash) = result
             uiState = uiState.copy(busyMessage = null)
+            val n = entries.size
             showMessage(
-                if (ok) {
-                    if (entries.size == 1) "Item excluído" else "${entries.size} itens excluídos"
-                } else "Falha ao excluir um ou mais itens"
+                when {
+                    ok && wentToTrash ->
+                        if (n == 1) "Item movido para a Lixeira" else "$n itens movidos para a Lixeira"
+                    ok ->
+                        if (n == 1) "Item excluído" else "$n itens excluídos"
+                    else -> "Falha ao excluir um ou mais itens"
+                }
             )
-            loadDirectory(tab.id)
+            loadDirectory(tabId)
             refreshStorage()
         }
     }
@@ -666,7 +871,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun navigateToResolved(tabId: Int, path: String) {
         val tab = findTab(tabId) ?: return
-        updateTab(tabId) { it.copy(pathStack = it.pathStack + path, selection = emptySet()) }
+        updateTab(tabId) { it.copy(pathStack = it.pathStack + path, selectedPaths = emptySet()) }
         // Tocar numa pasta também conta como "última pasta aberta"
         rememberLocalPath(tab, path)
         loadDirectory(tabId)
@@ -822,6 +1027,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Recarrega todas as abas + o armazenamento (ex.: após restaurar da Lixeira). */
+    fun reloadAllTabs() {
+        uiState.tabs.forEach { loadDirectory(it.id) }
+        refreshStorage()
+    }
+
     fun showMessage(text: String) {
         uiState = uiState.copy(message = text)
         viewModelScope.launch {
@@ -838,23 +1049,23 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectAllFiles() {
         val tab = activeTab ?: return
-        updateTab(tab.id) { it.copy(selection = it.items.map { e -> e.path }.toSet()) }
+        updateTab(tab.id) { it.copy(selectedPaths = it.items.map { e -> e.path }.toSet()) }
     }
 
     fun invertSelection() {
         val tab = activeTab ?: return
-        updateTab(tab.id) { it.copy(selection = it.items.map { e -> e.path }.toSet() - it.selection) }
+        updateTab(tab.id) { it.copy(selectedPaths = it.items.map { e -> e.path }.toSet() - it.selectedPaths) }
     }
 
     /** Seleciona o intervalo entre o primeiro e o último item marcados (na ordem da lista). */
     fun selectRange() {
         val tab = activeTab ?: return
-        if (tab.selection.size < 2) return
-        val indices = tab.items.mapIndexedNotNull { i, e -> if (e.path in tab.selection) i else null }
+        if (tab.selectedPaths.size < 2) return
+        val indices = tab.items.mapIndexedNotNull { i, e -> if (e.path in tab.selectedPaths) i else null }
         val min = indices.min()
         val max = indices.max()
         val range = tab.items.subList(min, max + 1).map { it.path }.toSet()
-        updateTab(tab.id) { it.copy(selection = range) }
+        updateTab(tab.id) { it.copy(selectedPaths = range) }
     }
 
     // ---------------------------------------------------------------- Fase 2: arquivos compactados
@@ -1216,7 +1427,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
  *  - Raiz "/" vira ["/"]
  *  - /storage/emulated/0 vira "Interno"
  */
-fun crumbsFor(tab: TabState, safRootName: String?): List<Pair<String, String>> {
+fun crumbsFor(tab: BrowserTabState, safRootName: String?): List<Pair<String, String>> {
     if (tab.mode == BackendMode.SAF) {
         val rootLabel = safRootName ?: "SAF"
         val cur = tab.currentPath

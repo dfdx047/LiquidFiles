@@ -44,19 +44,36 @@ class SafFileBackend(
     private fun joinPath(base: String, name: String): String =
         if (base.isEmpty()) name else "$base/$name"
 
-    private fun entryOf(doc: DocumentFile, relPath: String): BackendEntry = BackendEntry(
-        name = doc.name ?: "?",
-        path = relPath,
-        isDirectory = doc.isDirectory,
-        size = if (doc.isDirectory) -1 else doc.length(),
-        lastModified = doc.lastModified(),
-    )
+    private fun entryOf(doc: DocumentFile, relPath: String): BackendEntry {
+        val modified = doc.lastModified()
+        return BackendEntry(
+            name = doc.name ?: "?",
+            path = relPath,
+            isDirectory = doc.isDirectory,
+            size = if (doc.isDirectory) -1 else doc.length(),
+            lastModified = modified,
+            // SAF não expõe birth time: usa a modificação como fallback
+            createdAt = modified.takeIf { it > 0 },
+        )
+    }
 
     override suspend fun list(path: String): List<BackendEntry> = withContext(Dispatchers.IO) {
         val dir = documentFor(path) ?: return@withContext emptyList()
         if (!dir.isDirectory) return@withContext emptyList()
         dir.listFiles().map { entryOf(it, joinPath(path, it.name ?: "?")) }
     }
+
+    override suspend fun countChildren(path: String, includeHidden: Boolean): Int? =
+        withContext(Dispatchers.IO) {
+            val dir = documentFor(path) ?: return@withContext null
+            if (!dir.isDirectory) return@withContext null
+            runCatching {
+                dir.listFiles().count { doc ->
+                    val name = doc.name
+                    includeHidden || (name != null && !name.startsWith("."))
+                }
+            }.getOrNull()
+        }
 
     override suspend fun stat(path: String): BackendEntry? = withContext(Dispatchers.IO) {
         val doc = documentFor(path) ?: return@withContext null

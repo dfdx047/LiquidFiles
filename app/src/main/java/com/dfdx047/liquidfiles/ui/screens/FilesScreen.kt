@@ -52,6 +52,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,6 +107,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -141,9 +144,10 @@ import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.EditorUi
+import com.dfdx047.liquidfiles.ui.GlobalClipboardState
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.SortBy
-import com.dfdx047.liquidfiles.ui.TabState
+import com.dfdx047.liquidfiles.ui.BrowserTabState
 import com.dfdx047.liquidfiles.ui.crumbsFor
 import com.dfdx047.liquidfiles.ui.components.AutoHideTracker
 import com.dfdx047.liquidfiles.ui.components.GlassButton
@@ -193,6 +197,7 @@ fun FilesScreen(
     onPermissionRevoked: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTrash: () -> Unit,
 ) {
     val context = LocalContext.current
     val ui = viewModel.uiState
@@ -271,6 +276,27 @@ fun FilesScreen(
     val tab = ui.tabs.firstOrNull { it.id == ui.activeTabId }
     val safRootName = tab?.safRootId?.let { id -> ui.safRoots.firstOrNull { it.id == id }?.displayName }
 
+    // ------------------------------------------------------------ Etapa 2: abas laterais com swipe
+    // HorizontalPager em tela cheia (1 página além do viewport), com scroll
+    // independente por aba. Sincronização bidirecional com a aba ativa do VM:
+    //  - swipe → snapshotFlow(currentPage) → switchTab
+    //  - toque na TabStrip / abertura de aba → animateScrollToPage
+    val pagerState = rememberPagerState(pageCount = { ui.tabs.size })
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { page ->
+            val pageTab = ui.tabs.getOrNull(page)
+            if (pageTab != null && pageTab.id != ui.activeTabId) {
+                viewModel.switchTab(pageTab.id)
+            }
+        }
+    }
+    LaunchedEffect(ui.activeTabId, ui.tabs.size) {
+        val idx = ui.tabs.indexOfFirst { it.id == ui.activeTabId }
+        if (idx >= 0 && idx != pagerState.currentPage) {
+            runCatching { pagerState.animateScrollToPage(idx) }
+        }
+    }
+
     fun cycleSort() {
         viewModel.setSortBy(
             when (tab?.sortBy) {
@@ -281,15 +307,17 @@ fun FilesScreen(
         )
     }
 
-    // Botão físico/gesto de voltar — respeita a pilha da aba ativa.
+    // Botão físico/gesto de voltar — respeita a pilha da aba ATIVA (a página
+    // corrente do HorizontalPager é sincronizada com activeTabId): limpa a
+    // seleção, cancela o clipboard global ou sobe um diretório da aba atual.
     // Com o editor embutido aberto, o BackHandler do editor tem prioridade.
     BackHandler(
         enabled = ui.editor == null &&
-            ((tab?.selectionActive == true) || ui.pending != null || (tab?.canGoBack == true))
+            ((tab?.selectionActive == true) || ui.clipboard != null || (tab?.canGoBack == true))
     ) {
         when {
             tab?.selectionActive == true -> viewModel.clearSelection()
-            ui.pending != null -> viewModel.cancelPending()
+            ui.clipboard != null -> viewModel.cancelPending()
             else -> viewModel.goBack()
         }
     }
@@ -299,8 +327,8 @@ fun FilesScreen(
         val q = tab?.query?.trim() ?: ""
         if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
     }
-    val selectedEntries = remember(tab?.items, tab?.selection) {
-        val sel = tab?.selection ?: emptySet()
+    val selectedEntries = remember(tab?.items, tab?.selectedPaths) {
+        val sel = tab?.selectedPaths ?: emptySet()
         (tab?.items ?: emptyList()).filter { it.path in sel }
     }
     val supportsMetadata = tab?.mode == BackendMode.ROOT || tab?.mode == BackendMode.SHIZUKU
@@ -376,7 +404,7 @@ fun FilesScreen(
                     GlassChip(
                         text = "Selecionar intervalo",
                         onClick = { viewModel.selectRange() },
-                        enabled = (tab.selection.size >= 2),
+                        enabled = (tab.selectedPaths.size >= 2),
                     )
                 }
             }
@@ -407,9 +435,9 @@ fun FilesScreen(
                         ) {
                             FileList(
                                 items = filteredItems,
-                                selection = tab.selection,
+                                selection = tab.selectedPaths,
                                 query = tab.query,
-                                loading = tab.loading,
+                                loading = tab.isLoading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
                                 onItemMoreClick = { contextMenuEntry = it },
@@ -438,9 +466,9 @@ fun FilesScreen(
                         ) {
                             FileList(
                                 items = filteredB,
-                                selection = tabB.selection,
+                                selection = tabB.selectedPaths,
                                 query = tabB.query,
-                                loading = tabB.loading,
+                                loading = tabB.isLoading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
                                 onItemMoreClick = {
@@ -491,9 +519,9 @@ fun FilesScreen(
                         ) {
                             FileList(
                                 items = filteredItems,
-                                selection = tab.selection,
+                                selection = tab.selectedPaths,
                                 query = tab.query,
-                                loading = tab.loading,
+                                loading = tab.isLoading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
                                 onItemMoreClick = { contextMenuEntry = it },
@@ -522,9 +550,9 @@ fun FilesScreen(
                         ) {
                             FileList(
                                 items = filteredB,
-                                selection = tabB.selection,
+                                selection = tabB.selectedPaths,
                                 query = tabB.query,
-                                loading = tabB.loading,
+                                loading = tabB.isLoading,
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
                                 onItemMoreClick = {
@@ -560,53 +588,71 @@ fun FilesScreen(
                     }
                 }
             } else {
-                // Conteúdo da aba ativa com transição suave ao trocar de aba
-                AnimatedContent(
-                    targetState = ui.activeTabId,
-                    label = "tabContent",
-                    transitionSpec = {
-                        (
-                            fadeIn(tween(220)) +
-                                slideInHorizontally(tween(280)) { it / 6 } +
-                                scaleIn(tween(220), initialScale = 0.98f)
-                            ) togetherWith (
-                            fadeOut(tween(160)) +
-                                slideOutHorizontally(tween(240)) { -it / 6 } +
-                                scaleOut(tween(160), targetScale = 0.98f)
-                            )
-                    },
-                ) { tabId ->
-                    val contentTab = ui.tabs.firstOrNull { it.id == tabId }
-                    val contentItems = remember(contentTab?.items, contentTab?.query) {
-                        val items = contentTab?.items ?: emptyList()
-                        val q = contentTab?.query?.trim() ?: ""
-                        if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
-                    }
-                    FileList(
-                        items = contentItems,
-                        selection = contentTab?.selection ?: emptySet(),
-                        query = contentTab?.query ?: "",
-                        loading = contentTab?.loading ?: false,
-                        scrollTracker = tracker,
-                        iconLoader = { viewModel.apkIconFor(it) },
-                        onItemMoreClick = { contextMenuEntry = it },
-                        onItemClick = { entry ->
-                            if (contentTab?.selectionActive == true) {
-                                viewModel.toggleSelection(entry.path)
-                            } else if (ArchiveFormats.isSupported(entry.name)) {
-                                // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
-                                archiveMenuEntry = entry
-                            } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
-                                // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
-                                viewModel.openTextEditor(entry)
+                // Etapa 2: abas laterais com swipe — HorizontalPager em tela
+                // cheia (beyondViewportPageCount = 1 mantém a aba vizinha
+                // composta para troca fluida), com scroll independente por aba.
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    val pageTab = ui.tabs.getOrNull(page)
+                    if (pageTab != null) {
+                        val pageItems = remember(pageTab.items, pageTab.query) {
+                            val q = pageTab.query.trim()
+                            if (q.isEmpty()) {
+                                pageTab.items
                             } else {
-                                viewModel.openEntry(entry)
+                                pageTab.items.filter { it.name.contains(q, ignoreCase = true) }
                             }
-                        },
-                        onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
-                        onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
-                        onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
-                    )
+                        }
+                        val pageId = pageTab.id
+                        FileList(
+                            items = pageItems,
+                            selection = pageTab.selectedPaths,
+                            query = pageTab.query,
+                            loading = pageTab.isLoading,
+                            scrollTracker = tracker,
+                            // Etapa 2: scroll preservado por aba
+                            restoreIndex = pageTab.scrollIndex,
+                            restoreOffset = pageTab.scrollOffset,
+                            onScrollPosition = { index, offset ->
+                                viewModel.saveTabScroll(pageId, index, offset)
+                            },
+                            iconLoader = { viewModel.apkIconFor(it) },
+                            onItemMoreClick = {
+                                // Ações no painel vizinho ativam a aba correspondente
+                                viewModel.switchTab(pageId)
+                                contextMenuEntry = it
+                            },
+                            onItemClick = { entry ->
+                                viewModel.switchTab(pageId)
+                                if (pageTab.selectionActive) {
+                                    viewModel.toggleSelection(entry.path)
+                                } else if (ArchiveFormats.isSupported(entry.name)) {
+                                    // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
+                                    archiveMenuEntry = entry
+                                } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
+                                    // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
+                                    viewModel.openTextEditor(entry)
+                                } else {
+                                    viewModel.openEntry(entry)
+                                }
+                            },
+                            onItemLongClick = { entry ->
+                                viewModel.switchTab(pageId)
+                                viewModel.toggleSelection(entry.path)
+                            },
+                            onDragBegin = { entry ->
+                                viewModel.switchTab(pageId)
+                                viewModel.beginDragSelection(entry.path)
+                            },
+                            onDragExtend = { paths ->
+                                viewModel.switchTab(pageId)
+                                viewModel.extendDragSelection(paths)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -646,40 +692,14 @@ fun FilesScreen(
                 }
             }
 
-            AnimatedVisibility(
-                visible = ui.pending != null,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it },
-            ) {
-                val pending = ui.pending
-                if (pending != null) {
-                    GlassPill(
-                        modifier = Modifier.padding(bottom = 8.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = "Colar ${pending.sources.size} " +
-                                if (pending.sources.size == 1) "item" else "itens" +
-                                (if (pending.move) " (mover)" else " (copiar)"),
-                            color = TextSecondary,
-                            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        GlassButton(
-                            text = "Colar aqui",
-                            onClick = { viewModel.pasteHere() },
-                            icon = Icons.Rounded.ContentPaste,
-                            fill = true,
-                            contentColor = Color(0xFF04222B),
-                        )
-                        GlassButton(
-                            text = "Cancelar",
-                            onClick = { viewModel.cancelPending() },
-                        )
-                    }
-                }
-            }
+            // Etapa 2: Clipboard global — fica FORA do HorizontalPager (overlay
+            // inferior), então permanece visível ao deslizar entre as abas com
+            // itens copiados/movidos pendentes.
+            ClipboardActionBar(
+                clipboard = ui.clipboard,
+                onPaste = { viewModel.pasteHere() },
+                onCancel = { viewModel.cancelPending() },
+            )
 
             AnimatedVisibility(
                 visible = tab?.selectionActive == true,
@@ -690,7 +710,7 @@ fun FilesScreen(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = "${tab?.selection?.size ?: 0} selecionado(s)",
+                        text = "${tab?.selectedPaths?.size ?: 0} selecionado(s)",
                         color = MaterialTheme.colorScheme.primary,
                         style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 6.dp),
@@ -816,6 +836,7 @@ fun FilesScreen(
             onMountSaf = { safLauncher.launch(null) },
             onOpenApps = onOpenApps,
             onOpenSettings = onOpenSettings,
+            onOpenTrash = onOpenTrash,
         )
     }
 
@@ -916,6 +937,7 @@ fun FilesScreen(
         FileActionsSheet(
             entry = entry,
             isPackage = isPackageName(entry.name),
+            hasOtherTab = ui.tabs.size >= 2,
             onAction = { action ->
                 when (action) {
                     FileAction.OPEN -> viewModel.openEntry(entry)
@@ -926,6 +948,11 @@ fun FilesScreen(
                     FileAction.DELETE -> dialog = FilesDialog.Delete(listOf(entry))
                     FileAction.INSTALL ->
                         viewModel.installPackages(listOf(entry), InstallMode.AUTO)
+                    // Etapa 2: um toque envia direto para a pasta da outra aba
+                    FileAction.COPY_TO_OTHER_TAB ->
+                        viewModel.transferEntriesToOtherTab(listOf(entry), move = false)
+                    FileAction.MOVE_TO_OTHER_TAB ->
+                        viewModel.transferEntriesToOtherTab(listOf(entry), move = true)
                 }
             },
             onDismiss = { contextMenuEntry = null },
@@ -953,7 +980,7 @@ fun FilesScreen(
         is FilesDialog.Delete -> DeleteDialog(
             entries = d.entries,
             onDismiss = { dialog = null },
-            onDelete = { entries -> dialog = null; viewModel.deleteEntries(entries) },
+            onDelete = { entries, toTrash -> dialog = null; viewModel.deleteEntries(entries, toTrash) },
         )
         is FilesDialog.Details -> DetailsDialog(
             entry = d.entry,
@@ -976,7 +1003,7 @@ fun FilesScreen(
  */
 @Composable
 private fun TopBar(
-    tab: TabState?,
+    tab: BrowserTabState?,
     safRootName: String?,
     compact: Boolean,
     searchFocusRequester: FocusRequester,
@@ -1046,7 +1073,7 @@ private fun TopBar(
                         )
                     }
                 }
-                if (tab?.loading == true) {
+                if (tab?.isLoading == true) {
                     Spacer(Modifier.width(8.dp))
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
@@ -1139,6 +1166,54 @@ private fun DualPanelSurface(
                 .clickable(onClick = onActivate),
         ) {
             content()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- clipboard global
+
+/**
+ * Etapa 2: barra de ações do clipboard global — "X itens — [Colar aqui]
+ * [Cancelar]". Renderizada fora do HorizontalPager (overlay inferior) para
+ * continuar visível ao deslizar entre as abas com itens copiados/movidos.
+ */
+@Composable
+private fun ClipboardActionBar(
+    clipboard: GlobalClipboardState?,
+    onPaste: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = clipboard != null,
+        enter = fadeIn() + slideInVertically { it },
+        exit = fadeOut() + slideOutVertically { it },
+    ) {
+        if (clipboard != null) {
+            val count = clipboard.sources.size
+            GlassPill(
+                modifier = Modifier.padding(bottom = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = "$count ${if (count == 1) "item" else "itens"} — " +
+                        if (clipboard.isMove) "mover" else "copiar",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(4.dp))
+                GlassButton(
+                    text = "Colar aqui",
+                    onClick = onPaste,
+                    icon = Icons.Rounded.ContentPaste,
+                    fill = true,
+                    contentColor = Color(0xFF04222B),
+                )
+                GlassButton(
+                    text = "Cancelar",
+                    onClick = onCancel,
+                )
+            }
         }
     }
 }
@@ -1392,7 +1467,7 @@ private fun modeColor(mode: BackendMode, accent: Color): Color = when (mode) {
     BackendMode.SAF -> Color(0xFF60A5FA)
 }
 
-private fun tabLabel(tab: TabState, safRootName: String?): String {
+private fun tabLabel(tab: BrowserTabState, safRootName: String?): String {
     if (tab.mode == BackendMode.SAF) return safRootName ?: "SAF"
     val path = tab.currentPath
     if (path == "/") return "Root /"
@@ -1402,7 +1477,7 @@ private fun tabLabel(tab: TabState, safRootName: String?): String {
 
 @Composable
 private fun TabStrip(
-    tabs: List<TabState>,
+    tabs: List<BrowserTabState>,
     activeId: Int,
     safRoots: List<com.dfdx047.liquidfiles.data.backend.saf.SafRoot>,
     compact: Boolean,
@@ -1537,7 +1612,7 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
 
 @Composable
 private fun SearchRow(
-    tab: TabState?,
+    tab: BrowserTabState?,
     compact: Boolean,
     focusRequester: FocusRequester,
     onQueryChange: (String) -> Unit,
@@ -1636,6 +1711,12 @@ private fun FileList(
     onItemLongClick: (BackendEntry) -> Unit,
     onDragBegin: (BackendEntry) -> Unit = {},
     onDragExtend: (List<String>) -> Unit = {},
+    /** Etapa 2: índice do primeiro item visível a restaurar (scroll por aba). */
+    restoreIndex: Int = 0,
+    /** Etapa 2: offset em pixels do item [restoreIndex] a restaurar. */
+    restoreOffset: Int = 0,
+    /** Etapa 2: publica a posição de rolagem atual (salva no BrowserTabState). */
+    onScrollPosition: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier) {
@@ -1677,6 +1758,15 @@ private fun FileList(
         }
 
         val listState = rememberLazyListState()
+
+        // Etapa 2: restaura a posição de rolagem salva quando a página é
+        // recomposta e publica a posição atual ao rolar (persistida no
+        // BrowserTabState via saveTabScroll).
+        LaunchedEffect(listState) {
+            if (restoreIndex > 0) runCatching { listState.scrollToItem(restoreIndex, restoreOffset) }
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collect { (i, o) -> onScrollPosition?.invoke(i, o) }
+        }
 
         // ------------------------------------------------- seleção contínua por arraste
         // v0.1.1: segurar + deslizar (estilo Solid Explorer) seleciona todos os

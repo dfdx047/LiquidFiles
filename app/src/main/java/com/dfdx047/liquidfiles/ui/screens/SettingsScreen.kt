@@ -99,9 +99,10 @@ import kotlin.math.roundToInt
 /**
  * Tela de Configurações (PT-BR): Aparência com prévia dos 3 temas, cor de
  * destaque personalizada + Material You (Android 12+) — inclusive no Liquid
- * Glass —, controles de desfoque/transparência do Liquid Glass, modo
- * compacto da barra superior, menu flutuante (FAB), modo duas abas/painel
- * duplo, opacidade da barra de tarefas e o card clicável "Sobre o
+ * Glass —, Preto Puro (OLED), controles de desfoque/transparência do Liquid
+ * Glass, modo compacto da barra superior, menu flutuante (FAB), modo duas
+ * abas/painel duplo, margem de espaço livre para extrações, retenção da
+ * lixeira, opacidade da barra de tarefas e o card clicável "Sobre o
  * LiquidFiles" que abre a sub-tela dedicada.
  */
 @Composable
@@ -310,6 +311,16 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     )
                 }
 
+                // Preto Puro (OLED): funciona nos 3 temas — fundo #000000 com o
+                // vidro/orbes preservados por cima do preto
+                SwitchRow(
+                    title = "Preto Puro (Telas OLED)",
+                    subtitle = "Fundo #000000 para economizar energia em telas OLED/AMOLED, " +
+                        "mantendo os efeitos de vidro e transparência.",
+                    checked = settings.pureBlack,
+                    onCheckedChange = { SettingsRepository.setPureBlack(it) },
+                )
+
                 // ------------------------------------------------ Liquid Glass (desfoque/transparência)
                 AnimatedVisibility(
                     visible = settings.themeMode == AppThemeMode.LIQUID_GLASS,
@@ -470,11 +481,15 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 // ------------------------------------------------ Abas / painel duplo
                 SectionLabel("ABAS E PAINEL DUAS ABAS")
 
+                // Etapa 2: abrir com 2 abas é o padrão do navegador — o switch
+                // ficou informativo (desabilitado, sempre ligado).
                 SwitchRow(
                     title = "Abrir com 2 abas",
-                    subtitle = "Inicia o app com as abas Interno + Downloads (aplica na próxima abertura).",
-                    checked = settings.dualTabStartup,
-                    onCheckedChange = { SettingsRepository.setDualTabStartup(it) },
+                    subtitle = "Padrão do navegador: o app inicia com as abas " +
+                        "Interno + Downloads.",
+                    checked = true,
+                    onCheckedChange = {},
+                    enabled = false,
                 )
 
                 SwitchRow(
@@ -579,6 +594,114 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     checked = settings.showHiddenByDefault,
                     onCheckedChange = { SettingsRepository.setShowHiddenByDefault(it) },
                 )
+
+                // ------------------------------------------------ Extração e lixeira
+                SectionLabel("EXTRAÇÃO E LIXEIRA")
+
+                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                    Column {
+                        // ---- Margem de espaço livre (keepFreeMb)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Margem de espaço livre",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = "${settings.keepFreeMb} MB",
+                                color = palette.accent,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Espaço mínimo a manter livre no armazenamento antes de " +
+                                "extrair ou compactar arquivos (segurança contra disco cheio).",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Slider(
+                            value = settings.keepFreeMb.toFloat(),
+                            onValueChange = {
+                                // degraus de 64 MB
+                                SettingsRepository.setKeepFreeMb((it / 64f).roundToInt() * 64)
+                            },
+                            valueRange = 64f..8192f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.accent,
+                                activeTrackColor = palette.accent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                            ),
+                        )
+                        Row {
+                            Text(
+                                text = "64 MB",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = "8 GB",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        // ---- Retenção da lixeira (trashRetentionDays)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Limpeza da lixeira",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = "${settings.trashRetentionDays} ${
+                                    if (settings.trashRetentionDays == 1) "dia" else "dias"
+                                }",
+                                color = palette.accent,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Itens excluídos ficam na lixeira por este período antes " +
+                                "da remoção automática definitiva.",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Slider(
+                            value = settings.trashRetentionDays.toFloat(),
+                            onValueChange = {
+                                SettingsRepository.setTrashRetentionDays(it.roundToInt())
+                            },
+                            valueRange = 1f..365f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.accent,
+                                activeTrackColor = palette.accent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                            ),
+                        )
+                        Row {
+                            Text(
+                                text = "1 dia",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = "365 dias",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
 
                 // ------------------------------------------------ Sobre (card clicável)
                 SectionLabel("SOBRE")

@@ -2,6 +2,7 @@ package com.dfdx047.liquidfiles.data.backend
 
 import com.dfdx047.liquidfiles.data.FileKind
 import com.dfdx047.liquidfiles.data.kindOfName
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -24,6 +25,10 @@ data class BackendEntry(
     /** Octal sem prefixo, ex: "755". Null quando o backend não expõe. */
     val modeOctal: String? = null,
     val symlinkTarget: String? = null,
+    /** Quantidade de itens dentro da pasta (só pastas; null quando não calculada). */
+    val itemCount: Int? = null,
+    /** Data de criação em milissegundos (null quando o backend não expõe). */
+    val createdAt: Long? = null,
 ) {
     val kind: FileKind
         get() = kindOfName(name, isDirectory)
@@ -55,6 +60,13 @@ interface FileBackend {
 
     /** Lista o diretório. Paths vazios "" só ocorrem em SAF (raiz da árvore). */
     suspend fun list(path: String): List<BackendEntry>
+
+    /**
+     * Conta os filhos diretos de uma pasta (contagem da exibição da lista).
+     * [includeHidden] decide se itens iniciados por "." entram na conta.
+     * Null quando indisponível (sem permissão, pasta virtual ou erro de I/O).
+     */
+    suspend fun countChildren(path: String, includeHidden: Boolean = true): Int? = null
 
     suspend fun stat(path: String): BackendEntry?
 
@@ -158,4 +170,40 @@ fun parseFindLine(line: String, basePath: String): BackendEntry? {
         modeOctal = octal,
         symlinkTarget = symlink,
     )
+}
+
+/** Lote máximo de caminhos por chamada `stat` (limite de argumento do shell). */
+private const val BIRTH_BATCH = 120
+
+/**
+ * Anexa `createdAt` (birth time) às entradas via `stat -c '%W|%Y|%n'` em
+ * lotes, sem lançar exceções. Quando o kernel/filesystem não expõe birth
+ * time (%W ≤ 0), usa a modificação (%Y) como fallback. Não faz nada quando
+ * ambas as opções de data estão desligadas (evita I/O à toa) e devolve as
+ * entradas inalteradas quando o birth time não está disponível.
+ */
+suspend fun withBirthTimes(
+    entries: List<BackendEntry>,
+    exec: suspend (String) -> ShellResult?,
+): List<BackendEntry> {
+    if (entries.isEmpty()) return entries
+    val s = SettingsRepository.settings.value
+    if (!s.showFileCreationDate && !s.showFolderDate) return entries
+    val births = HashMap<String, Long>(entries.size)
+    entries.chunked(BIRTH_BATCH).forEach { chunk ->
+        val script = chunk.joinToString(" ") { "stat -c '%W|%Y|%n' -- ${shq(it.path)}" }
+        val res = runCatching { exec("$script 2>/dev/null") }.getOrNull() ?: return@forEach
+        // Linhas bem-sucedidas saem como "W|Y|caminho"; arquivos ausentes só
+        // geram stderr (suprimido) e são simplesmente ignorados aqui.
+        res.out.forEach { line ->
+            val parts = line.split('|', limit = 3)
+            if (parts.size < 3) return@forEach
+            val birth = parts[0].toLongOrNull() ?: 0L
+            val modified = parts[1].toLongOrNull() ?: 0L
+            val seconds = if (birth > 0) birth else modified
+            if (seconds > 0) births[parts[2]] = seconds * 1000
+        }
+    }
+    if (births.isEmpty()) return entries
+    return entries.map { e -> births[e.path]?.let { e.copy(createdAt = it) } ?: e }
 }

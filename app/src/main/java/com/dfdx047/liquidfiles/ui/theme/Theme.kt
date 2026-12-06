@@ -28,6 +28,9 @@ val DeepSurface = Color(0xFF0B1020)
 val TextPrimary = Color(0xFFE8EEF9)
 val TextSecondary = Color(0xFF9AA7BD)
 
+/** Preto puro para telas OLED (opção "pureBlack" nas Configurações). */
+val PureBlack = Color(0xFF000000)
+
 // Synthwave (anos 80)
 val SynthNight = Color(0xFF0D061A)
 val SynthNightSurface = Color(0xFF140926)
@@ -203,12 +206,28 @@ private fun liquidDarkScheme(accent: Color): ColorScheme {
 }
 
 /**
+ * Variante "Preto Puro" (OLED) de um [ColorScheme]: fundo e superfície vão a
+ * #000000 (pixels desligados); [surfaceVariant] recebe um quase-preto levemente
+ * tingido para manter a hierarquia de superfícies visível.
+ */
+private fun ColorScheme.asPureBlack(surfaceVariant: Color = Color(0xFF0C0C10)): ColorScheme = copy(
+    background = PureBlack,
+    onBackground = TextPrimary,
+    surface = PureBlack,
+    surfaceVariant = surfaceVariant,
+)
+
+/**
  * Tema do app conforme as preferências:
  *  - Liquid Glass (padrão): fundo escuro profundo + orbes animados, com cor
  *    de destaque personalizada ou Material You (Android 12+) tingindo orbes,
  *    brilhos, botões e seleções.
  *  - Sólido: Material You (Android 12+) ou esquema escuro limpo com cor fixa.
  *  - Synthwave: roxo-noite + neon magenta/ciano.
+ *
+ * Com [AppSettings.pureBlack] ativo, o fundo e a superfície de qualquer tema
+ * vão a #000000 (Preto Puro para telas OLED), preservando orbes, brilhos e
+ * transparências do estilo Liquid Glass sobre o preto.
  */
 @Composable
 fun LiquidFilesTheme(
@@ -228,9 +247,10 @@ fun LiquidFilesTheme(
         dynamicScheme != null -> dynamicScheme.primary
         else -> settings.accent.corHex.toColor()
     }
+    val pureBlack = settings.pureBlack
     val scheme = when (settings.themeMode) {
         AppThemeMode.LIQUID_GLASS -> {
-            if (dynamicScheme != null) {
+            val base = if (dynamicScheme != null) {
                 // Cores dinâmicas do papel de parede, mantendo o fundo profundo
                 dynamicScheme.copy(
                     background = DeepBackground,
@@ -244,9 +264,15 @@ fun LiquidFilesTheme(
             } else {
                 liquidDarkScheme(chosenAccent)
             }
+            if (pureBlack) base.asPureBlack(surfaceVariant = Color(0xFF0E1424)) else base
         }
-        AppThemeMode.SYNTHWAVE -> SynthwaveColorScheme
-        AppThemeMode.SOLID -> solidDarkScheme(chosenAccent)
+        AppThemeMode.SYNTHWAVE ->
+            if (pureBlack) SynthwaveColorScheme.asPureBlack(Color(0xFF1A0E30))
+            else SynthwaveColorScheme
+        AppThemeMode.SOLID -> {
+            val base = solidDarkScheme(chosenAccent)
+            if (pureBlack) base.asPureBlack() else base
+        }
     }
     val palette = when (settings.themeMode) {
         AppThemeMode.LIQUID_GLASS -> LiquidGlassPalette.copy(
@@ -256,14 +282,19 @@ fun LiquidFilesTheme(
             } else {
                 mix(scheme.primary, LiquidViolet, 0.5f)
             },
-        )
+        ).let { base ->
+            // Preto Puro: fundo/superfície vão a #000000; o vidro (alphas,
+            // specular e orbes da cor de destaque) continua por cima do preto.
+            if (pureBlack) base.copy(background = PureBlack, surface = PureBlack, frost = PureBlack)
+            else base
+        }
         AppThemeMode.SYNTHWAVE -> LiquidPalette(
             mode = AppThemeMode.SYNTHWAVE,
             accent = SynthNeonCyan,
             accent2 = SynthElectricViolet,
-            background = SynthNight,
-            surface = SynthNightSurface,
-            frost = Color(0xFF160A2E),
+            background = if (pureBlack) PureBlack else SynthNight,
+            surface = if (pureBlack) Color(0xFF07040E) else SynthNightSurface,
+            frost = if (pureBlack) Color(0xFF07040E) else Color(0xFF160A2E),
             frostAlpha = 0.68f,
             specular = false,
             neon = true,
@@ -274,9 +305,9 @@ fun LiquidFilesTheme(
             mode = AppThemeMode.SOLID,
             accent = scheme.primary,
             accent2 = scheme.tertiary,
-            background = scheme.background,
+            background = if (pureBlack) PureBlack else scheme.background,
             surface = scheme.surfaceVariant,
-            frost = scheme.background,
+            frost = if (pureBlack) PureBlack else scheme.background,
             frostAlpha = 0.92f,
             specular = false,
             neon = false,

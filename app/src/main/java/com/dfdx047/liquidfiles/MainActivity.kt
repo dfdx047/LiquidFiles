@@ -44,6 +44,7 @@ import com.dfdx047.liquidfiles.ui.components.TaskPanel
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
 import com.dfdx047.liquidfiles.ui.screens.SettingsScreen
+import com.dfdx047.liquidfiles.ui.screens.TrashScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
 
@@ -70,6 +71,8 @@ private fun LiquidRoot() {
     // Fase 2: gerenciador de apps (overlay) + painel flutuante de tarefas
     var showApps by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    // Etapa 2: Lixeira em overlay de tela cheia
+    var showTrash by remember { mutableStateOf(false) }
     val appsViewModel: AppsViewModel = viewModel()
 
     // Pede POST_NOTIFICATIONS na primeira tarefa (Android 13+) para a fila em segundo plano
@@ -93,30 +96,16 @@ private fun LiquidRoot() {
         // Orbes de luz ambiente por trás de todo o conteúdo
         LiquidAmbientBackground()
 
-        // Rede de segurança da pilha de voltar: com Configurações ou Apps
-        // abertos, voltar fecha a camada do topo — nunca sai do aplicativo.
+        // Rede de segurança da pilha de voltar: com Lixeira, Configurações ou
+        // Apps abertos, voltar fecha a camada do topo — nunca sai do aplicativo.
         // (As telas filhas registram handlers mais específicos e têm prioridade.)
-        BackHandler(enabled = showApps || showSettings) {
+        BackHandler(enabled = showTrash || showApps || showSettings) {
             when {
+                showTrash -> showTrash = false
                 showApps -> showApps = false
                 else -> showSettings = false
             }
         }
-
-        if (granted) {
-            val viewModel: FileManagerViewModel = viewModel()
-            FilesScreen(
-                viewModel = viewModel,
-                onPermissionRevoked = { granted = false },
-                onOpenApps = { showApps = true },
-                onOpenSettings = { showSettings = true },
-            )
-        } else {
-            WelcomeScreen(onGranted = { granted = true })
-        }
-
-        // Painel flutuante Liquid Glass da fila de tarefas (minimizável em pill)
-        TaskPanel(modifier = Modifier.align(Alignment.BottomEnd))
 
         // Transições suaves de tela cheia: fade + slide + escala leve
         val overlayEnter = fadeIn(tween(220)) +
@@ -125,6 +114,38 @@ private fun LiquidRoot() {
         val overlayExit = fadeOut(tween(180)) +
             slideOutVertically(tween(260)) { it / 10 } +
             scaleOut(tween(200), targetScale = 0.98f)
+
+        if (granted) {
+            val viewModel: FileManagerViewModel = viewModel()
+            FilesScreen(
+                viewModel = viewModel,
+                onPermissionRevoked = { granted = false },
+                onOpenApps = { showApps = true },
+                onOpenSettings = { showSettings = true },
+                onOpenTrash = { showTrash = true },
+            )
+
+            // Lixeira Inteligente em overlay de tela cheia: restaurar um item
+            // recarrega todas as abas do navegador (onRestored).
+            AnimatedVisibility(
+                visible = showTrash,
+                enter = overlayEnter,
+                exit = overlayExit,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    LiquidAmbientBackground()
+                    TrashScreen(
+                        onClose = { showTrash = false },
+                        onRestored = { viewModel.reloadAllTabs() },
+                    )
+                }
+            }
+        } else {
+            WelcomeScreen(onGranted = { granted = true })
+        }
+
+        // Painel flutuante Liquid Glass da fila de tarefas (minimizável em pill)
+        TaskPanel(modifier = Modifier.align(Alignment.BottomEnd))
 
         // Gerenciador de Apps em overlay de tela cheia
         AnimatedVisibility(
