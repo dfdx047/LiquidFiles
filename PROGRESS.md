@@ -1,5 +1,14 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-06 — Validação em aparelho da v0.1.1-beta (HONOR PTP-N49, Android 17)
+- APK release reinstalado (hash conferido); sessão de testes sem `FATAL` no logcat.
+- Editor 6/6: novo arquivo abre direto em edição com teclado; top bar abaixo da status bar; texto acima do teclado; save/persistência; existente abre em leitura; "Editar" foca+sobe teclado; diálogo "Descartar alterações?" ok.
+- FloatingMenu: oculto com seleção (FAB ausente), volta ao limpar via back; "Voltar" da top bar desabilitado na raiz = correto.
+- **Seleção por arraste: FAIL em aparelho** — long-press seleciona 1 item; arraste lento (20 s e 60 s) cruzando linhas não estende a faixa; gesto consumido pela linha (lista não rola); swipe rápido rola normal (injeção ok). Falta instrumentar `onDrag*` + teste com dedo real.
+- Root: não testável (sem `su` no aparelho); código dos 3 níveis + `su --mount-master` conferido por revisão.
+- Nota de ferramenta: `uiautomator dump` capturou janela do Parallel Space (YouTube) uma vez; screenshots = verdade.
+- `teste_v011.txt` removido do celular; relatório completo em `build/test/relatorio-testes-v0.1.1-beta.md`.
+
 ## 2026-12-06 — v0.1.1-BETA: 4 correções de teste real + seleção por arraste + auditoria Root
 
 - **Editor**: raiz com `statusBarsPadding/displayCutoutPadding/navigationBarsPadding/imePadding` (nada atrás da câmera/notch; teclado não cobre o texto); arquivo recém-criado abre direto em Modo Edição; botão "Editar" foca o campo e sobe o teclado via `LaunchedEffect(isEditing)` + `keyboard.show()`; `defaultMinSize(300.dp)` no `BasicTextField`.
