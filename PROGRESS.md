@@ -1,6 +1,8 @@
 # PROGRESS.md — LiquidFiles
 
-## 2026-12-07 — RELEASE v0.3.0-beta (Atualização): Biblioteca, Rede Local SMB/FTP e UI Refinada
+## 2026-12-07 — RELEASE v0.3.0-beta (Atualização): Auto-Update Trilíngue, Biblioteca, Rede Local SMB/FTP e UI Refinada
+
+- **Auto-Update & Fallback Inglês**: `AppUpdater` (GitHub Releases + parser trilíngue + `update.json` + download em `cacheDir/updates/` + `FileProvider`), `UpdateDialog` Liquid Glass (`PT · EN · ES`), verificação silenciosa a cada 24h, checagem manual em Configurações/Sobre e `AppLanguage.resolve` com fallback para Inglês (`en`).
 
 - **Onda 1 (UI e Preferências)**: remoção do botão duplicado Lista/Grade na TopBar (mantido no menu `⋮`), **Modo Compacto** real na lista e na grade, **Nível de Detalhes** (`Mínimo`, `Padrão`, `Completo`) em Configurações e no menu `⋮`, e ajuste dinâmico de altura de Toast/banners acima do `FloatingMenu` e barras flutuantes.
 - **Onda 2 (Central de Biblioteca)**: `AppsScreen`/`AppsViewModel` e `LibraryRepository` unificando **Apps**, **Imagens**, **Vídeos** (`VideoThumbnail` em cache) e **Documentos** via MediaStore com busca, ordenação, alternância Lista/Grade, compartilhamento, Lixeira, SHA-256 e atalho para abrir a pasta no navegador.
