@@ -42,6 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +54,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbStatus
+import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
+import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
@@ -58,6 +64,7 @@ import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.dialogs.AdbConnectDialog
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
@@ -82,6 +89,8 @@ fun StorageModeSheet(
     val context = LocalContext.current
     val palette = LocalLiquidPalette.current
     val settings by SettingsRepository.settings.collectAsState()
+    val directAdb by DirectAdbTcpProvider.state.collectAsState()
+    var showAdbDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = { viewModel.hideSheet() },
@@ -140,11 +149,13 @@ fun StorageModeSheet(
                 },
             )
 
+            val androidSubProvider = PrivilegedShellRouter.bestAvailable()?.displayName
+                ?: "Shizuku, ADB Direto ou Root"
             StorageRow(
                 icon = Icons.Rounded.Android,
                 tint = LiquidViolet,
                 title = "/Android/data",
-                subtitle = "Shizuku/ADB quando disponível",
+                subtitle = androidSubProvider,
                 onClick = {
                     viewModel.openAndroidPrivilegedTab("data")
                     viewModel.hideSheet()
@@ -155,7 +166,7 @@ fun StorageModeSheet(
                 icon = Icons.Rounded.Android,
                 tint = LiquidViolet,
                 title = "/Android/obb",
-                subtitle = "Shizuku/ADB quando disponível",
+                subtitle = androidSubProvider,
                 onClick = {
                     viewModel.openAndroidPrivilegedTab("obb")
                     viewModel.hideSheet()
@@ -357,7 +368,40 @@ fun StorageModeSheet(
                     }
                 },
             )
+
+            StatusRow(
+                title = "ADB Direto (Sem Fio / Local)",
+                statusText = when (directAdb.status) {
+                    DirectAdbStatus.CONNECTED ->
+                        "Conectado (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})"
+                    DirectAdbStatus.CONNECTING -> "Conectando…"
+                    DirectAdbStatus.PAIRING -> "Pareando…"
+                    DirectAdbStatus.DISCOVERING -> "Buscando serviço sem fio…"
+                    DirectAdbStatus.ERROR -> directAdb.message ?: "Falha na conexão ADB"
+                    DirectAdbStatus.DISCONNECTED -> "Desconectado — Wireless / tcpip 5555"
+                },
+                statusColor = when (directAdb.status) {
+                    DirectAdbStatus.CONNECTED -> Color(0xFF4ADE80)
+                    DirectAdbStatus.CONNECTING,
+                    DirectAdbStatus.PAIRING,
+                    DirectAdbStatus.DISCOVERING -> Color(0xFFFBBF24)
+                    DirectAdbStatus.ERROR -> Color(0xFFFF6B7A)
+                    DirectAdbStatus.DISCONNECTED -> TextSecondary
+                },
+                actionText = if (directAdb.status == DirectAdbStatus.CONNECTED) "Desconectar" else "Conectar",
+                onAction = {
+                    if (directAdb.status == DirectAdbStatus.CONNECTED) {
+                        DirectAdbTcpProvider.disconnect()
+                    } else {
+                        showAdbDialog = true
+                    }
+                },
+            )
         }
+    }
+
+    if (showAdbDialog) {
+        AdbConnectDialog(onDismiss = { showAdbDialog = false })
     }
 }
 

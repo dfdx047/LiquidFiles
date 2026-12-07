@@ -3,12 +3,12 @@ package com.dfdx047.liquidfiles.data.backend
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.dfdx047.liquidfiles.data.backend.adb.AdbFileBackend
+import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.root.RootFileBackend
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafStore
-import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuFileBackend
-import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 
 /**
@@ -22,7 +22,7 @@ class BackendRouter(private val context: Context) {
     fun backendFor(mode: BackendMode, safRootId: String? = null): FileBackend? = when (mode) {
         BackendMode.LOCAL -> LocalFileBackend()
         BackendMode.ROOT -> RootFileBackend()
-        BackendMode.SHIZUKU -> if (ShizukuManager.isReady()) ShizukuFileBackend() else null
+        BackendMode.SHIZUKU -> PrivilegedShellRouter.activeAdbProvider()?.let { AdbFileBackend(it) }
         BackendMode.SAF -> {
             val rootId = safRootId?.takeIf { it.isNotBlank() }
             if (rootId == null) {
@@ -64,7 +64,7 @@ class BackendRouter(private val context: Context) {
         )
         if (androidDataPrefixes.any { normalized == it || normalized.startsWith("$it/") }) {
             return when {
-                ShizukuManager.isReady() -> BackendMode.SHIZUKU
+                PrivilegedShellRouter.activeAdbProvider() != null -> BackendMode.SHIZUKU
                 RootShell.isRootActive() -> BackendMode.ROOT
                 else -> BackendMode.LOCAL
             }

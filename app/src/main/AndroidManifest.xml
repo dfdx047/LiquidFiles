@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Onda 2B: cliente ADB TCP/TLS local (127.0.0.1) e descoberta mDNS NsdManager -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- Shizuku instalado (detecção de pacote no Android 11+) -->
     <queries>
         <package android:name="moe.shizuku.manager" />

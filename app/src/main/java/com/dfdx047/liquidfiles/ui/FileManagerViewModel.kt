@@ -19,6 +19,8 @@ import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
+import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
+import com.dfdx047.liquidfiles.data.backend.adb.ShizukuSuiProvider
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.backend.saf.SafRoot
@@ -1016,33 +1018,36 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         uiState = uiState.copy(shizukuState = ShizukuManager.currentState())
     }
 
-    /** Abre /Android/data ou /Android/obb via Shizuku/Sui ou fallback Root. */
+    /** Abre /Android/data ou /Android/obb via Shizuku/Sui, ADB Direto ou fallback Root. */
     fun openAndroidPrivilegedTab(sub: String) {
         val target = "/storage/emulated/0/Android/$sub"
+        val adbProvider = PrivilegedShellRouter.activeAdbProvider()
+        if (adbProvider != null) {
+            if (adbProvider is ShizukuSuiProvider) {
+                ShizukuManager.bindFileService()
+            }
+            addTab(BackendMode.SHIZUKU, null, target)
+            showMessage("Aberto via ${adbProvider.displayName}")
+            return
+        }
+        if (uiState.rootStatus == RootStatus.ACTIVE || RootShell.isRootActive()) {
+            addTab(BackendMode.ROOT, null, target)
+            showMessage("Aberto via Root (/Android/$sub)")
+            return
+        }
         val st = ShizukuManager.currentState()
         when (st.status) {
-            ShizukuStatus.CONNECTED -> {
-                ShizukuManager.bindFileService()
-                addTab(BackendMode.SHIZUKU, null, target)
-                showMessage("Aberto via Shizuku (${if (st.isRootPrivilege) "root" else "ADB"})")
+            ShizukuStatus.NEED_PERMISSION -> {
+                ShizukuManager.requestPermission()
+                showMessage("Conceda a permissão no Shizuku…")
             }
-            else -> if (uiState.rootStatus == RootStatus.ACTIVE || RootShell.isRootActive()) {
-                addTab(BackendMode.ROOT, null, target)
-                showMessage("Aberto via Root (/Android/$sub)")
-            } else {
-                when (st.status) {
-                    ShizukuStatus.NEED_PERMISSION -> {
-                        ShizukuManager.requestPermission()
-                        showMessage("Conceda a permissão no Shizuku…")
-                    }
-                    ShizukuStatus.NOT_RUNNING -> {
-                        ShizukuManager.openShizukuApp()
-                        showMessage("Inicie o servidor no app Shizuku (abrindo o app…)")
-                    }
-                    ShizukuStatus.NOT_INSTALLED -> showMessage("Shizuku/ADB ou Root não ativo")
-                    ShizukuStatus.CONNECTED -> Unit
-                }
+            ShizukuStatus.NOT_RUNNING -> {
+                ShizukuManager.openShizukuApp()
+                showMessage("Ative Shizuku, ADB Direto ou Root em Armazenamentos & Modos")
             }
+            ShizukuStatus.NOT_INSTALLED ->
+                showMessage("Ative Shizuku/Sui, ADB Direto ou Root em Armazenamentos & Modos")
+            ShizukuStatus.CONNECTED -> Unit
         }
     }
 
@@ -1164,8 +1169,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- Fase 2: arquivos compactados
 
-    /** true quando há Root ou Shizuku pronto para instalação silenciosa. */
-    fun canInstallSilent(): Boolean = ShizukuManager.isReady() || RootShell.isRootActive()
+    /** true quando há provedor privilegiado ativo (Shizuku/Sui, ADB Direto ou Root). */
+    fun canInstallSilent(): Boolean = PrivilegedShellRouter.bestAvailable() != null
 
     /** Ícone real de um APK/XAPK da listagem (assíncrono, com cache em memória). */
     suspend fun apkIconFor(entry: BackendEntry): android.graphics.drawable.Drawable? {

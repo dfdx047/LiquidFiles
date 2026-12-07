@@ -41,6 +41,7 @@ import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileOpener
+import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
@@ -65,8 +66,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Motor unificado: listener do Shizuku + limpeza de cópias de cache > 24h
+        // Motor unificado: Shizuku/ADB + limpeza de cópias de cache > 24h
         ShizukuManager.init(this)
+        DirectAdbTcpProvider.init(this)
         FileOpener.cleanOldCache(this)
         setContent {
             val settings by SettingsRepository.settings.collectAsState()
