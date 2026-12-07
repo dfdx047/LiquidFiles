@@ -10,8 +10,8 @@ enum class FileKind { FOLDER, IMAGE, VIDEO, AUDIO, APK, ARCHIVE, CODE, TEXT, GEN
 private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "ico", "avif", "svg")
 private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp", "ts", "flv", "wmv", "mpg", "mpeg")
 private val AUDIO_EXT = setOf("mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff", "mid", "midi", "amr")
-private val APK_EXT = setOf("apk", "xapk", "apks", "aab")
-private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "cab")
+private val APK_EXT = setOf("apk", "xapk", "apks", "apkm", "aab")
+private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "lz4", "tgz", "tbz2", "txz", "iso", "cab")
 private val CODE_EXT = setOf(
     "kt", "kts", "java", "js", "ts", "jsx", "tsx", "py", "c", "cpp", "cc", "h", "hpp",
     "cs", "go", "rs", "rb", "php", "swift", "lua", "sh", "bash", "zsh", "ps1", "bat",
@@ -65,8 +65,10 @@ fun formatSize(bytes: Long): String {
     }
 }
 
-fun formatDate(timestamp: Long): String =
-    SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
+fun formatDate(timestamp: Long): String {
+    if (timestamp <= 0L) return "—"
+    return SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
+}
 
 /** Rótulo PT-BR da contagem de itens de uma pasta ("Vazia"/"1 item"/"X itens"). */
 fun folderCountLabel(count: Int): String = when {
@@ -80,7 +82,7 @@ fun mimeFor(file: File): String = mimeForName(file.name)
 fun mimeForName(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
     return when (ext) {
-        "apk", "xapk", "apks" -> "application/vnd.android.package-archive"
+        "apk", "xapk", "apks", "apkm" -> "application/vnd.android.package-archive"
         "zip" -> "application/zip"
         "pdf" -> "application/pdf"
         else -> android.webkit.MimeTypeMap.getSingleton()

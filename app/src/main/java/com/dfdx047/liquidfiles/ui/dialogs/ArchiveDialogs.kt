@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -115,7 +117,6 @@ fun CompressDialog(
     var level by remember { mutableStateOf(CompressionLevel.NORMAL) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var encryptNames by remember { mutableStateOf(false) }
     var separatePerItem by remember { mutableStateOf(false) }
     var deleteSource by remember { mutableStateOf(false) }
 
@@ -145,7 +146,7 @@ fun CompressDialog(
                     level = level,
                     // Senha com AES-256 somente no ZIP (outros formatos ignoram).
                     password = if (format == ArchiveFormat.ZIP && password.isNotBlank()) password else null,
-                    encryptFileNames = encryptNames,
+                    encryptFileNames = false,
                     separateArchivePerItem = separatePerItem,
                     deleteSourceAfter = deleteSource,
                 ),
@@ -221,12 +222,6 @@ fun CompressDialog(
                     visible = showPassword,
                     onValueChange = { password = it },
                     onToggleVisible = { showPassword = !showPassword },
-                )
-                Spacer(Modifier.height(8.dp))
-                ArchiveCheckRow(
-                    checked = encryptNames,
-                    onToggle = { encryptNames = !encryptNames },
-                    label = "Encriptar nomes dos arquivos",
                 )
             } else {
                 Spacer(Modifier.height(10.dp))
@@ -373,6 +368,7 @@ fun ExtractDialog(
     onDismiss: () -> Unit,
     onConfirm: (ExtractOptions) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var destDir by remember { mutableStateOf(defaultDestDir) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -381,8 +377,10 @@ fun ExtractDialog(
     var plan by remember { mutableStateOf<SpacePlan?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var journal by remember(archivePath) {
-        mutableStateOf<ArchiveJournalState?>(ArchiveJournal.findJournal(archivePath))
+    var journal by remember(archivePath) { mutableStateOf<ArchiveJournalState?>(null) }
+
+    LaunchedEffect(archivePath) {
+        journal = withContext(Dispatchers.IO) { ArchiveJournal.findJournal(archivePath) }
     }
 
     // ---- planejamento de espaço (lista entradas + StatFs) em Dispatchers.IO
@@ -409,9 +407,9 @@ fun ExtractDialog(
         loading = false
     }
 
-    fun buildOptions(resume: Boolean): ExtractOptions {
-        val trimmed = destDir.trim()
-        val effectiveDest = if (inPlace) {
+    fun buildOptions(resume: Boolean, overrideDestDir: String? = null): ExtractOptions {
+        val trimmed = overrideDestDir ?: destDir.trim()
+        val effectiveDest = if (inPlace && overrideDestDir == null) {
             File(archivePath).parentFile?.absolutePath ?: trimmed
         } else {
             trimmed
@@ -419,7 +417,7 @@ fun ExtractDialog(
         return ExtractOptions(
             destDir = effectiveDest,
             password = listPassword,
-            inPlace = inPlace,
+            inPlace = inPlace && overrideDestDir == null,
             verifyFirst = verifyFirst,
             resumeFromJournal = resume,
         )
@@ -433,7 +431,7 @@ fun ExtractDialog(
         title = "Extrair ${File(archivePath).name}",
         confirmText = "Extrair",
         confirmEnabled = !loading && loadError == null &&
-            destDir.isNotBlank() && spaceOk,
+            (inPlace || destDir.isNotBlank()) && spaceOk,
         onConfirm = { onConfirm(buildOptions(resume = false)) },
     ) {
         DialogScrollContent {
@@ -462,16 +460,17 @@ fun ExtractDialog(
                         GlassButton(
                             text = "Continuar (Resume)",
                             onClick = {
-                                // Alinha o destino ao journal para o motor reutilizá-lo.
                                 destDir = j.destDir
-                                onConfirm(buildOptions(resume = true))
+                                onConfirm(buildOptions(resume = true, overrideDestDir = j.destDir))
                             },
                         )
                         GlassButton(
                             text = "Limpar journal",
                             onClick = {
-                                ArchiveJournal.clear(archivePath)
-                                journal = null
+                                scope.launch(Dispatchers.IO) {
+                                    ArchiveJournal.clear(archivePath)
+                                    withContext(Dispatchers.Main) { journal = null }
+                                }
                             },
                         )
                     }
@@ -482,16 +481,24 @@ fun ExtractDialog(
             // ---- destino
             Text("Pasta de destino", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             Spacer(Modifier.height(6.dp))
-            GlassTextField(
-                value = destDir,
-                onValueChange = { destDir = it },
-                placeholder = "Caminho de destino",
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassChip(text = "Interno", onClick = { destDir = "/storage/emulated/0" })
-                GlassChip(text = "Downloads", onClick = { destDir = "/storage/emulated/0/Download" })
-                GlassChip(text = "Documentos", onClick = { destDir = "/storage/emulated/0/Documents" })
+            if (inPlace) {
+                val archiveDir = File(archivePath).parentFile?.absolutePath ?: destDir
+                DetailRow(
+                    label = "Destino (modo In-Place)",
+                    value = archiveDir,
+                )
+            } else {
+                GlassTextField(
+                    value = destDir,
+                    onValueChange = { destDir = it },
+                    placeholder = "Caminho de destino",
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassChip(text = "Interno", onClick = { destDir = "/storage/emulated/0" })
+                    GlassChip(text = "Downloads", onClick = { destDir = "/storage/emulated/0/Download" })
+                    GlassChip(text = "Documentos", onClick = { destDir = "/storage/emulated/0/Documents" })
+                }
             }
 
             Spacer(Modifier.height(12.dp))

@@ -60,7 +60,9 @@ import com.dfdx047.liquidfiles.ui.screens.TextEditorScreen
 import com.dfdx047.liquidfiles.ui.screens.TrashScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,17 +192,21 @@ private fun LiquidRoot() {
                             )
                         }
                     }
-                    val label = runCatching { DocumentFile.fromTreeUri(context, uri)?.name }
-                        .getOrNull()
-                        ?.takeIf { it.isNotBlank() }
-                        ?: runCatching {
+                    scope.launch {
+                        val label = withContext(Dispatchers.IO) {
+                            runCatching { DocumentFile.fromTreeUri(context, uri)?.name }
+                                .getOrNull()
+                                ?.takeIf { it.isNotBlank() }
+                        } ?: runCatching {
                             Uri.decode(uri.lastPathSegment.orEmpty())
                                 .substringAfterLast(':')
                                 .substringAfterLast('/')
                         }.getOrNull()?.takeIf { it.isNotBlank() }
-                        ?: "Pasta SAF"
-                    SettingsRepository.addSafFolder(uri.toString(), label)
-                    viewModel.openSafFolder(uri.toString())
+                            ?: "Pasta SAF"
+                        SettingsRepository.addSafFolder(uri.toString(), label)
+                        viewModel.refreshSafRoots()
+                        viewModel.openSafFolder(uri.toString())
+                    }
                 }
             }
             FilesScreen(

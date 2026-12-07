@@ -281,7 +281,7 @@ fun AppsScreen(
                             size = 40.dp,
                             tint = Color(0xFFFF8A96),
                         )
-                        if (viewModel.privileged) {
+                        if (ui.isPrivileged) {
                             GlassIconButton(
                                 icon = Icons.Rounded.Info,
                                 contentDescription = "Limpar cache",

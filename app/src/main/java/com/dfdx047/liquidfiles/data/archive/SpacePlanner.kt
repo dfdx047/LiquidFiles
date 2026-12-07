@@ -16,18 +16,10 @@ import kotlin.math.max
  */
 object SpacePlanner {
 
-    /** Limite de tamanho de arquivo do FAT32 (4 GiB). */
-    const val FAT32_MAX_FILE_SIZE = 4L * 1024L * 1024L * 1024L
+    /** Limite máximo de arquivo do FAT32 (4 GiB - 1 byte). */
+    const val FAT32_MAX_FILE_SIZE = 0xFFFFFFFFL
 
     private const val MB = 1024L * 1024L
-
-    /**
-     * Crédito conservador para extração no local: metade do tamanho do
-     * arquivo pode ser liberada conforme o motor o consome (encolhimento
-     * progressivo / remoção de volumes divididos já processados). O restante
-     * precisa caber no volume de destino.
-     */
-    private const val INPLACE_SHRINK_CREDIT_DIVISOR = 2L
 
     /**
      * Monta o [SpacePlan] para extrair [entries] de [archivePath] em [destDir].
@@ -57,19 +49,19 @@ object SpacePlanner {
             .filter { !it.isDirectory }
             .sumOf { it.sizeBytes.coerceAtLeast(0L) }
 
-        val archiveSize = archiveFile.takeIf { it.isFile }?.length()?.coerceAtLeast(0L) ?: 0L
+        val archiveParent = archiveFile.parentFile ?: archiveFile
+        val archiveStats = runCatching { StatFs(nearestExistingAncestor(archiveParent).path) }.getOrNull()
+        val archiveAvailableBytes = archiveStats?.let { it.blockSizeLong * it.availableBlocksLong } ?: 0L
 
         val requiredNormalBytes = totalUncompressed
-        // No local, o arquivo já vive no volume de destino; conforme a
-        // extração progride, parte dele é liberada (encolhimento progressivo).
-        val requiredInPlaceBytes = max(
-            0L,
-            totalUncompressed - archiveSize / INPLACE_SHRINK_CREDIT_DIVISOR,
-        )
+        // Conservador: o motor JVM só trunca/apaga o original após concluir a extração,
+        // então o modo in-place ainda exige espaço completo no volume do arquivo.
+        val requiredInPlaceBytes = totalUncompressed
 
-        val usable = availableBytes - keepFreeBytes
-        val canExtractNormal = usable >= requiredNormalBytes
-        val canExtractInPlace = usable >= requiredInPlaceBytes
+        val usableDest = availableBytes - keepFreeBytes
+        val usableArchive = archiveAvailableBytes - keepFreeBytes
+        val canExtractNormal = usableDest >= requiredNormalBytes
+        val canExtractInPlace = usableArchive >= requiredInPlaceBytes
 
         val isCrossVolume = isCrossVolume(archiveFile, destFile, destStats)
         val fat32Risk = hasFat32LimitRisk(destFile, entries)

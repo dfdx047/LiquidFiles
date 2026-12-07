@@ -12,7 +12,9 @@ import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile as Zip4jFile
-import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.CompressionMethod
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -101,20 +103,23 @@ object InstalledAppsRepository {
                 pm.getApplicationInfo(packageName, 0)
             }.getOrNull() ?: return@withContext null
 
+            val sourceDir = ai.sourceDir ?: return@withContext null
             val dir = File(BACKUP_DIR).apply { mkdirs() }
             val version = runCatching { pm.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "1"
             val safeVersion = version.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             val splits = splitDirs(ai).toMutableList()
-            if (File(ai.sourceDir).isFile) splits.add(0, ai.sourceDir)
+            if (File(sourceDir).isFile) splits.add(0, sourceDir)
 
             if (splits.size <= 1) {
                 // APK único: cópia direta
-                val src = File(splits.firstOrNull() ?: ai.sourceDir)
+                val src = File(splits.firstOrNull() ?: sourceDir)
                 val dest = uniqueFile(dir, "${ai.packageName}_v${safeVersion}.apk")
                 onItem("Copiando ${src.name}…")
                 return@withContext runCatching {
                     src.inputStream().use { i -> dest.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
                     dest.absolutePath
+                }.onFailure {
+                    runCatching { dest.delete() }
                 }.getOrNull()
             }
 
@@ -122,50 +127,61 @@ object InstalledAppsRepository {
             val dest = uniqueFile(dir, "${ai.packageName}_v${safeVersion}.apks")
             onItem("Gerando .apks com ${splits.size} splits…")
             return@withContext runCatching {
-                val zf = Zip4jFile(dest)
+                val splitNames = splits.mapIndexed { index, path ->
+                    val f = File(path)
+                    if (index == 0) "base.apk" else f.name
+                }
+                val splitArray = JSONArray().apply {
+                    splits.forEachIndexed { index, _ ->
+                        val entryName = splitNames[index]
+                        val id = if (index == 0) "base" else entryName.substringBeforeLast('.')
+                        put(
+                            JSONObject().apply {
+                                put("id", id)
+                                put("file", entryName)
+                            }
+                        )
+                    }
+                }
                 val manifest = JSONObject().apply {
                     put("package_name", ai.packageName)
-                    put("name", ai.packageName)
+                    put("name", pm.getApplicationLabel(ai).toString())
                     put("version_name", version)
-                    put("split_apks", JSONObject().apply {
-                        splits.forEachIndexed { index, path ->
-                            val name = File(path).name
-                            if (index == 0) put("base", name) else put(name.substringBeforeLast('.'), name)
-                        }
-                    })
+                    put("split_apks", splitArray)
                     put("installed", 1)
                 }
-                val tmpManifest = File(context.cacheDir, "apks_manifest_${System.currentTimeMillis()}.json")
-                tmpManifest.writeText(manifest.toString())
-                try {
-                    zf.addFile(tmpManifest, net.lingala.zip4j.model.ZipParameters().apply {
-                        compressionLevel = CompressionLevel.MAXIMUM
-                    })
-                } finally {
-                    runCatching { tmpManifest.delete() }
-                }
-                splits.forEachIndexed { index, path ->
-                    val f = File(path)
-                    if (!f.isFile) return@forEachIndexed
-                    onItem("Adicionando ${f.name}…")
-                    val params = net.lingala.zip4j.model.ZipParameters().apply {
-                        compressionLevel = CompressionLevel.MAXIMUM
+
+                Zip4jFile(dest).use { zf ->
+                    val tmpManifest = File(context.cacheDir, "apks_manifest_${System.currentTimeMillis()}.json")
+                    tmpManifest.writeText(manifest.toString())
+                    try {
+                        zf.addFile(
+                            tmpManifest,
+                            ZipParameters().apply {
+                                compressionMethod = CompressionMethod.DEFLATE
+                                fileNameInZip = "manifest.json"
+                            },
+                        )
+                    } finally {
+                        runCatching { tmpManifest.delete() }
                     }
-                    // renomeia o split para a convenção base/split_* (o zip4j usa o
-                    // nome do arquivo como nome da entrada: copia quando for preciso)
-                    val entryName = if (index == 0 && splits.size > 1) "base.apk" else f.name
-                    if (f.name == entryName) {
-                        zf.addFile(f, params)
-                    } else {
-                        val renamed = File(context.cacheDir, "apks_${System.currentTimeMillis()}_$entryName")
-                        runCatching {
-                            f.inputStream().use { i -> renamed.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
-                            zf.addFile(renamed, params)
-                        }
-                        runCatching { renamed.delete() }
+                    splits.forEachIndexed { index, path ->
+                        val f = File(path)
+                        if (!f.isFile) return@forEachIndexed
+                        onItem("Adicionando ${f.name}…")
+                        val entryName = splitNames[index]
+                        zf.addFile(
+                            f,
+                            ZipParameters().apply {
+                                compressionMethod = CompressionMethod.STORE
+                                fileNameInZip = entryName
+                            },
+                        )
                     }
                 }
                 dest.absolutePath
+            }.onFailure {
+                runCatching { dest.delete() }
             }.getOrNull()
         }
 

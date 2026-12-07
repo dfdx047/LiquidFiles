@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -176,6 +177,35 @@ object SettingsRepository {
             trashRetentionDays = p.getInt(KEY_TRASH_RETENTION_DAYS, 30).coerceIn(1, 365),
             safFolders = decodeSafFolders(p.getString(KEY_SAF_FOLDERS, null)),
         )
+        migrateLegacySafStore(appCtx, p)
+    }
+
+    /** Migra entradas antigas de `liquidfiles_saf` (`saf_roots`) para `safFolders`. */
+    private fun migrateLegacySafStore(context: Context, settingsPrefs: SharedPreferences) {
+        val legacyPrefs = context.getSharedPreferences("liquidfiles_saf", Context.MODE_PRIVATE)
+        val raw = legacyPrefs.getStringSet("saf_roots", emptySet())
+        if (raw.isNullOrEmpty()) return
+        val existingUris = _settings.value.safFolders.map { it.uri }.toMutableSet()
+        val migrated = _settings.value.safFolders.toMutableList()
+        val sep = "\u0001"
+        raw.forEach { entry ->
+            val parts = entry.split(sep)
+            val uriStr = parts.getOrNull(1)?.trim().orEmpty()
+            if (uriStr.isNotEmpty() && uriStr !in existingUris) {
+                existingUris += uriStr
+                val label = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
+                    ?: runCatching { DocumentFile.fromTreeUri(context, Uri.parse(uriStr))?.name }.getOrNull()
+                    ?: "Pasta SAF"
+                migrated += SavedSafFolder(
+                    uri = uriStr,
+                    label = label,
+                    addedAt = System.currentTimeMillis(),
+                )
+            }
+        }
+        _settings.value = _settings.value.copy(safFolders = migrated)
+        settingsPrefs.edit().putString(KEY_SAF_FOLDERS, encodeSafFolders(migrated)).apply()
+        legacyPrefs.edit().remove("saf_roots").apply()
     }
 
     fun setThemeMode(mode: AppThemeMode) = update { copy(themeMode = mode) }

@@ -29,7 +29,7 @@ enum class ArchiveFormat(
     companion object {
 
         /** Volumes divididos de ZIP: `.zip` + `.z01`, `.z02` … (multi-volume PKWARE). */
-        private val SPLIT_ZIP_SUFFIX = Regex("""\.z\d{2}$""", RegexOption.IGNORE_CASE)
+        private val SPLIT_ZIP_SUFFIX = Regex("""\.z\d{2,}$""", RegexOption.IGNORE_CASE)
 
         /** Extensões indexadas da mais longa para a mais curta (`.tar.gz` vence `.gz`). */
         private val extensionIndex: List<Pair<ArchiveFormat, String>> by lazy {
@@ -45,7 +45,7 @@ enum class ArchiveFormat(
                 .firstOrNull { (_, ext) -> lower.endsWith(".$ext") }
                 ?.let { (format, _) -> return format }
             // ZIP dividido: `.z01`, `.z02` … pertencem ao formato ZIP.
-            if (SPLIT_ZIP_SUFFIX.matches(lower)) return ZIP
+            if (SPLIT_ZIP_SUFFIX.containsMatchIn(lower)) return ZIP
             return null
         }
 

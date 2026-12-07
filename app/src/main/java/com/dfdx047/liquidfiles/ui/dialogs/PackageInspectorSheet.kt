@@ -107,6 +107,7 @@ fun PackageInspectorSheet(
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     statusTone = InstallFeedbackTone.INFO
                     statusMessage = "Aguardando confirmação do sistema…"
+                    event.confirmIntent?.let { runCatching { context.startActivity(it) } }
                 }
                 PackageInstaller.STATUS_SUCCESS -> {
                     isInstalling = false

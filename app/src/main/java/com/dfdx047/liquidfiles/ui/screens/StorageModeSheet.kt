@@ -173,56 +173,12 @@ fun StorageModeSheet(
                 },
             )
 
-            ui.safRoots.forEach { root ->
-                StorageRow(
-                    icon = Icons.Rounded.Folder,
-                    tint = Color(0xFF60A5FA),
-                    title = root.displayName,
-                    subtitle = "Pasta SAF montada",
-                    onClick = {
-                        val existing = ui.tabs.firstOrNull {
-                            it.mode == BackendMode.SAF && it.safRootId == root.id
-                        }
-                        if (existing != null) viewModel.switchTab(existing.id)
-                        else viewModel.addTab(BackendMode.SAF, root.id, "")
-                        viewModel.hideSheet()
-                    },
-                    trailing = {
-                        Box(
-                            Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable { viewModel.removeSafRoot(root.id) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Desmontar",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            GlassButton(
-                text = "Montar pasta SAF",
-                onClick = onMountSaf,
-                icon = Icons.Rounded.Add,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(20.dp))
-
-            // ---------------------------------------------------- pastas de apps (SAF)
-            SectionLabel("PASTAS DE APPS (SAF)")
+            // ---------------------------------------------------- pastas SAF conectadas (fonte única)
+            SectionLabel("PASTAS SAF CONECTADAS")
 
             if (settings.safFolders.isEmpty()) {
                 Text(
-                    text = "Nenhuma pasta conectada. Conecte pastas do Termux, emuladores ou outros apps via SAF.",
+                    text = "Nenhuma pasta conectada. Monte pastas de apps (Termux, emuladores, Android/obb) ou cartões SD via SAF.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     modifier = Modifier.padding(bottom = 8.dp),
@@ -246,12 +202,12 @@ fun StorageModeSheet(
                                 Modifier
                                     .size(30.dp)
                                     .clip(CircleShape)
-                                    .clickable { SettingsRepository.removeSafFolder(folder.uri) },
+                                    .clickable { viewModel.removeSafRoot(folder.uri) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Remover pasta SAF",
+                                    contentDescription = "Desconectar pasta SAF",
                                     tint = TextSecondary,
                                     modifier = Modifier.size(15.dp),
                                 )
@@ -261,14 +217,15 @@ fun StorageModeSheet(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
             GlassButton(
-                text = "+ Conectar pasta de app (Termux / Emuladores)",
+                text = "Conectar pasta SAF",
                 onClick = {
                     viewModel.hideSheet()
                     onPickSafFolder()
                 },
+                icon = Icons.Rounded.Add,
                 modifier = Modifier.fillMaxWidth(),
             )
 

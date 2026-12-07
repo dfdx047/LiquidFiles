@@ -3,6 +3,7 @@ package com.dfdx047.liquidfiles.data.tasks
 import com.dfdx047.liquidfiles.data.archive.CompressOptions
 import com.dfdx047.liquidfiles.data.archive.ExtractOptions
 import com.dfdx047.liquidfiles.data.backend.BackendMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -109,6 +110,8 @@ object TaskQueueManager {
     private val _activeConflict = MutableStateFlow<ConflictInfo?>(null)
     val activeConflict: StateFlow<ConflictInfo?> = _activeConflict.asStateFlow()
 
+    private val conflictLock = Any()
+
     /** Portões de conflito pendentes (taskId → deferred da decisão). */
     private val gates = mutableMapOf<String, CompletableDeferred<Pair<ConflictResolution, Boolean>>>()
 
@@ -162,7 +165,7 @@ object TaskQueueManager {
         _tasks.update { list -> list.map { if (it.id == id) transform(it) else it } }
         val updated = taskById(id) ?: return
         if (updated.status.isTerminal) {
-            synchronized(gates) {
+            synchronized(conflictLock) {
                 gates.remove(id)?.cancel()
                 bulkDecisions.remove(id)
             }
@@ -197,7 +200,10 @@ object TaskQueueManager {
         updateTask(id) { task ->
             if (task.status.isTerminal) task else task.copy(status = TaskStatus.CANCELLED)
         }
-        synchronized(gates) { gates.remove(id) }?.cancel()
+        synchronized(conflictLock) {
+            gates.remove(id)?.cancel()
+            bulkDecisions.remove(id)
+        }
         if (_activeConflict.value?.taskId == id) _activeConflict.value = null
     }
 
@@ -215,16 +221,23 @@ object TaskQueueManager {
      * se a tarefa for cancelada enquanto espera).
      */
     suspend fun waitForConflictResolution(taskId: String, info: ConflictInfo): ConflictResolution {
-        bulkDecisions[taskId]?.let { return it }
         val gate = CompletableDeferred<Pair<ConflictResolution, Boolean>>()
-        synchronized(gates) { gates[taskId] = gate }
+        synchronized(conflictLock) {
+            if (taskById(taskId)?.status == TaskStatus.CANCELLED) {
+                throw CancellationException("Tarefa cancelada")
+            }
+            bulkDecisions[taskId]?.let { return it }
+            gates[taskId] = gate
+        }
         _activeConflict.value = info
         val (resolution, applyToAll) = try {
             gate.await()
         } finally {
-            synchronized(gates) { gates.remove(taskId) }
+            synchronized(conflictLock) { gates.remove(taskId) }
         }
-        if (applyToAll) bulkDecisions[taskId] = resolution
+        if (applyToAll) {
+            synchronized(conflictLock) { bulkDecisions[taskId] = resolution }
+        }
         if (_activeConflict.value == info) _activeConflict.value = null
         return resolution
     }
@@ -234,8 +247,10 @@ object TaskQueueManager {
      * a mesma decisão vale para os próximos conflitos da tarefa (sem prompt).
      */
     fun resolveConflict(taskId: String, resolution: ConflictResolution, applyToAll: Boolean) {
-        val gate = synchronized(gates) { gates[taskId] }
-        if (applyToAll) bulkDecisions[taskId] = resolution
+        val gate = synchronized(conflictLock) {
+            if (applyToAll) bulkDecisions[taskId] = resolution
+            gates[taskId]
+        }
         gate?.complete(resolution to applyToAll)
         val conflict = _activeConflict.value
         if (conflict != null && conflict.taskId == taskId) _activeConflict.value = null

@@ -9,12 +9,16 @@ import androidx.lifecycle.viewModelScope
 import com.dfdx047.liquidfiles.data.apps.AppFilter
 import com.dfdx047.liquidfiles.data.apps.InstalledApp
 import com.dfdx047.liquidfiles.data.apps.InstalledAppsRepository
+import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
-import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
+import com.dfdx047.liquidfiles.data.backend.root.RootStatus
+import com.dfdx047.liquidfiles.data.tasks.LegacyTaskStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskKind
 import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -25,6 +29,7 @@ data class AppsUiState(
     val query: String = "",
     val selection: Set<String> = emptySet(),
     val selectionMode: Boolean = false,
+    val isPrivileged: Boolean = false,
     val message: String? = null,
     val busy: Boolean = false,
 )
@@ -37,21 +42,30 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     var uiState by mutableStateOf(AppsUiState())
         private set
 
-    /** true quando há Root/Shizuku ativo (ações privilegiadas disponíveis). */
-    val privileged: Boolean
-        get() = ShizukuManager.isReady() ||
-            runCatching { RootShell.execDetached("id -u", 1500) }
-                .getOrNull()?.let { it.isSuccess && it.outText.trim() == "0" } == true
+    private var refreshJob: Job? = null
 
     init {
+        refreshPrivilege()
         refresh()
+    }
+
+    private fun refreshPrivilege() {
+        viewModelScope.launch {
+            val priv = withContext(Dispatchers.IO) {
+                PrivilegedShellRouter.bestAvailable() != null ||
+                    RootShell.checkStatus(1500) == RootStatus.ACTIVE
+            }
+            uiState = uiState.copy(isPrivileged = priv)
+        }
     }
 
     fun refresh() {
         val filter = uiState.filter
         val query = uiState.query
+        refreshJob?.cancel()
         uiState = uiState.copy(loading = true)
-        viewModelScope.launch {
+        refreshPrivilege()
+        refreshJob = viewModelScope.launch {
             val apps = withContext(Dispatchers.IO) {
                 InstalledAppsRepository.listApps(context, filter, query)
             }
@@ -98,8 +112,8 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     fun backupSelected() {
         val pkgs = uiState.selection.toList()
         if (pkgs.isEmpty()) return
-        uiState = uiState.copy(selection = emptySet(), selectionMode = false)
-        TaskManager.submit(
+        clearSelection()
+        val taskId = TaskManager.submit(
             TaskKind.BACKUP,
             if (pkgs.size == 1) "Backup de APK" else "Backup de ${pkgs.size} apps",
         ) {
@@ -111,8 +125,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
                 report(((index + 1) * 100).toLong(), (pkgs.size * 100).toLong(), pkg)
             }
         }
-        showMessageIfFails()
-        clearSelection()
+        observeTaskCompletion(taskId, errorMessage = "Falha no backup — verifique o painel de tarefas")
     }
 
     /** Desinstala os selecionados (silencioso com Root/Shizuku; senão UI do sistema). */
@@ -120,7 +133,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         val pkgs = uiState.selection.toList()
         if (pkgs.isEmpty()) return
         clearSelection()
-        TaskManager.submit(
+        val taskId = TaskManager.submit(
             TaskKind.UNINSTALL,
             if (pkgs.size == 1) "Desinstalando app" else "Desinstalando ${pkgs.size} apps",
         ) {
@@ -133,20 +146,20 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
                 report(done * 100L, pkgs.size * 100L, pkg)
             }
         }
-        clearSelection()
+        observeTaskCompletion(taskId, refreshAfter = true)
     }
 
-    /** Limpa o cache dos selecionados (exige Root/Shizuku). */
+    /** Limpa o cache dos selecionados (exige Root/Shizuku/ADB). */
     fun clearCacheSelected() {
         val pkgs = uiState.selection.toList()
         if (pkgs.isEmpty()) return
-        if (!privileged) {
-            showMessage("Limpar cache exige Root ou Shizuku ativo")
+        if (!uiState.isPrivileged) {
+            showMessage("Limpar cache exige Root, Shizuku ou ADB ativo")
             return
         }
         clearSelection()
-        TaskManager.submit(
-            TaskKind.UNINSTALL,
+        val taskId = TaskManager.submit(
+            TaskKind.CLEAR_CACHE,
             if (pkgs.size == 1) "Limpando cache" else "Limpando cache de ${pkgs.size} apps",
         ) {
             var done = 0
@@ -158,18 +171,29 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
                 report(done * 100L, pkgs.size * 100L, pkg)
             }
         }
-        clearSelection()
+        observeTaskCompletion(taskId, errorMessage = "Falha ao limpar cache de um ou mais apps")
     }
 
     fun openDetails(packageName: String) {
         InstalledAppsRepository.openAppDetails(context, packageName)
     }
 
-    private fun showMessageIfFails() {
+    private fun observeTaskCompletion(
+        taskId: Long,
+        errorMessage: String? = null,
+        refreshAfter: Boolean = false,
+    ) {
         viewModelScope.launch {
-            delay(400)
-            val failed = TaskManager.tasks.value.any { it.kind == TaskKind.BACKUP && it.errorMessage != null }
-            if (failed) showMessage("Falha no backup — verifique o painel de tarefas")
+            val finished = TaskManager.tasks.first { list ->
+                val t = list.firstOrNull { it.id == taskId }
+                t == null || t.status == LegacyTaskStatus.DONE ||
+                    t.status == LegacyTaskStatus.ERROR ||
+                    t.status == LegacyTaskStatus.CANCELLED
+            }.firstOrNull { it.id == taskId }
+            if (finished?.status == LegacyTaskStatus.ERROR && errorMessage != null) {
+                showMessage(errorMessage)
+            }
+            if (refreshAfter) refresh()
         }
     }
 

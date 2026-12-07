@@ -34,6 +34,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.util.zip.CRC32
 
 /**
@@ -114,10 +115,11 @@ class JvmArchiveEngine : ArchiveEngine {
         return targetCanonical
     }
 
-    /** Apaga arquivo/pasta recursivamente (usado por `deleteSourceAfter`). */
+    /** Apaga arquivo/pasta recursivamente (usado por `deleteSourceAfter`), sem seguir symlinks. */
     private fun deleteRecursively(file: File) {
-        if (!file.exists()) return
-        if (file.isDirectory) {
+        val isLink = Files.isSymbolicLink(file.toPath())
+        if (!file.exists() && !isLink) return
+        if (!isLink && file.isDirectory) {
             file.listFiles()?.forEach { deleteRecursively(it) }
         }
         // Best effort: se falhar, a compactação já foi concluída com sucesso.
@@ -168,7 +170,14 @@ class JvmArchiveEngine : ArchiveEngine {
 
     private fun listTar(format: ArchiveFormat, archive: File): List<ArchiveEntryInfo> {
         val entries = mutableListOf<ArchiveEntryInfo>()
-        TarArchiveInputStream(decompressStream(format, FileInputStream(archive))).use { tar ->
+        val fileIn = FileInputStream(archive)
+        val decompressed = try {
+            decompressStream(format, fileIn)
+        } catch (e: Exception) {
+            runCatching { fileIn.close() }
+            throw e
+        }
+        TarArchiveInputStream(decompressed).use { tar ->
             while (true) {
                 val entry = tar.nextEntry as? TarArchiveEntry ?: break
                 entries += tarEntryToInfo(entry)
@@ -199,7 +208,7 @@ class JvmArchiveEngine : ArchiveEngine {
             // 7z não expõe tamanho comprimido por entrada (pacotes agrupam várias).
             compressedSizeBytes = entry.size.coerceAtLeast(0L),
             isDirectory = entry.isDirectory,
-            lastModified = entry.lastModifiedDate?.time ?: 0L,
+            lastModified = if (entry.hasLastModifiedDate) entry.lastModifiedDate.time else 0L,
             // Criptografia do 7z é global (cabeçalho + conteúdo), não por entrada.
             isEncrypted = false,
         )
@@ -395,7 +404,14 @@ class JvmArchiveEngine : ArchiveEngine {
     private fun verifyTar(format: ArchiveFormat, archive: File, onProgress: ArchiveProgressListener?): VerifyResult {
         val entries = mutableListOf<ArchiveEntryInfo>()
         var processed = 0L
-        TarArchiveInputStream(decompressStream(format, FileInputStream(archive))).use { tar ->
+        val fileIn = FileInputStream(archive)
+        val decompressed = try {
+            decompressStream(format, fileIn)
+        } catch (e: Exception) {
+            runCatching { fileIn.close() }
+            throw e
+        }
+        TarArchiveInputStream(decompressed).use { tar ->
             while (true) {
                 val entry = tar.nextEntry as? TarArchiveEntry ?: break
                 entries += tarEntryToInfo(entry)
@@ -597,7 +613,7 @@ class JvmArchiveEngine : ArchiveEngine {
                             // Entrada sem stream: cria o arquivo vazio.
                             target.createNewFile()
                         }
-                        val mtime = entry.lastModifiedDate?.time ?: 0L
+                        val mtime = if (entry.hasLastModifiedDate) entry.lastModifiedDate.time else 0L
                         if (mtime > 0L) target.setLastModified(mtime)
                         processed += entry.size.coerceAtLeast(0L)
                     }
@@ -620,7 +636,13 @@ class JvmArchiveEngine : ArchiveEngine {
         // O stream contador mede quantos bytes foram puxados do arquivo físico —
         // base do truncamento in-place seguro.
         val counting = CountingInputStream(FileInputStream(archiveFile))
-        TarArchiveInputStream(decompressStream(format, counting)).use { tar ->
+        val decompressed = try {
+            decompressStream(format, counting)
+        } catch (e: Exception) {
+            runCatching { counting.close() }
+            throw e
+        }
+        TarArchiveInputStream(decompressed).use { tar ->
             var processed = 0L
             while (true) {
                 val entry = tar.nextEntry as? TarArchiveEntry ?: break
@@ -675,9 +697,10 @@ class JvmArchiveEngine : ArchiveEngine {
         if (format == ArchiveFormat.ZIP) {
             val parent = archiveFile.parentFile
             if (parent != null) {
+                val baseName = archiveFile.nameWithoutExtension
                 var index = 1
                 while (index <= 99) {
-                    val part = File(parent, archiveFile.name + ".z%02d".format(index))
+                    val part = File(parent, "$baseName.z%02d".format(index))
                     if (!part.isFile) break
                     part.delete()
                     index++
@@ -733,7 +756,12 @@ class JvmArchiveEngine : ArchiveEngine {
         } else {
             val output = File(outputPath).absoluteFile
             output.parentFile?.mkdirs()
-            compressSingle(sources, output, format, options, onProgress)
+            try {
+                compressSingle(sources, output, format, options, onProgress)
+            } catch (e: Exception) {
+                runCatching { output.delete() }
+                throw e
+            }
         }
 
         // deleteSourceAfter somente após TUDO concluir sem erros.
@@ -800,18 +828,20 @@ class JvmArchiveEngine : ArchiveEngine {
                 aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
             }
         }
-        val zip = if (options.password != null) {
+        val zipFile = if (options.password != null) {
             ZipFile(output, options.password.toCharArray())
         } else {
             ZipFile(output)
         }
         val totalBytes = sources.sumOf { sizeOfTree(it) }
         var processed = 0L
-        sources.forEach { source ->
-            val size = sizeOfTree(source)
-            onProgress?.onProgress(ArchiveProgress(source.name, processed, totalBytes))
-            if (source.isDirectory) zip.addFolder(source, params) else zip.addFile(source, params)
-            processed += size
+        zipFile.use { zip ->
+            sources.forEach { source ->
+                val size = sizeOfTree(source)
+                onProgress?.onProgress(ArchiveProgress(source.name, processed, totalBytes))
+                if (source.isDirectory) zip.addFolder(source, params) else zip.addFile(source, params)
+                processed += size
+            }
         }
         onProgress?.onProgress(ArchiveProgress(null, totalBytes, totalBytes))
     }

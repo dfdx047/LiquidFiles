@@ -64,7 +64,11 @@ class FileOperationService : Service() {
     private var collectorJob: Job? = null
 
     /** Id da tarefa em execução neste worker (evita re-picke após resume). */
+    @Volatile
     private var runningTaskId: String? = null
+
+    @Volatile
+    private var stopping: Boolean = false
 
     private val router by lazy { BackendRouter(applicationContext) }
 
@@ -89,6 +93,7 @@ class FileOperationService : Service() {
         }
 
         // Entra em foreground imediatamente (exigência do startForegroundService)
+        stopping = false
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
@@ -503,6 +508,12 @@ class FileOperationService : Service() {
                     ctx.speed = 0L
                     delay(250)
                 }
+                TaskStatus.QUEUED -> {
+                    TaskQueueManager.updateTask(taskId) { t ->
+                        if (t.status == TaskStatus.QUEUED) t.copy(status = TaskStatus.RUNNING) else t
+                    }
+                    return
+                }
                 else -> return
             }
         }
@@ -576,6 +587,8 @@ class FileOperationService : Service() {
         }
 
     private fun stopSelfSafely() {
+        stopping = true
+        collectorJob?.cancel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -600,8 +613,9 @@ class FileOperationService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    /** Collector do estado da fila → notificação persistente atualizada. */
+    /** Collector do estado da fila → notificação persistente atualizada via NotificationManager.notify. */
     private fun renderNotification(tasks: List<FileTask>) {
+        if (stopping) return
         val active = tasks.firstOrNull {
             it.id == runningTaskId ||
                 it.status == TaskStatus.RUNNING ||
@@ -609,12 +623,10 @@ class FileOperationService : Service() {
                 it.status == TaskStatus.WAITING_CONFLICT
         }
         val queuedCount = tasks.count { it.status == TaskStatus.QUEUED }
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            buildNotification(active, queuedCount),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        runCatching {
+            manager.notify(NOTIFICATION_ID, buildNotification(active, queuedCount))
+        }
     }
 
     private fun buildNotification(running: FileTask?, queuedCount: Int): Notification {

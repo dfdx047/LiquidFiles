@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
+import androidx.documentfile.provider.DocumentFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.data.trash.TrashManager
 import com.dfdx047.liquidfiles.service.FileOperationService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -160,6 +162,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var nextTabId = 1
     private var startupEnsured = false
+    private val loadJobs = mutableMapOf<Int, Job>()
+    private val loadVersions = mutableMapOf<Int, Long>()
 
     init {
         ShizukuManager.init(app)
@@ -292,7 +296,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTab(id: Int) {
-        // Etapa 4: descarta senha e cópia temporária do arquivo aberto na aba.
+        // Etapa 4: descarta senha, job e cópia temporária do arquivo aberto na aba.
+        loadJobs.remove(id)?.cancel()
+        loadVersions.remove(id)
         archivePasswords.remove(id)
         synchronized(openArchiveCopies) {
             openArchiveCopies.remove(id)?.let { copy -> runCatching { copy.delete() } }
@@ -403,10 +409,19 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val sortBy = tab.sortBy
         val ascending = tab.ascending
         val showHidden = tab.showHidden
+        val version = (loadVersions[tabId] ?: 0L) + 1L
+        loadVersions[tabId] = version
+        loadJobs[tabId]?.cancel()
         updateTab(tabId) { it.copy(isLoading = true) }
-        viewModelScope.launch {
-            val raw = withContext(Dispatchers.IO) { backend.list(path) }
-            backend.close()
+        loadJobs[tabId] = viewModelScope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                try {
+                    backend.list(path)
+                } finally {
+                    backend.close()
+                }
+            }
+            if (loadVersions[tabId] != version) return@launch
             val filtered = raw
                 .filter { showHidden || !it.name.startsWith(".") }
                 .sortedWith(
@@ -446,13 +461,16 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val backend = router.backendFor(tab.mode, tab.safRootId) ?: return
         viewModelScope.launch {
             val counts = withContext(Dispatchers.IO) {
-                folders.mapNotNull { folder ->
-                    val count = runCatching { backend.countChildren(folder.path, includeHidden) }
-                        .getOrNull()
-                    count?.let { folder.path to it }
-                }.toMap()
+                try {
+                    folders.mapNotNull { folder ->
+                        val count = runCatching { backend.countChildren(folder.path, includeHidden) }
+                            .getOrNull()
+                        count?.let { folder.path to it }
+                    }.toMap()
+                } finally {
+                    backend.close()
+                }
             }
-            backend.close()
             if (counts.isEmpty()) return@launch
             updateTab(tabId) { t ->
                 if (t.currentPath != expectedPath || t.isLoading) t
@@ -685,9 +703,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val target = joinPath(tab.currentPath, name.trim())
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = "Criando pasta…")
-            val ok = withContext(Dispatchers.IO) { backend.mkdir(target) }
-            backend.close()
-            uiState = uiState.copy(busyMessage = null)
+            val ok = try {
+                withContext(Dispatchers.IO) { backend.mkdir(target) }
+            } finally {
+                backend.close()
+                uiState = uiState.copy(busyMessage = null)
+            }
             showMessage(if (ok) "Pasta \"$name\" criada" else "Não foi possível criar a pasta")
             loadDirectory(tab.id)
             refreshStorage()
@@ -711,11 +732,14 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val target = joinPath(tab.currentPath, clean)
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = "Criando arquivo…")
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { backend.createFile(target, mimeForName(clean)) }.getOrDefault(false)
+            val ok = try {
+                withContext(Dispatchers.IO) {
+                    runCatching { backend.createFile(target, mimeForName(clean)) }.getOrDefault(false)
+                }
+            } finally {
+                backend.close()
+                uiState = uiState.copy(busyMessage = null)
             }
-            backend.close()
-            uiState = uiState.copy(busyMessage = null)
             showMessage(if (ok) "Arquivo \"$clean\" criado" else "Não foi possível criar o arquivo")
             loadDirectory(tab.id)
             refreshStorage()
@@ -835,12 +859,20 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         if (backend == null) { showMessage("Backend indisponível"); return }
         val clean = newName.trim()
         if (clean.isEmpty()) { showMessage("Nome inválido"); return }
-        val newPath = joinPath(entry.path.substringBeforeLast('/', ""), clean)
+        val parent = if (tab.mode != BackendMode.SAF && entry.path.startsWith("/")) {
+            entry.path.substringBeforeLast('/').ifEmpty { "/" }
+        } else {
+            entry.path.substringBeforeLast('/', "")
+        }
+        val newPath = joinPath(parent, clean)
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = "Renomeando…")
-            val ok = withContext(Dispatchers.IO) { backend.rename(entry.path, newPath) }
-            backend.close()
-            uiState = uiState.copy(busyMessage = null)
+            val ok = try {
+                withContext(Dispatchers.IO) { backend.rename(entry.path, newPath) }
+            } finally {
+                backend.close()
+                uiState = uiState.copy(busyMessage = null)
+            }
             showMessage(if (ok) "Renomeado para \"$clean\"" else "Não foi possível renomear")
             loadDirectory(tab.id)
         }
@@ -849,8 +881,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Exclui [entries] da aba ativa. Com [toTrash] = true (padrão) e backend
      * com caminho absoluto (LOCAL/ROOT/SHIZUKU), move para a Lixeira
-     * Inteligente (.LiquidTrash com índice JSON) em vez de apagar; SAF e
-     * falhas caem para exclusão permanente.
+     * Inteligente (.LiquidTrash com índice JSON) em vez de apagar (sem fallback
+     * silencioso para exclusão permanente); SAF usa exclusão direta.
      */
     fun deleteEntries(entries: List<BackendEntry>, toTrash: Boolean = true) {
         val tab = activeTab ?: return
@@ -861,28 +893,28 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val useTrash = toTrash && tab.mode != BackendMode.SAF
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = if (useTrash) "Movendo para a Lixeira…" else "Excluindo…")
-            val result = withContext(Dispatchers.IO) {
-                if (useTrash) {
-                    val moved = runCatching { TrashManager.moveToTrash(backend, entries) }
-                        .getOrDefault(-1)
-                    if (moved == entries.size) {
-                        true to true
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    if (useTrash) {
+                        val moved = runCatching { TrashManager.moveToTrash(backend, entries) }
+                            .getOrDefault(-1)
+                        (moved == entries.size) to true
                     } else {
-                        // Lixeira indisponível/falhou: exclusão permanente como fallback
-                        entries.all { backend.delete(it.path) } to false
+                        val deletedCount = entries.count { runCatching { backend.delete(it.path) }.getOrDefault(false) }
+                        (deletedCount == entries.size) to false
                     }
-                } else {
-                    entries.all { backend.delete(it.path) } to false
                 }
+            } finally {
+                backend.close()
+                uiState = uiState.copy(busyMessage = null)
             }
-            backend.close()
             val (ok, wentToTrash) = result
-            uiState = uiState.copy(busyMessage = null)
             val n = entries.size
             showMessage(
                 when {
                     ok && wentToTrash ->
                         if (n == 1) "Item movido para a Lixeira" else "$n itens movidos para a Lixeira"
+                    wentToTrash -> "Falha ao mover um ou mais itens para a Lixeira"
                     ok ->
                         if (n == 1) "Item excluído" else "$n itens excluídos"
                     else -> "Falha ao excluir um ou mais itens"
@@ -910,8 +942,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val st = withContext(Dispatchers.IO) { backend.stat(target) }
                     if (st != null && st.isDirectory) {
-                        val joined = joinPath(tab.currentPath.substringBeforeLast('/', ""), target)
-                        navigateToResolved(tab.id, joined)
+                        val resolvedTarget = if (target.startsWith("/")) target else joinPath(tab.currentPath, target)
+                        navigateToResolved(tab.id, resolvedTarget)
                     } else {
                         openViaOpener(context, backend, entry)
                     }
@@ -967,9 +999,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = "Aplicando…")
-            val ok = withContext(Dispatchers.IO) { op(backend) }
-            backend.close()
-            uiState = uiState.copy(busyMessage = null)
+            val ok = try {
+                withContext(Dispatchers.IO) { op(backend) }
+            } finally {
+                backend.close()
+                uiState = uiState.copy(busyMessage = null)
+            }
             showMessage(if (ok) "Operação concluída" else "Operação falhou (privilégio negado?)")
             loadDirectory(tab.id)
         }
@@ -984,16 +1019,19 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = "Tentando remontar R/W…")
             val backend = router.backendFor(tab.mode, tab.safRootId)
-            val ok = if (backend != null) withContext(Dispatchers.IO) { backend.remountRw() } else false
-            backend?.close()
-            uiState = uiState.copy(busyMessage = null)
+            val ok = try {
+                if (backend != null) withContext(Dispatchers.IO) { backend.remountRw() } else false
+            } finally {
+                backend?.close()
+                uiState = uiState.copy(busyMessage = null)
+            }
             showMessage(if (ok) "Partição remontada como R/W" else "Não foi possível remontar R/W")
         }
     }
 
     fun refreshRootStatus() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val st = RootShell.probeAvailability()
+        viewModelScope.launch {
+            val st = withContext(Dispatchers.IO) { RootShell.probeAvailability() }
             uiState = uiState.copy(rootStatus = st)
         }
     }
@@ -1062,10 +1100,16 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- SAF
 
     fun addSafRoot(uri: Uri) {
-        SafStore.add(context, uri, null)
-        refreshSafRoots()
-        addTab(BackendMode.SAF, uri.toString(), "")
-        showMessage("Pasta SAF montada")
+        viewModelScope.launch {
+            val label = withContext(Dispatchers.IO) {
+                runCatching { DocumentFile.fromTreeUri(context, uri)?.name }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            }
+            SafStore.add(context, uri, label)
+            refreshSafRoots()
+            openSafFolder(uri.toString())
+            showMessage("Pasta SAF conectada")
+        }
     }
 
     fun removeSafRoot(id: String) {
@@ -1120,9 +1164,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun hideSheet() { uiState = uiState.copy(sheetOpen = false) }
 
     fun refreshStorage() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val stat = StatFs(Environment.getDataDirectory().path)
-            uiState = uiState.copy(storage = StorageInfo(stat.totalBytes, stat.availableBytes))
+        viewModelScope.launch {
+            val (total, available) = withContext(Dispatchers.IO) {
+                val stat = StatFs(Environment.getDataDirectory().path)
+                stat.totalBytes to stat.availableBytes
+            }
+            uiState = uiState.copy(storage = StorageInfo(total, available))
         }
     }
 
@@ -1161,6 +1208,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         if (tab.selectedPaths.size < 2) return
         val indices = tab.items.mapIndexedNotNull { i, e -> if (e.path in tab.selectedPaths) i else null }
+        if (indices.isEmpty()) return
         val min = indices.min()
         val max = indices.max()
         val range = tab.items.subList(min, max + 1).map { it.path }.toSet()
@@ -1193,6 +1241,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun enqueueCompress(entries: List<BackendEntry>, outputPath: String, options: CompressOptions) {
         if (entries.isEmpty()) return
+        val tab = activeTab
+        if (tab != null && tab.mode == BackendMode.SAF) {
+            showMessage("Compactação direta suportada apenas em pastas locais no momento")
+            return
+        }
         val name = File(outputPath).name
         TaskQueueManager.enqueue(
             type = TaskType.COMPRESS,
@@ -1215,6 +1268,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
      * journal): fila do [TaskQueueManager] + [FileOperationService].
      */
     fun enqueueExtract(archivePath: String, options: ExtractOptions) {
+        val tab = activeTab
+        if (tab != null && tab.mode == BackendMode.SAF) {
+            showMessage("Extração direta suportada apenas em pastas locais no momento")
+            return
+        }
         val name = File(archivePath).name
         val dest = if (options.inPlace) archivePath.substringBeforeLast('/', "") else options.destDir
         TaskQueueManager.enqueue(
@@ -1270,7 +1328,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun openArchive(path: String, password: String? = null) {
         val tab = activeTab ?: return
         if (tab.archiveContextPath != null && tab.archiveContextPath != path) {
-            // Trocando de arquivo: descarta a cópia temporária do anterior.
+            // Trocando de arquivo: descarta a cópia temporária e a senha do anterior.
+            if (password == null) archivePasswords.remove(tab.id)
             synchronized(openArchiveCopies) {
                 openArchiveCopies.remove(tab.id)?.let { copy -> runCatching { copy.delete() } }
             }
@@ -1340,12 +1399,15 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val local = localFileForOpenArchive(tabId, backend, archivePath)
-                    archiveEngine.listEntries(local.absolutePath, password)
+                try {
+                    runCatching {
+                        val local = localFileForOpenArchive(tabId, backend, archivePath)
+                        archiveEngine.listEntries(local.absolutePath, password)
+                    }
+                } finally {
+                    backend.close()
                 }
             }
-            backend.close()
             // A aba pode ter saído do arquivo (ou navegado) enquanto listava.
             val current = findTab(tabId) ?: return@launch
             if (current.archiveContextPath != archivePath) return@launch
@@ -1438,9 +1500,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Cópia local temporária do pacote inspecionado (limpa ao fechar/sair). */
     private var inspectedPackageTempFile: File? = null
 
-    /** Limpeza final: cópias temporárias de arquivos compactados abertos. */
+    /** Limpeza final: cópias temporárias, jobs e listeners globais. */
     override fun onCleared() {
         super.onCleared()
+        ShizukuManager.stateListener = null
+        ShizukuManager.permissionListener = null
+        loadJobs.values.forEach { it.cancel() }
+        loadJobs.clear()
         archivePasswords.clear()
         synchronized(openArchiveCopies) {
             openArchiveCopies.values.forEach { copy -> runCatching { copy.delete() } }
@@ -1605,26 +1671,30 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             kind = TaskKind.INSTALL,
             title = if (items.size == 1) "Instalar ${items.first().name}" else "Instalar ${items.size} pacotes",
         ) {
-            items.forEachIndexed { index, entry ->
-                ensureNotCancelled()
-                detail(entry.name)
-                val resolved = resolveLocalFile(backend, entry.path)
-                    ?: throw java.io.IOException("Não foi possível ler ${entry.name}")
-                try {
-                    val outcome = PackageInstallManager.installFile(
-                        context = context,
-                        file = resolved.file,
-                        mode = mode,
-                        onBytes = { d, t, _ ->
-                            val frac = if (t > 0) (d * 100 / t).coerceIn(0, 99) else 0
-                            report(index * 100L + frac, items.size * 100L, entry.name)
-                        },
-                    )
-                    outcomes.add(outcome)
-                } finally {
-                    if (resolved.isTempCopy) runCatching { resolved.file.delete() }
+            try {
+                items.forEachIndexed { index, entry ->
+                    ensureNotCancelled()
+                    detail(entry.name)
+                    val resolved = resolveLocalFile(backend, entry.path)
+                        ?: throw java.io.IOException("Não foi possível ler ${entry.name}")
+                    try {
+                        val outcome = PackageInstallManager.installFile(
+                            context = context,
+                            file = resolved.file,
+                            mode = mode,
+                            onBytes = { d, t, _ ->
+                                val frac = if (t > 0) (d * 100 / t).coerceIn(0, 99) else 0
+                                report(index * 100L + frac, items.size * 100L, entry.name)
+                            },
+                        )
+                        outcomes.add(outcome)
+                    } finally {
+                        if (resolved.isTempCopy) runCatching { resolved.file.delete() }
+                    }
+                    report((index + 1) * 100L, items.size * 100L, entry.name)
                 }
-                report((index + 1) * 100L, items.size * 100L, entry.name)
+            } finally {
+                backend.close()
             }
         }
         watchTask(id) {

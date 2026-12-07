@@ -9,6 +9,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.documentfile.provider.DocumentFile
+import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
+import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
+import com.dfdx047.liquidfiles.data.backend.shq
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -83,10 +88,6 @@ class PackageInstallReceiver : BroadcastReceiver() {
             }
         } else {
             null
-        }
-
-        if (confirmIntent != null) {
-            runCatching { context.startActivity(confirmIntent) }
         }
 
         XapkInstaller.emitStatus(
@@ -196,10 +197,9 @@ object XapkInstaller {
             )
         }
 
-        // Copia OBBs antes de comitar a sessão (se houver restrição de escrita em Android/obb,
-        // registra aviso amigável e prossegue com a instalação dos APKs).
+        // Copia OBBs antes de comitar a sessão (com fallback Shizuku/ADB/Root/SAF em Android 11+).
         val (obbCopiedCount, obbWarning) = if (pkg.kind != PackageKind.APK && pkg.obbs.isNotEmpty()) {
-            copyObbsBestEffort(sourceFile, pkg)
+            copyObbsBestEffort(context, sourceFile, pkg)
         } else {
             0 to null
         }
@@ -298,29 +298,31 @@ object XapkInstaller {
         // 1. Base
         chosen += pkg.splits.filter { it.category == SplitCategory.BASE }
 
-        // 2. Apenas UMA ABI compatível de maior prioridade (evita conflito de ABI dupla no PackageInstaller).
+        // 2. Todos os splits compatíveis da ABI prioritária (inclui Dynamic Feature Modules).
         val compatibleAbis = pkg.splits.filter {
             it.category == SplitCategory.ABI && it.isCompatible
         }
         if (compatibleAbis.isNotEmpty()) {
-            val bestAbi = compatibleAbis.minByOrNull { split ->
+            val bestAbiValue = compatibleAbis.minByOrNull { split ->
                 val idx = supportedOrder.indexOf(split.value)
                 if (idx >= 0) idx else Int.MAX_VALUE
-            }
-            if (bestAbi != null) {
-                chosen += bestAbi
+            }?.value
+            if (bestAbiValue != null) {
+                chosen += compatibleAbis.filter { it.value == bestAbiValue }
             }
         }
 
-        // 3. DPI compatível (nodpi/anydpi + no máximo 1 split de densidade específica)
+        // 3. DPI compatível (nodpi/anydpi + todos os splits da densidade específica prioritária)
         val compatibleDpis = pkg.splits.filter {
             it.category == SplitCategory.DPI && it.isCompatible
         }
         val universalDpis = compatibleDpis.filter { it.value == "nodpi" || it.value == "anydpi" }
-        val specificDpi = compatibleDpis.firstOrNull { it.value != "nodpi" && it.value != "anydpi" }
+        val bestSpecificDpiValue = compatibleDpis.firstOrNull {
+            it.value != "nodpi" && it.value != "anydpi"
+        }?.value
         chosen += universalDpis
-        if (specificDpi != null) {
-            chosen += specificDpi
+        if (bestSpecificDpiValue != null) {
+            chosen += compatibleDpis.filter { it.value == bestSpecificDpiValue }
         }
 
         // 4. Idiomas compatíveis
@@ -410,7 +412,8 @@ object XapkInstaller {
     // Cópia best-effort de arquivos .obb
     // ------------------------------------------------------------------
 
-    private fun copyObbsBestEffort(
+    private suspend fun copyObbsBestEffort(
+        context: Context,
         archiveFile: File,
         pkg: InspectedPackage,
     ): Pair<Int, String?> {
@@ -420,33 +423,81 @@ object XapkInstaller {
         }
 
         val externalRoot = Environment.getExternalStorageDirectory() ?: File("/storage/emulated/0")
-        val targetObbDir = File(externalRoot, "Android/obb/$packageName")
+        val canonicalRoot = externalRoot.canonicalFile
         var copiedCount = 0
+        var lastRestricted = false
+        val safBackend = findObbSafBackend(context)
 
         return try {
-            if (!targetObbDir.isDirectory && !targetObbDir.mkdirs()) {
-                return 0 to friendlyObbRestrictionMessage(packageName)
-            }
-
             ZipFile(archiveFile).use { zip ->
                 for (obb in pkg.obbs) {
                     val header = zip.fileHeaders.firstOrNull { header ->
                         !header.isDirectory && header.fileName.replace('\\', '/') == obb.entryPath
                     } ?: continue
 
-                    val obbFileName = obb.entryPath.substringAfterLast('/')
-                    val destFile = safeResolveChild(targetObbDir, obbFileName)
-                    destFile.parentFile?.mkdirs()
+                    val relPath = normalizeObbRelativePath(obb, packageName) ?: continue
+                    val destFile = safeResolveRelative(canonicalRoot, relPath)
 
-                    zip.getInputStream(header).use { input ->
-                        destFile.outputStream().use { output ->
-                            input.copyTo(output, COPY_BUFFER_SIZE)
+                    val directOk = runCatching {
+                        val parent = destFile.parentFile
+                        if (parent != null && !parent.isDirectory && !parent.mkdirs()) return@runCatching false
+                        zip.getInputStream(header).use { input ->
+                            destFile.outputStream().use { output ->
+                                input.copyTo(output, COPY_BUFFER_SIZE)
+                            }
                         }
+                        true
+                    }.getOrDefault(false)
+
+                    val privOk = if (!directOk) {
+                        val provider = PrivilegedShellRouter.bestAvailable()
+                        if (provider != null) {
+                            runCatching {
+                                val parentPath = destFile.parentFile?.absolutePath
+                                    ?: "$canonicalRoot/Android/obb/$packageName"
+                                provider.exec("mkdir -p -- ${shq(parentPath)}")
+                                val out = provider.openOutputStream(destFile.absolutePath, append = false)
+                                    ?: return@runCatching false
+                                zip.getInputStream(header).use { input ->
+                                    out.use { output -> input.copyTo(output, COPY_BUFFER_SIZE) }
+                                }
+                                true
+                            }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
                     }
-                    copiedCount++
+
+                    val safOk = if (!directOk && !privOk && safBackend != null) {
+                        val (backend, basePrefix) = safBackend
+                        runCatching {
+                            val safRel = relPath.removePrefix(basePrefix).trimStart('/')
+                            val safParent = safRel.substringBeforeLast('/', "")
+                            if (safParent.isNotEmpty()) backend.mkdir(safParent)
+                            val out = backend.openOutputStream(safRel, append = false) ?: return@runCatching false
+                            zip.getInputStream(header).use { input ->
+                                out.use { output -> input.copyTo(output, COPY_BUFFER_SIZE) }
+                            }
+                            true
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+
+                    if (directOk || privOk || safOk) {
+                        copiedCount++
+                    } else {
+                        lastRestricted = true
+                    }
                 }
             }
-            copiedCount to null
+            if (lastRestricted && copiedCount < pkg.obbs.size) {
+                copiedCount to friendlyObbRestrictionMessage(packageName)
+            } else {
+                copiedCount to null
+            }
         } catch (_: SecurityException) {
             copiedCount to friendlyObbRestrictionMessage(packageName)
         } catch (_: IOException) {
@@ -456,21 +507,51 @@ object XapkInstaller {
                 "Aviso ao copiar dados OBB para Android/obb/$packageName: " +
                     (e.message ?: "acesso restrito pelo sistema.")
                 )
+        } finally {
+            runCatching { safBackend?.first?.close() }
         }
     }
 
-    private fun safeResolveChild(parentDir: File, fileName: String): File {
-        val canonicalParent = parentDir.canonicalFile
-        val target = File(canonicalParent, fileName).canonicalFile
-        val prefix = canonicalParent.path + File.separator
+    private fun normalizeObbRelativePath(obb: ObbInfo, packageName: String): String? {
+        val raw = obb.targetRelativePath.replace('\\', '/').trimStart('/')
+        val candidate = if (raw.isNotBlank()) raw else "Android/obb/$packageName/${obb.entryPath.substringAfterLast('/')}"
+        val parts = candidate.split('/').filter { it.isNotEmpty() && it != "." }
+        if (parts.isEmpty() || parts.any { it == ".." }) return null
+        return parts.joinToString("/")
+    }
+
+    private fun safeResolveRelative(rootDir: File, relativePath: String): File {
+        val canonicalRoot = rootDir.canonicalFile
+        val target = File(canonicalRoot, relativePath).canonicalFile
+        val prefix = canonicalRoot.path + File.separator
         if (!target.path.startsWith(prefix)) {
-            throw IOException("Nome de OBB inválido (Zip Slip): $fileName")
+            throw IOException("Caminho de OBB inválido (Zip Slip): $relativePath")
         }
         return target
     }
 
+    private fun findObbSafBackend(context: Context): Pair<SafFileBackend, String>? {
+        val folders = SettingsRepository.settings.value.safFolders
+        for (folder in folders) {
+            val decoded = Uri.decode(folder.uri)
+            val tail = decoded.substringAfterLast(':')
+            val prefix = when {
+                tail.equals("Android/obb", ignoreCase = true) || tail.endsWith("/Android/obb", ignoreCase = true) ->
+                    "Android/obb/"
+                tail.equals("Android", ignoreCase = true) || tail.endsWith("/Android", ignoreCase = true) ->
+                    "Android/"
+                else -> continue
+            }
+            val uri = runCatching { Uri.parse(folder.uri) }.getOrNull() ?: continue
+            val doc = runCatching { DocumentFile.fromTreeUri(context, uri) }.getOrNull()
+            if (doc != null && doc.canWrite()) {
+                return SafFileBackend(context, uri, folder.label) to prefix
+            }
+        }
+        return null
+    }
+
     private fun friendlyObbRestrictionMessage(packageName: String): String =
         "O Android restringiu a escrita direta em Android/obb/$packageName. " +
-            "O aplicativo será instalado normalmente; caso falte conteúdo adicional, " +
-            "conceda acesso via SAF ou Shizuku para copiar os arquivos .obb."
+            "O aplicativo será instalado normalmente; ative Shizuku, ADB Direto, Root ou conecte Android/obb via SAF para copiar os arquivos .obb."
 }

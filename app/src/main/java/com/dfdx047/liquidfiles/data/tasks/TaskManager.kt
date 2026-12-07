@@ -26,6 +26,7 @@ enum class TaskKind(val label: String) {
     INSTALL("Instalando"),
     BACKUP("Backup de APK"),
     UNINSTALL("Desinstalando"),
+    CLEAR_CACHE("Limpando cache"),
 }
 
 enum class LegacyTaskStatus { QUEUED, RUNNING, DONE, ERROR, CANCELLED }

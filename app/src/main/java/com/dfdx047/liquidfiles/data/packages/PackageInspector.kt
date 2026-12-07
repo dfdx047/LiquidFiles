@@ -698,18 +698,20 @@ object PackageInspector {
     }
 
     private fun detectLanguage(raw: String): String? {
-        val stripped = raw
-            .removePrefix("split_config.")
-            .removePrefix("config.")
-            .removePrefix("base-")
-            .trim()
-        if (stripped.isBlank()) return null
+        val lower = raw.trim().lowercase()
+        val langPart = when {
+            lower.startsWith("split_config.") -> lower.removePrefix("split_config.")
+            lower.startsWith("config.") -> lower.removePrefix("config.")
+            lower.startsWith("base-") -> lower.removePrefix("base-")
+            ".config." in lower -> lower.substringAfterLast(".config.")
+            else -> return null
+        }.trim()
+        if (langPart.isBlank()) return null
 
-        val lower = stripped.lowercase()
         val isoLanguages = Locale.getISOLanguages().toSet()
 
         // Padrões como pt_br, pt-rBR, zh_cn, zh-rTW
-        val regionalMatch = Regex("^([a-z]{2})[-_]r?([a-z]{2})$").matchEntire(lower)
+        val regionalMatch = Regex("^([a-z]{2})[-_]r?([a-z]{2})$").matchEntire(langPart)
         if (regionalMatch != null) {
             val lang = regionalMatch.groupValues[1]
             val region = regionalMatch.groupValues[2].uppercase(Locale.ROOT)
@@ -718,12 +720,11 @@ object PackageInspector {
             }
         }
 
-        // Token simples (ex: config.pt.apk -> pt) ou sufixo após '.' (ex: feature.pt -> pt)
-        val lastToken = lower.substringAfterLast('.')
-        if ((lastToken.length == 2 || lastToken.length == 3) &&
-            (lastToken in isoLanguages || lastToken in EXTRA_VALID_LANGS)
+        // Token explícito após prefixo config (ex: config.pt.apk -> pt, feature.config.pt -> pt)
+        if ((langPart.length == 2 || langPart.length == 3) &&
+            (langPart in isoLanguages || langPart in EXTRA_VALID_LANGS)
         ) {
-            return lastToken
+            return langPart
         }
 
         return null
