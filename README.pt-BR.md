@@ -50,8 +50,9 @@ Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem con
 - **Metadados na lista**: opções para exibir contagem de itens das pastas, data das pastas e data de criação dos arquivos.
 
 ### Armazenamento & Backends de Acesso
-- **Armazenamento local**: acesso direto ao sistema de arquivos (`MANAGE_EXTERNAL_STORAGE` no Android 11+).
+- **Armazenamento local**: acesso direto ao sistema de arquivos (`MANAGE_EXTERNAL_STORAGE` no Android 11+) e detecção de cartão SD e USB OTG.
 - **SAF & Pastas de Apps**: monte árvores do Storage Access Framework e conecte pastas persistentes de outros apps (como Termux e emuladores) com navegação em aba e cópia/movimento cross-backend.
+- **Rede Local (SMB / FTP / FTPS & Servidor FTP Wi-Fi)**: conecte a compartilhamentos Windows/macOS/Linux (SMB2/SMB3) e servidores FTP/FTPS com cópia/movimento cross-backend, descubra dispositivos via scanner LAN `/24` ou compartilhe o aparelho no Wi-Fi pelo servidor FTP embutido.
 - **ADB Universal (Shizuku / Sui & ADB Direto Embutido)**: acesso a `/Android/data` e `/Android/obb` via UserService AIDL do Shizuku/Sui OU via cliente ADB TCP/TLS embutido (descoberta mDNS e pareamento Depuração Sem Fio TLS 1.3 + SPAKE2, além de `adb tcpip 5555`, LADB, Brevent ou Termux ADB sem depender de apps externos).
 - **Root**: shell root persistente (`su --mount-master` com fallback), editor de permissões `chmod`/`chown`, resolução de symlinks e remontagem R/W de partições.
 
@@ -78,8 +79,8 @@ Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem con
 - **Visualizador de imagens em tela cheia**: fundo preto puro, deslize entre imagens da pasta (`HorizontalPager`), pinch-to-zoom (1x–5x), pan, duplo toque (1x / 2,5x), toque simples para ocultar/exibir barras `liquidGlass` e compartilhamento cross-backend.
 - **Editor de Texto e Código**: editor monoespaçado para `.txt`, `.md`, `.xml`, `.json`, `.yaml`, `.yml`, `.toml`, `.csv`, `.ini`, `.cfg`, `.conf`, `.prop`, `.sh`, `.log`, `.kt`, `.java`, `.py`, `.html`, `.css`, `.js` via Local, SAF, Root e Shizuku; proteção > 2 MB em modo Somente Leitura (512 KB iniciais), quebra de linha, busca com contagem de ocorrências, numeração de linhas, ajuste de fonte, preview Markdown, confirmação ao sair com alterações não salvas e barra de status UTF-8.
 
-### Gerenciador de Apps Instalados
-- Listagem de apps de usuário e sistema com busca/filtros, backup em lote `.apk`/`.apks` em `LiquidFiles/Backups/`, desinstalação, limpeza de cache (Root/Shizuku) e atalho de informações do app.
+### Central de Biblioteca & Gerenciador de Apps
+- Central unificada em vidro líquido com abas para **Apps**, **Imagens**, **Vídeos** e **Documentos** via `MediaStore`, modos Lista e Grade, Modo Compacto, Nível de Detalhes (`Mínimo` / `Padrão` / `Completo`), busca/ordenação, backup em lote `.apk`/`.apks` em `LiquidFiles/Backups/`, desinstalação, limpeza de cache (Root/Shizuku), compartilhamento, Lixeira, propriedades SHA-256 e atalho para abrir a pasta do arquivo.
 
 ## Modos de Acesso
 
@@ -135,6 +136,8 @@ keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 20
 - **Zip4j** (`net.lingala.zip4j:zip4j`) por Srikanth Reddy Lingala — suporte a ZIP/ZIP64 e criptografia AES-256.
 - **Apache Commons Compress** (`org.apache.commons:commons-compress`) — codecs e contêineres 7z, TAR, GZ, BZ2, XZ e LZ4 frame.
 - **XZ for Java** (`org.tukaani:xz`) por Tukaani Project — compressão e descompressão LZMA2/XZ.
+- **SMBJ** (`com.hierynomus:smbj`) — cliente SMB2/SMB3 para compartilhamentos em rede local.
+- **Apache Commons Net** (`commons-net:commons-net`) — suporte aos protocolos clientes FTP e FTPS.
 - **Coil 3** (`io.coil-kt.coil3:coil-compose`) — carregamento assíncrono de imagens e miniaturas.
 - **Jetpack Compose**, **Material 3**, **AndroidX DocumentFile**, **AndroidX DataStore** e **Kotlin / kotlinx.serialization**.
 

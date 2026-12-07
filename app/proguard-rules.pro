@@ -66,3 +66,17 @@
 
 # ---------- Coil 3 ----------
 -dontwarn coil3.**
+
+# ---------- Rede Local (SMBJ / Apache Commons Net / BouncyCastle) ----------
+-keep class com.dfdx047.liquidfiles.data.network.** { *; }
+-keep class com.hierynomus.** { *; }
+-dontwarn com.hierynomus.**
+-keep class net.engio.mbassy.** { *; }
+-dontwarn net.engio.mbassy.**
+-keep class org.apache.commons.net.** { *; }
+-dontwarn org.apache.commons.net.**
+-keep class org.bouncycastle.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn org.slf4j.**
+-dontwarn javax.naming.**
+-dontwarn javax.security.**

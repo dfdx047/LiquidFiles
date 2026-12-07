@@ -50,8 +50,9 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 - **List metadata**: optional folder item count, folder date, and file creation date.
 
 ### Storage & Access Backends
-- **Local storage**: direct filesystem access (`MANAGE_EXTERNAL_STORAGE` on Android 11+).
+- **Local storage**: direct filesystem access (`MANAGE_EXTERNAL_STORAGE` on Android 11+) plus SD Card and USB OTG detection.
 - **SAF & App Folders**: mount any Storage Access Framework tree and persist app folders (such as Termux or emulator directories) for direct tab navigation and cross-backend copy/move.
+- **Local Network (SMB / FTP / FTPS & Wi-Fi FTP Server)**: connect to Windows/macOS/Linux shares (SMB2/SMB3) and FTP/FTPS servers with cross-backend copy/move, discover devices via the async `/24` LAN scanner, or share your phone over Wi-Fi using the built-in FTP foreground server.
 - **Universal ADB (Shizuku / Sui & Built-in Direct ADB)**: access `/Android/data` and `/Android/obb` via Shizuku/Sui AIDL UserService OR the built-in ADB TCP/TLS client (mDNS Wireless Debugging pairing with TLS 1.3 + SPAKE2, plus `adb tcpip 5555`, LADB, Brevent, or Termux ADB without external apps).
 - **Root**: persistent root shell (`su --mount-master` with fallback), `chmod`/`chown` permissions editor, symlink resolution, and R/W partition remount.
 
@@ -78,8 +79,8 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 - **Full-screen image viewer**: pure-black overlay with `HorizontalPager` swiping across all images in the folder, pinch-to-zoom (1x–5x), pan, double-tap zoom (1x / 2.5x), single-tap auto-hiding `liquidGlass` bars, and cross-backend sharing.
 - **Text & Code editor**: monospace editor for `.txt`, `.md`, `.xml`, `.json`, `.yaml`, `.yml`, `.toml`, `.csv`, `.ini`, `.cfg`, `.conf`, `.prop`, `.sh`, `.log`, `.kt`, `.java`, `.py`, `.html`, `.css`, `.js` over Local, SAF, Root, and Shizuku; includes >2 MB read-only protection (512 KB preview), word wrap, live search with match navigation, line numbers, font size controls, Markdown preview, unsaved-changes confirmation, and UTF-8 status bar.
 
-### Installed Apps Manager
-- Browse user and system apps with search/filters, batch `.apk`/`.apks` backup to `LiquidFiles/Backups/`, uninstall, cache clear (Root/Shizuku), and system info shortcut.
+### Library Hub & Installed Apps Manager
+- Unified library hub with Liquid Glass tabs for **Apps**, **Images**, **Videos**, and **Documents** via `MediaStore`, List/Grid view, Compact Mode, Detail Level (`Minimal` / `Standard` / `Full`), search/sorting, batch `.apk`/`.apks` backup, silent uninstall, cache clear, Share, Trash delete, SHA-256 Properties, and "Open file folder".
 
 ## Access Modes
 
@@ -135,6 +136,8 @@ keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 20
 - **Zip4j** (`net.lingala.zip4j:zip4j`) by Srikanth Reddy Lingala — ZIP/ZIP64 and AES-256 archive handling.
 - **Apache Commons Compress** (`org.apache.commons:commons-compress`) — 7z, TAR, GZ, BZ2, XZ, and LZ4 frame codecs.
 - **XZ for Java** (`org.tukaani:xz`) by Tukaani Project — LZMA2/XZ compression and decompression.
+- **SMBJ** (`com.hierynomus:smbj`) — SMB2/SMB3 protocol client.
+- **Apache Commons Net** (`commons-net:commons-net`) — FTP and FTPS client protocol support.
 - **Coil 3** (`io.coil-kt.coil3:coil-compose`) — asynchronous image loading and thumbnails.
 - **Jetpack Compose**, **Material 3**, **AndroidX DocumentFile**, **AndroidX DataStore**, and **Kotlin / kotlinx.serialization**.
 
