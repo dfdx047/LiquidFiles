@@ -14,6 +14,7 @@ import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.backend.shq
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -171,14 +172,20 @@ object XapkInstaller {
 
         val sourceFile = File(archivePath).absoluteFile
         if (!sourceFile.isFile) {
-            return@withContext InstallOutcome.Failed("Arquivo não encontrado: $archivePath")
+            return@withContext InstallOutcome.Failed(
+                tr("Arquivo não encontrado: $archivePath", "File not found: $archivePath", "Archivo no encontrado: $archivePath"),
+            )
         }
 
         val pkg = try {
             inspected ?: PackageInspector.inspect(context, sourceFile.absolutePath)
         } catch (e: Exception) {
             return@withContext InstallOutcome.Failed(
-                message = e.message ?: "Falha ao inspecionar o pacote antes da instalação.",
+                message = e.message ?: tr(
+                    "Falha ao inspecionar o pacote antes da instalação.",
+                    "Failed to inspect package before installation.",
+                    "Error al inspeccionar el paquete antes de instalar.",
+                ),
                 cause = e,
             )
         }
@@ -193,7 +200,11 @@ object XapkInstaller {
         val splitsToInstall = selectSplitsToInstall(pkg, selectedSplitFileNames)
         if (splitsToInstall.isEmpty()) {
             return@withContext InstallOutcome.Failed(
-                "Nenhum APK compatível foi selecionado para instalação."
+                tr(
+                    "Nenhum APK compatível foi selecionado para instalação.",
+                    "No compatible APK was selected for installation.",
+                    "No se seleccionó ningún APK compatible para instalar.",
+                ),
             )
         }
 
@@ -270,7 +281,11 @@ object XapkInstaller {
                 runCatching { packageInstaller.abandonSession(sessionId) }
             }
             InstallOutcome.Failed(
-                message = e.message ?: "Falha ao preparar a instalação do pacote.",
+                message = e.message ?: tr(
+                    "Falha ao preparar a instalação do pacote.",
+                    "Failed to prepare package installation.",
+                    "Error al preparar la instalación del paquete.",
+                ),
                 cause = e,
             )
         } finally {
@@ -376,7 +391,13 @@ object XapkInstaller {
             splits.forEachIndexed { index, split ->
                 val header = zip.fileHeaders.firstOrNull { header ->
                     !header.isDirectory && header.fileName.replace('\\', '/') == split.entryPath
-                } ?: throw IOException("Split não encontrado no pacote: ${split.entryPath}")
+                } ?: throw IOException(
+                    tr(
+                        "Split não encontrado no pacote: ${split.entryPath}",
+                        "Split not found in package: ${split.entryPath}",
+                        "Split no encontrado en el paquete: ${split.entryPath}",
+                    ),
+                )
 
                 var sessionName = sanitizeSplitSessionName(split.fileName, index)
                 while (!usedSessionNames.add(sessionName)) {
@@ -419,7 +440,11 @@ object XapkInstaller {
     ): Pair<Int, String?> {
         val packageName = pkg.packageName.trim()
         if (packageName.isBlank()) {
-            return 0 to "Arquivos OBB não puderam ser copiados porque o nome do pacote não foi identificado."
+            return 0 to tr(
+                "Arquivos OBB não puderam ser copiados porque o nome do pacote não foi identificado.",
+                "OBB files could not be copied because the package name could not be identified.",
+                "No se pudieron copiar los archivos OBB porque no se identificó el nombre del paquete.",
+            )
         }
 
         val externalRoot = Environment.getExternalStorageDirectory() ?: File("/storage/emulated/0")
@@ -504,8 +529,11 @@ object XapkInstaller {
             copiedCount to friendlyObbRestrictionMessage(packageName)
         } catch (e: Exception) {
             copiedCount to (
-                "Aviso ao copiar dados OBB para Android/obb/$packageName: " +
-                    (e.message ?: "acesso restrito pelo sistema.")
+                tr(
+                    "Aviso ao copiar dados OBB para Android/obb/$packageName: ",
+                    "Warning copying OBB data to Android/obb/$packageName: ",
+                    "Aviso al copiar datos OBB a Android/obb/$packageName: ",
+                ) + (e.message ?: tr("acesso restrito pelo sistema.", "access restricted by system.", "acceso restringido por el sistema."))
                 )
         } finally {
             runCatching { safBackend?.first?.close() }
@@ -525,7 +553,13 @@ object XapkInstaller {
         val target = File(canonicalRoot, relativePath).canonicalFile
         val prefix = canonicalRoot.path + File.separator
         if (!target.path.startsWith(prefix)) {
-            throw IOException("Caminho de OBB inválido (Zip Slip): $relativePath")
+            throw IOException(
+                tr(
+                    "Caminho de OBB inválido (Zip Slip): $relativePath",
+                    "Invalid OBB path (Zip Slip): $relativePath",
+                    "Ruta OBB inválida (Zip Slip): $relativePath",
+                ),
+            )
         }
         return target
     }
@@ -551,9 +585,11 @@ object XapkInstaller {
         return null
     }
 
-    private fun friendlyObbRestrictionMessage(packageName: String): String =
-        "O Android restringiu a escrita direta em Android/obb/$packageName. " +
-            "O aplicativo será instalado normalmente; ative Shizuku, ADB Direto, Root ou conecte Android/obb via SAF para copiar os arquivos .obb."
+    private fun friendlyObbRestrictionMessage(packageName: String): String = tr(
+        "O Android restringiu a escrita direta em Android/obb/$packageName. O aplicativo será instalado normalmente; ative Shizuku, ADB Direto, Root ou conecte Android/obb via SAF para copiar os arquivos .obb.",
+        "Android restricted direct writing to Android/obb/$packageName. The app will install normally; enable Shizuku, Direct ADB, Root, or connect Android/obb via SAF to copy the .obb files.",
+        "Android restringió la escritura directa en Android/obb/$packageName. La app se instalará con normalidad; activa Shizuku, ADB Directo, Root o conecta Android/obb vía SAF para copiar los archivos .obb.",
+    )
 
     // ------------------------------------------------------------------
     // Desinstalação e limpeza de cache silenciosas (Root / Shizuku / ADB)

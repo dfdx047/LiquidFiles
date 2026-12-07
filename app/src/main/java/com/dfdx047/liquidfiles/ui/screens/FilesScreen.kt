@@ -184,6 +184,9 @@ import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.dialogs.PackageInspectorSheet
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
+import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
@@ -438,10 +441,16 @@ fun FilesScreen(
                         .padding(horizontal = 14.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    GlassChip(text = "Selecionar tudo", onClick = { viewModel.selectAllFiles() })
-                    GlassChip(text = "Inverter seleção", onClick = { viewModel.invertSelection() })
                     GlassChip(
-                        text = "Selecionar intervalo",
+                        text = s("Selecionar tudo", "Select all", "Seleccionar todo"),
+                        onClick = { viewModel.selectAllFiles() },
+                    )
+                    GlassChip(
+                        text = s("Inverter seleção", "Invert selection", "Invertir selección"),
+                        onClick = { viewModel.invertSelection() },
+                    )
+                    GlassChip(
+                        text = s("Selecionar intervalo", "Select range", "Seleccionar rango"),
                         onClick = { viewModel.selectRange() },
                         enabled = (tab.selectedPaths.size >= 2),
                     )
@@ -647,7 +656,11 @@ fun FilesScreen(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = "${tab?.selectedPaths?.size ?: 0} selecionado(s)",
+                        text = s(
+                            "${tab?.selectedPaths?.size ?: 0} selecionado(s)",
+                            "${tab?.selectedPaths?.size ?: 0} selected",
+                            "${tab?.selectedPaths?.size ?: 0} seleccionado(s)",
+                        ),
                         color = MaterialTheme.colorScheme.primary,
                         style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 6.dp),
@@ -659,25 +672,25 @@ fun FilesScreen(
                     ) {
                         GlassIconButton(
                             icon = Icons.Rounded.ContentCopy,
-                            contentDescription = "Copiar",
+                            contentDescription = s("Copiar", "Copy", "Copiar"),
                             onClick = { viewModel.beginTransfer(move = false) },
                             size = 40.dp,
                         )
                         GlassIconButton(
                             icon = Icons.Rounded.DriveFileMove,
-                            contentDescription = "Mover",
+                            contentDescription = s("Mover", "Move", "Mover"),
                             onClick = { viewModel.beginTransfer(move = true) },
                             size = 40.dp,
                         )
                         GlassIconButton(
                             icon = Icons.Rounded.FolderZip,
-                            contentDescription = "Compactar",
+                            contentDescription = s("Compactar", "Compress", "Comprimir"),
                             onClick = { compressDialogOpen = true },
                             size = 40.dp,
                         )
                         if (selectedEntries.any { isApkOrObb(it) }) {
                             GlassChip(
-                                text = "Empacotar como XAPK",
+                                text = s("Empacotar como XAPK", "Pack as XAPK", "Empaquetar como XAPK"),
                                 icon = Icons.Rounded.Archive,
                                 onClick = {
                                     viewModel.packAsXapk(selectedEntries)
@@ -688,7 +701,7 @@ fun FilesScreen(
                         if (selectedEntries.any { isPackageName(it.name) }) {
                             GlassIconButton(
                                 icon = Icons.Rounded.Android,
-                                contentDescription = "Instalar selecionados",
+                                contentDescription = s("Instalar selecionados", "Install selected", "Instalar seleccionados"),
                                 onClick = {
                                     val firstPkg = selectedEntries.firstOrNull { isPackageName(it.name) }
                                     viewModel.clearSelection()
@@ -701,13 +714,13 @@ fun FilesScreen(
                         if (selectedEntries.size == 1) {
                             GlassIconButton(
                                 icon = Icons.Rounded.Edit,
-                                contentDescription = "Renomear",
+                                contentDescription = s("Renomear", "Rename", "Renombrar"),
                                 onClick = { dialog = FilesDialog.Rename(selectedEntries.first()) },
                                 size = 40.dp,
                             )
                             GlassIconButton(
                                 icon = Icons.Rounded.Info,
-                                contentDescription = "Detalhes",
+                                contentDescription = s("Detalhes", "Details", "Detalles"),
                                 onClick = {
                                     dialog = FilesDialog.Details(selectedEntries.first(), supportsMetadata)
                                 },
@@ -716,14 +729,14 @@ fun FilesScreen(
                         }
                         GlassIconButton(
                             icon = Icons.Rounded.Delete,
-                            contentDescription = "Excluir",
+                            contentDescription = s("Excluir", "Delete", "Eliminar"),
                             onClick = { dialog = FilesDialog.Delete(selectedEntries) },
                             size = 40.dp,
                             tint = Color(0xFFFF8A96),
                         )
                         GlassIconButton(
                             icon = Icons.Rounded.Close,
-                            contentDescription = "Fechar seleção",
+                            contentDescription = s("Fechar seleção", "Close selection", "Cerrar selección"),
                             onClick = { viewModel.clearSelection() },
                             size = 40.dp,
                         )
@@ -768,8 +781,12 @@ fun FilesScreen(
     archivePasswordTarget?.let { path ->
         GlassDialog(
             onDismiss = { archivePasswordTarget = null },
-            title = "Arquivo protegido por senha",
-            confirmText = "Abrir",
+            title = s(
+                "Arquivo protegido por senha",
+                "Password-protected archive",
+                "Archivo protegido con contraseña",
+            ),
+            confirmText = s("Abrir", "Open", "Abrir"),
             confirmEnabled = archivePasswordDraft.isNotBlank(),
             onConfirm = {
                 val pwd = archivePasswordDraft
@@ -780,7 +797,7 @@ fun FilesScreen(
             GlassTextField(
                 value = archivePasswordDraft,
                 onValueChange = { archivePasswordDraft = it },
-                placeholder = "Digite a senha",
+                placeholder = s("Digite a senha", "Enter password", "Ingresa la contraseña"),
                 onImeDone = {
                     if (archivePasswordDraft.isNotBlank()) {
                         val pwd = archivePasswordDraft
@@ -960,7 +977,7 @@ private fun TopBar(
     ) {
         GlassIconButton(
             icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = "Voltar",
+            contentDescription = s("Voltar", "Back", "Volver"),
             onClick = onBack,
             enabled = tab?.canGoBack == true,
             size = btnSize,
@@ -1035,7 +1052,7 @@ private fun TopBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Task,
-                    contentDescription = "Tarefas em segundo plano",
+                    contentDescription = s("Tarefas em segundo plano", "Background tasks", "Tareas en segundo plano"),
                     tint = if (hasTaskErrors) Color(0xFFFF8A96) else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(15.dp),
                 )
@@ -1053,7 +1070,7 @@ private fun TopBar(
         Box {
             GlassIconButton(
                 icon = Icons.Rounded.MoreVert,
-                contentDescription = "Mais opções",
+                contentDescription = s("Mais opções", "More options", "Más opciones"),
                 onClick = { overflowOpen = true },
                 size = btnSize,
             )
@@ -1063,7 +1080,7 @@ private fun TopBar(
                 modifier = Modifier.background(palette.surface.copy(alpha = 0.98f)),
             ) {
                 DropdownMenuItem(
-                    text = { Text("Buscar nesta pasta", color = TextPrimary) },
+                    text = { Text(s("Buscar nesta pasta", "Search this folder", "Buscar en esta carpeta"), color = TextPrimary) },
                     leadingIcon = { Icon(Icons.Rounded.Search, null, tint = palette.accent) },
                     onClick = {
                         overflowOpen = false
@@ -1071,7 +1088,7 @@ private fun TopBar(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Armazenamentos & Modos", color = TextPrimary) },
+                    text = { Text(s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos"), color = TextPrimary) },
                     leadingIcon = { Icon(Icons.Rounded.Layers, null, tint = palette.accent) },
                     onClick = {
                         overflowOpen = false
@@ -1079,7 +1096,7 @@ private fun TopBar(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Tarefas", color = TextPrimary) },
+                    text = { Text(s("Tarefas", "Tasks", "Tareas"), color = TextPrimary) },
                     leadingIcon = { Icon(Icons.Rounded.Task, null, tint = palette.accent) },
                     onClick = {
                         overflowOpen = false
@@ -1087,7 +1104,7 @@ private fun TopBar(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Configurações", color = TextPrimary) },
+                    text = { Text(s("Configurações", "Settings", "Ajustes"), color = TextPrimary) },
                     leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = palette.accent) },
                     onClick = {
                         overflowOpen = false
@@ -1139,7 +1156,7 @@ private fun DualPanelSurface(
             )
             if (active) {
                 Text(
-                    text = "ATIVO",
+                    text = s("ATIVO", "ACTIVE", "ACTIVO"),
                     color = palette.accent,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -1192,22 +1209,28 @@ private fun ClipboardActionBar(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = "$count ${if (count == 1) "item" else "itens"} — " +
-                        if (clipboard.isMove) "mover" else "copiar",
+                    text = s(
+                        "$count ${if (count == 1) "item" else "itens"} — " +
+                            if (clipboard.isMove) "mover" else "copiar",
+                        "$count ${if (count == 1) "item" else "items"} — " +
+                            if (clipboard.isMove) "move" else "copy",
+                        "$count ${if (count == 1) "elemento" else "elementos"} — " +
+                            if (clipboard.isMove) "mover" else "copiar",
+                    ),
                     color = TextSecondary,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                 )
                 Spacer(Modifier.width(4.dp))
                 GlassButton(
-                    text = "Colar aqui",
+                    text = s("Colar aqui", "Paste here", "Pegar aquí"),
                     onClick = onPaste,
                     icon = Icons.Rounded.ContentPaste,
                     fill = true,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
                 GlassButton(
-                    text = "Cancelar",
+                    text = s("Cancelar", "Cancel", "Cancelar"),
                     onClick = onCancel,
                 )
             }
@@ -1269,7 +1292,7 @@ private fun BoxScope.FloatingMenu(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Ações",
+                        text = s("Ações", "Actions", "Acciones"),
                         color = TextPrimary,
                         style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                     )
@@ -1285,7 +1308,7 @@ private fun BoxScope.FloatingMenu(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.NoteAdd,
-                        contentDescription = "Novo arquivo",
+                        contentDescription = s("Novo arquivo", "New file", "Nuevo archivo"),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -1304,31 +1327,31 @@ private fun BoxScope.FloatingMenu(
             ) {
                 GlassIconButton(
                     icon = Icons.Rounded.CreateNewFolder,
-                    contentDescription = "Nova pasta",
+                    contentDescription = s("Nova pasta", "New folder", "Nueva carpeta"),
                     onClick = onNewFolder,
                     size = 40.dp,
                 )
                 GlassIconButton(
                     icon = Icons.Rounded.NoteAdd,
-                    contentDescription = "Novo arquivo",
+                    contentDescription = s("Novo arquivo", "New file", "Nuevo archivo"),
                     onClick = onNewFile,
                     size = 40.dp,
                 )
                 GlassIconButton(
                     icon = Icons.Rounded.Layers,
-                    contentDescription = "Armazenamentos & Modos",
+                    contentDescription = s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos"),
                     onClick = onOpenSheet,
                     size = 40.dp,
                 )
                 GlassIconButton(
                     icon = Icons.Rounded.Android,
-                    contentDescription = "Apps Instalados",
+                    contentDescription = s("Apps Instalados", "Installed Apps", "Apps instaladas"),
                     onClick = onOpenApps,
                     size = 40.dp,
                 )
                 GlassIconButton(
                     icon = Icons.Rounded.Settings,
-                    contentDescription = "Configurações",
+                    contentDescription = s("Configurações", "Settings", "Ajustes"),
                     onClick = onOpenSettings,
                     size = 40.dp,
                 )
@@ -1368,23 +1391,23 @@ private fun FabCircular(
             exit = fadeOut() + slideOutVertically { it },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FabMiniButton(Icons.Rounded.CreateNewFolder, "Nova pasta") {
+                FabMiniButton(Icons.Rounded.CreateNewFolder, s("Nova pasta", "New folder", "Nueva carpeta")) {
                     expanded = false
                     onNewFolder()
                 }
-                FabMiniButton(Icons.Rounded.NoteAdd, "Novo arquivo") {
+                FabMiniButton(Icons.Rounded.NoteAdd, s("Novo arquivo", "New file", "Nuevo archivo")) {
                     expanded = false
                     onNewFile()
                 }
-                FabMiniButton(Icons.Rounded.Layers, "Armazenamentos & Modos") {
+                FabMiniButton(Icons.Rounded.Layers, s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos")) {
                     expanded = false
                     onOpenSheet()
                 }
-                FabMiniButton(Icons.Rounded.Android, "Apps Instalados") {
+                FabMiniButton(Icons.Rounded.Android, s("Apps Instalados", "Installed Apps", "Apps instaladas")) {
                     expanded = false
                     onOpenApps()
                 }
-                FabMiniButton(Icons.Rounded.Settings, "Configurações") {
+                FabMiniButton(Icons.Rounded.Settings, s("Configurações", "Settings", "Ajustes")) {
                     expanded = false
                     onOpenSettings()
                 }
@@ -1401,7 +1424,11 @@ private fun FabCircular(
         ) {
             Icon(
                 imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Bolt,
-                contentDescription = if (expanded) "Fechar menu" else "Abrir menu de ações",
+                contentDescription = if (expanded) {
+                    s("Fechar menu", "Close menu", "Cerrar menú")
+                } else {
+                    s("Abrir menu de ações", "Open actions menu", "Abrir menú de acciones")
+                },
                 tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(24.dp),
             )
@@ -1469,7 +1496,7 @@ private fun tabLabel(tab: BrowserTabState, safRootName: String?): String {
     val path = tab.currentPath
     if (path == "/") return "Root /"
     val last = path.trimEnd('/').substringAfterLast('/')
-    return last.ifBlank { "Início" }
+    return last.ifBlank { tr("Início", "Home", "Inicio") }
 }
 
 @Composable
@@ -1536,7 +1563,7 @@ private fun TabStrip(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Fechar aba",
+                                contentDescription = s("Fechar aba", "Close tab", "Cerrar pestaña"),
                                 tint = TextSecondary,
                                 modifier = Modifier.size(13.dp),
                             )
@@ -1547,7 +1574,7 @@ private fun TabStrip(
         }
         GlassIconButton(
             icon = Icons.Rounded.Add,
-            contentDescription = "Nova aba",
+            contentDescription = s("Nova aba", "New tab", "Nueva pestaña"),
             onClick = onAdd,
             size = 38.dp,
         )
@@ -1578,7 +1605,7 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Armazenamento interno",
+                    text = s("Armazenamento interno", "Internal storage", "Almacenamiento interno"),
                     color = TextPrimary,
                     style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                 )
@@ -1586,7 +1613,11 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
                 val storage = ui.storage
                 Text(
                     text = if (storage != null) {
-                        "${formatSize(storage.used)} de ${formatSize(storage.total)}"
+                        s(
+                            "${formatSize(storage.used)} de ${formatSize(storage.total)}",
+                            "${formatSize(storage.used)} of ${formatSize(storage.total)}",
+                            "${formatSize(storage.used)} de ${formatSize(storage.total)}",
+                        )
                     } else {
                         "…"
                     },
@@ -1600,7 +1631,11 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
             if (storage != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "${formatSize(storage.available)} livres",
+                    text = s(
+                        "${formatSize(storage.available)} livres",
+                        "${formatSize(storage.available)} free",
+                        "${formatSize(storage.available)} libres",
+                    ),
                     color = TextSecondary.copy(alpha = 0.8f),
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                 )
@@ -1631,28 +1666,32 @@ private fun SearchRow(
         GlassTextField(
             value = tab?.query ?: "",
             onValueChange = onQueryChange,
-            placeholder = "Buscar nesta pasta…",
+            placeholder = s("Buscar nesta pasta…", "Search this folder…", "Buscar en esta carpeta…"),
             focusRequester = focusRequester,
             modifier = Modifier.weight(1f),
         )
         GlassChip(
             text = when (tab?.sortBy) {
-                SortBy.NAME -> "Nome"
-                SortBy.DATE -> "Data"
-                else -> "Tamanho"
+                SortBy.NAME -> s("Nome", "Name", "Nombre")
+                SortBy.DATE -> s("Data", "Date", "Fecha")
+                else -> s("Tamanho", "Size", "Tamaño")
             },
             onClick = onCycleSort,
             icon = Icons.Rounded.Sort,
         )
         GlassIconButton(
             icon = if (tab?.ascending == true) Icons.Rounded.North else Icons.Rounded.South,
-            contentDescription = "Inverter ordem",
+            contentDescription = s("Inverter ordem", "Reverse order", "Invertir orden"),
             onClick = onToggleDirection,
             size = 44.dp,
         )
         GlassIconButton(
             icon = if (tab?.showHidden == true) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-            contentDescription = "Mostrar/ocultar arquivos ocultos",
+            contentDescription = s(
+                "Mostrar/ocultar arquivos ocultos",
+                "Show/hide hidden files",
+                "Mostrar/ocultar archivos ocultos",
+            ),
             onClick = onToggleHidden,
             size = 44.dp,
             tint = if (tab?.showHidden == true) MaterialTheme.colorScheme.primary else TextPrimary,
@@ -1669,14 +1708,15 @@ private fun ShortcutRow(
     currentPath: String,
     onClick: (String) -> Unit,
 ) {
-    val shortcuts = remember {
+    val lang = LocalAppLang.current
+    val shortcuts = remember(lang) {
         fun pub(type: String) = Environment.getExternalStoragePublicDirectory(type).absolutePath
         listOf(
-            Shortcut("Interno", "/storage/emulated/0", Icons.Rounded.PhoneAndroid),
-            Shortcut("Downloads", pub(Environment.DIRECTORY_DOWNLOADS), Icons.Rounded.Download),
-            Shortcut("Documentos", pub(Environment.DIRECTORY_DOCUMENTS), Icons.Rounded.Description),
-            Shortcut("Imagens", pub(Environment.DIRECTORY_PICTURES), Icons.Rounded.Image),
-            Shortcut("Músicas", pub(Environment.DIRECTORY_MUSIC), Icons.Rounded.MusicNote),
+            Shortcut(tr("Interno", "Internal", "Interno", lang), "/storage/emulated/0", Icons.Rounded.PhoneAndroid),
+            Shortcut(tr("Downloads", "Downloads", "Descargas", lang), pub(Environment.DIRECTORY_DOWNLOADS), Icons.Rounded.Download),
+            Shortcut(tr("Documentos", "Documents", "Documentos", lang), pub(Environment.DIRECTORY_DOCUMENTS), Icons.Rounded.Description),
+            Shortcut(tr("Imagens", "Pictures", "Imágenes", lang), pub(Environment.DIRECTORY_PICTURES), Icons.Rounded.Image),
+            Shortcut(tr("Músicas", "Music", "Música", lang), pub(Environment.DIRECTORY_MUSIC), Icons.Rounded.MusicNote),
         )
     }
     LazyRow(
@@ -1750,19 +1790,25 @@ private fun FileList(
                         Text(
                             text = when {
                                 tabError != null -> tabError
-                                query.isNotEmpty() -> "Nenhum resultado para \"$query\""
-                                else -> "Pasta vazia"
+                                query.isNotEmpty() -> s(
+                                    "Nenhum resultado para \"$query\"",
+                                    "No results for \"$query\"",
+                                    "Sin resultados para \"$query\"",
+                                )
+                                else -> s("Pasta vazia", "Empty folder", "Carpeta vacía")
                             },
                             color = if (tabError != null) TextPrimary else TextSecondary,
                             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                         )
                         if (tabError != null &&
-                            tabError.contains("Senha", ignoreCase = true) &&
+                            (tabError.contains("Senha", ignoreCase = true) ||
+                                tabError.contains("Password", ignoreCase = true) ||
+                                tabError.contains("Contraseña", ignoreCase = true)) &&
                             onRequestArchivePassword != null
                         ) {
                             Spacer(Modifier.height(12.dp))
                             GlassButton(
-                                text = "Informar senha",
+                                text = s("Informar senha", "Enter password", "Ingresar contraseña"),
                                 onClick = onRequestArchivePassword,
                                 fill = true,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -2022,7 +2068,7 @@ private fun FileRow(
                 if (entry.isSymlink) {
                     Icon(
                         imageVector = Icons.Rounded.Link,
-                        contentDescription = "Atalho",
+                        contentDescription = s("Atalho", "Symlink", "Enlace simbólico"),
                         tint = TextSecondary,
                         modifier = Modifier
                             .padding(end = 4.dp)
@@ -2040,9 +2086,9 @@ private fun FileRow(
             Text(
                 text = when {
                     entry.isSymlink && entry.symlinkTarget != null -> "→ ${entry.symlinkTarget}"
-                    entry.isDirectory -> "Pasta"
+                    entry.isDirectory -> s("Pasta", "Folder", "Carpeta")
                     entry.size >= 0 -> "${formatSize(entry.size)} · ${formatDate(entry.lastModified)}"
-                    else -> "Arquivo"
+                    else -> s("Arquivo", "File", "Archivo")
                 },
                 color = TextSecondary,
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
@@ -2060,7 +2106,11 @@ private fun FileRow(
         ) {
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "Opções de ${entry.name}",
+                contentDescription = s(
+                    "Opções de ${entry.name}",
+                    "Options for ${entry.name}",
+                    "Opciones de ${entry.name}",
+                ),
                 tint = TextSecondary,
                 modifier = Modifier.size(18.dp),
             )
@@ -2174,7 +2224,8 @@ private fun defaultArchiveName(entries: List<BackendEntry>, currentPath: String)
         val base = entries.first().name.substringBeforeLast('.')
         if (base.isNotBlank()) return base
     }
-    val folder = currentPath.trimEnd('/').substringAfterLast('/').ifBlank { "Arquivo" }
+    val folder = currentPath.trimEnd('/').substringAfterLast('/')
+        .ifBlank { tr("Arquivo", "Archive", "Archivo") }
     val stamp = java.text.SimpleDateFormat("dd-MM_HHmm", java.util.Locale.getDefault())
         .format(java.util.Date())
     return "${folder}_$stamp"

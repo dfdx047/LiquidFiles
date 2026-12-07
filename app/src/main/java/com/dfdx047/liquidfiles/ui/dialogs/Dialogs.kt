@@ -82,6 +82,8 @@ import com.dfdx047.liquidfiles.data.tasks.ConflictResolution
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -97,18 +99,19 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun CreateFolderDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by remember { mutableStateOf("Nova Pasta") }
+    val defaultName = s("Nova Pasta", "New Folder", "Nueva carpeta")
+    var name by remember { mutableStateOf(defaultName) }
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Nova pasta",
-        confirmText = "Criar",
+        title = s("Nova pasta", "New folder", "Nueva carpeta"),
+        confirmText = s("Criar", "Create", "Crear"),
         confirmEnabled = name.isNotBlank(),
         onConfirm = { onCreate(name.trim()) },
     ) {
         GlassTextField(
             value = name,
             onValueChange = { name = it },
-            placeholder = "Nome da pasta",
+            placeholder = s("Nome da pasta", "Folder name", "Nombre de la carpeta"),
             onImeDone = { if (name.isNotBlank()) onCreate(name.trim()) },
         )
     }
@@ -141,8 +144,8 @@ fun CreateFileDialog(
 
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Novo arquivo",
-        confirmText = "Criar",
+        title = s("Novo arquivo", "New file", "Nuevo archivo"),
+        confirmText = s("Criar", "Create", "Crear"),
         confirmEnabled = valid,
         onConfirm = { if (valid) onCreate(finalName, openInEditor) },
     ) {
@@ -150,12 +153,12 @@ fun CreateFileDialog(
             GlassTextField(
                 value = name,
                 onValueChange = { name = it },
-                placeholder = "Nome do arquivo",
+                placeholder = s("Nome do arquivo", "File name", "Nombre del archivo"),
                 onImeDone = { if (valid) onCreate(finalName, openInEditor) },
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Extensões rápidas",
+                text = s("Extensões rápidas", "Quick extensions", "Extensiones rápidas"),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
             )
@@ -176,12 +179,16 @@ fun CreateFileDialog(
             GlassTextField(
                 value = ext,
                 onValueChange = { ext = it },
-                placeholder = "Extensão livre (ex.: yaml)",
+                placeholder = s(
+                    "Extensão livre (ex.: yaml)",
+                    "Custom extension (e.g. yaml)",
+                    "Extensión libre (ej.: yaml)",
+                ),
             )
             if (finalName.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Será criado: $finalName",
+                    text = s("Será criado: $finalName", "Will create: $finalName", "Se creará: $finalName"),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (valid) MaterialTheme.colorScheme.primary else Color(0xFFFF8A96),
                 )
@@ -194,7 +201,11 @@ fun CreateFileDialog(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "Abrir no editor após criar",
+                    text = s(
+                        "Abrir no editor após criar",
+                        "Open in editor after creation",
+                        "Abrir en el editor al crear",
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextPrimary,
                 )
@@ -264,28 +275,48 @@ fun FileActionsSheet(
                 maxLines = 2,
             )
             Text(
-                text = if (entry.isDirectory) "Pasta" else "Arquivo",
+                text = if (entry.isDirectory) s("Pasta", "Folder", "Carpeta") else s("Arquivo", "File", "Archivo"),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
             )
             Spacer(Modifier.height(16.dp))
 
             if (!entry.isDirectory) {
-                ActionRow(Icons.Rounded.OpenInNew, "Abrir", "Abre com o app padrão do sistema") {
+                ActionRow(
+                    Icons.Rounded.OpenInNew,
+                    s("Abrir", "Open", "Abrir"),
+                    s("Abre com o app padrão do sistema", "Opens with default system app", "Abre con la app predeterminada del sistema"),
+                ) {
                     onAction(FileAction.OPEN)
                     onDismiss()
                 }
-                ActionRow(Icons.Rounded.Description, "Abrir como texto", "Editor embutido do LiquidFiles (ler/editar)") {
+                ActionRow(
+                    Icons.Rounded.Description,
+                    s("Abrir como texto", "Open as text", "Abrir como texto"),
+                    s("Editor embutido do LiquidFiles (ler/editar)", "Built-in LiquidFiles editor (read/edit)", "Editor integrado de LiquidFiles (leer/editar)"),
+                ) {
                     onAction(FileAction.OPEN_AS_TEXT)
                     onDismiss()
                 }
             }
-            ActionRow(Icons.Rounded.FolderZip, "Compactar", "Criar ZIP, 7Z, TAR, TAR.GZ ou TAR.LZ4") {
+            ActionRow(
+                Icons.Rounded.FolderZip,
+                s("Compactar", "Compress", "Comprimir"),
+                s("Criar ZIP, 7Z, TAR, TAR.GZ ou TAR.LZ4", "Create ZIP, 7Z, TAR, TAR.GZ, or TAR.LZ4", "Crear ZIP, 7Z, TAR, TAR.GZ o TAR.LZ4"),
+            ) {
                 onAction(FileAction.COMPRESS)
                 onDismiss()
             }
             if (!entry.isDirectory && (ArchiveFormat.fromFileName(entry.name) != null || isPackage)) {
-                ActionRow(Icons.Rounded.Unarchive, "Extrair", "Extrair para uma pasta (senha, verificação e journal)") {
+                ActionRow(
+                    Icons.Rounded.Unarchive,
+                    s("Extrair", "Extract", "Extraer"),
+                    s(
+                        "Extrair para uma pasta (senha, verificação e journal)",
+                        "Extract to a folder (password, verification & journal)",
+                        "Extraer a una carpeta (contraseña, verificación y registro)",
+                    ),
+                ) {
                     onAction(FileAction.EXTRACT)
                     onDismiss()
                 }
@@ -294,36 +325,76 @@ fun FileActionsSheet(
                 (entry.name.endsWith(".apk", ignoreCase = true) ||
                     entry.name.endsWith(".obb", ignoreCase = true))
             if (isApkOrObb) {
-                ActionRow(Icons.Rounded.Archive, "Empacotar como XAPK", "Gera pacote .xapk com manifest.json") {
+                ActionRow(
+                    Icons.Rounded.Archive,
+                    s("Empacotar como XAPK", "Pack as XAPK", "Empaquetar como XAPK"),
+                    s("Gera pacote .xapk com manifest.json", "Generates .xapk package with manifest.json", "Genera paquete .xapk con manifest.json"),
+                ) {
                     onAction(FileAction.PACK_AS_XAPK)
                     onDismiss()
                 }
             }
             if (hasOtherTab) {
-                ActionRow(Icons.Rounded.ContentCopy, "Copiar para a outra aba", "Copia direto para a pasta atual da outra aba") {
+                ActionRow(
+                    Icons.Rounded.ContentCopy,
+                    s("Copiar para a outra aba", "Copy to other tab", "Copiar a la otra pestaña"),
+                    s(
+                        "Copia direto para a pasta atual da outra aba",
+                        "Copies directly to the other tab's current folder",
+                        "Copia directamente a la carpeta actual de la otra pestaña",
+                    ),
+                ) {
                     onAction(FileAction.COPY_TO_OTHER_TAB)
                     onDismiss()
                 }
-                ActionRow(Icons.Rounded.DriveFileMove, "Mover para a outra aba", "Move direto para a pasta atual da outra aba") {
+                ActionRow(
+                    Icons.Rounded.DriveFileMove,
+                    s("Mover para a outra aba", "Move to other tab", "Mover a la otra pestaña"),
+                    s(
+                        "Move direto para a pasta atual da outra aba",
+                        "Moves directly to the other tab's current folder",
+                        "Mueve directamente a la carpeta actual de la otra pestaña",
+                    ),
+                ) {
                     onAction(FileAction.MOVE_TO_OTHER_TAB)
                     onDismiss()
                 }
             }
-            ActionRow(Icons.Rounded.DriveFileRenameOutline, "Renomear", "Mudar o nome do item") {
+            ActionRow(
+                Icons.Rounded.DriveFileRenameOutline,
+                s("Renomear", "Rename", "Renombrar"),
+                s("Mudar o nome do item", "Change item name", "Cambiar el nombre del elemento"),
+            ) {
                 onAction(FileAction.RENAME)
                 onDismiss()
             }
-            ActionRow(Icons.Rounded.Info, "Detalhes", "Tamanho, datas, permissões e dono/grupo") {
+            ActionRow(
+                Icons.Rounded.Info,
+                s("Detalhes", "Details", "Detalles"),
+                s("Tamanho, datas, permissões e dono/grupo", "Size, dates, permissions, and owner/group", "Tamaño, fechas, permisos y dueño/grupo"),
+            ) {
                 onAction(FileAction.DETAILS)
                 onDismiss()
             }
             if (isPackage) {
-                ActionRow(Icons.Rounded.Android, "Instalar", "Instala via PackageInstaller (ou Root/Shizuku)") {
+                ActionRow(
+                    Icons.Rounded.Android,
+                    s("Instalar", "Install", "Instalar"),
+                    s("Instala via PackageInstaller (ou Root/Shizuku)", "Installs via PackageInstaller (or Root/Shizuku)", "Instala vía PackageInstaller (o Root/Shizuku)"),
+                ) {
                     onAction(FileAction.INSTALL)
                     onDismiss()
                 }
             }
-            ActionRow(Icons.Rounded.Delete, "Excluir", "Move para a Lixeira (.LiquidTrash) ou exclui permanentemente") {
+            ActionRow(
+                Icons.Rounded.Delete,
+                s("Excluir", "Delete", "Eliminar"),
+                s(
+                    "Move para a Lixeira (.LiquidTrash) ou exclui permanentemente",
+                    "Moves to Trash (.LiquidTrash) or deletes permanently",
+                    "Mueve a la Papelera (.LiquidTrash) o elimina permanentemente",
+                ),
+            ) {
                 onAction(FileAction.DELETE)
                 onDismiss()
             }
@@ -340,15 +411,15 @@ fun RenameDialog(
     var name by remember { mutableStateOf(entry.name) }
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Renomear",
-        confirmText = "Renomear",
+        title = s("Renomear", "Rename", "Renombrar"),
+        confirmText = s("Renomear", "Rename", "Renombrar"),
         confirmEnabled = name.isNotBlank() && name != entry.name,
         onConfirm = { onRename(entry, name.trim()) },
     ) {
         GlassTextField(
             value = name,
             onValueChange = { name = it },
-            placeholder = "Novo nome",
+            placeholder = s("Novo nome", "New name", "Nuevo nombre"),
             onImeDone = { if (name.isNotBlank()) onRename(entry, name.trim()) },
         )
     }
@@ -370,18 +441,32 @@ fun DeleteDialog(
     val single = entries.size == 1
     GlassDialog(
         onDismiss = onDismiss,
-        title = if (single) "Excluir item?" else "Excluir ${entries.size} itens?",
-        confirmText = "Mover para a Lixeira",
+        title = if (single) {
+            s("Excluir item?", "Delete item?", "¿Eliminar elemento?")
+        } else {
+            s(
+                "Excluir ${entries.size} itens?",
+                "Delete ${entries.size} items?",
+                "¿Eliminar ${entries.size} elementos?",
+            )
+        },
+        confirmText = s("Mover para a Lixeira", "Move to Trash", "Mover a la Papelera"),
         onConfirm = { onDelete(entries, true) },
     ) {
         DialogScrollContent {
             Text(
                 text = if (single) {
-                    "\"${entries.first().name}\" será movido para a Lixeira e poderá ser " +
-                        "restaurado por até $retentionDays dias."
+                    s(
+                        "\"${entries.first().name}\" será movido para a Lixeira e poderá ser restaurado por até $retentionDays dias.",
+                        "\"${entries.first().name}\" will be moved to Trash and can be restored for up to $retentionDays days.",
+                        "\"${entries.first().name}\" se moverá a la Papelera y podrá restaurarse durante $retentionDays días.",
+                    )
                 } else {
-                    "Os itens selecionados serão movidos para a Lixeira e poderão ser " +
-                        "restaurados por até $retentionDays dias:"
+                    s(
+                        "Os itens selecionados serão movidos para a Lixeira e poderão ser restaurados por até $retentionDays dias:",
+                        "The selected items will be moved to Trash and can be restored for up to $retentionDays days:",
+                        "Los elementos seleccionados se moverán a la Papelera y podrán restaurarse durante $retentionDays días:",
+                    )
                 },
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
@@ -396,14 +481,18 @@ fun DeleteDialog(
             }
             if (entries.size > 8) {
                 Text(
-                    text = "… e mais ${entries.size - 8}",
+                    text = s(
+                        "… e mais ${entries.size - 8}",
+                        "… and ${entries.size - 8} more",
+                        "… y ${entries.size - 8} más",
+                    ),
                     style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )
             }
             Spacer(Modifier.height(14.dp))
             GlassButton(
-                text = "Excluir permanentemente",
+                text = s("Excluir permanentemente", "Delete permanently", "Eliminar permanentemente"),
                 onClick = { onDelete(entries, false) },
                 icon = Icons.Rounded.DeleteForever,
                 contentColor = Color(0xFFFF8A96),
@@ -431,14 +520,18 @@ fun ConflictDialog(
     var applyToAll by remember { mutableStateOf(false) }
     GlassDialog(
         onDismiss = onCancelTask,
-        title = "Conflito no destino",
-        confirmText = "Substituir",
+        title = s("Conflito no destino", "Destination conflict", "Conflicto en el destino"),
+        confirmText = s("Substituir", "Replace", "Reemplazar"),
         onConfirm = { onResolve(ConflictResolution.REPLACE, applyToAll) },
-        dismissText = "Cancelar tarefa",
+        dismissText = s("Cancelar tarefa", "Cancel task", "Cancelar tarea"),
     ) {
         DialogScrollContent {
             Text(
-                text = "\"${conflict.sourceName}\" já existe no destino. O que deseja fazer?",
+                text = s(
+                    "\"${conflict.sourceName}\" já existe no destino. O que deseja fazer?",
+                    "\"${conflict.sourceName}\" already exists at destination. What would you like to do?",
+                    "\"${conflict.sourceName}\" ya existe en el destino. ¿Qué deseas hacer?",
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
@@ -451,7 +544,7 @@ fun ConflictDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ConflictSide(
-                    label = "Origem",
+                    label = s("Origem", "Source", "Origen"),
                     name = conflict.sourceName,
                     size = conflict.sourceSize,
                     modified = conflict.sourceModified,
@@ -465,7 +558,7 @@ fun ConflictDialog(
                     modifier = Modifier.size(18.dp),
                 )
                 ConflictSide(
-                    label = "Destino",
+                    label = s("Destino", "Destination", "Destino"),
                     name = conflict.destPath.substringAfterLast('/').ifBlank { conflict.destPath },
                     size = conflict.destSize,
                     modified = conflict.destModified,
@@ -484,7 +577,11 @@ fun ConflictDialog(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "Aplicar a todos os próximos conflitos desta tarefa",
+                    text = s(
+                        "Aplicar a todos os próximos conflitos desta tarefa",
+                        "Apply to all remaining conflicts in this task",
+                        "Aplicar a todos los próximos conflictos de esta tarea",
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextPrimary,
                     modifier = Modifier.clickable { applyToAll = !applyToAll },
@@ -496,7 +593,7 @@ fun ConflictDialog(
             // ---- decisões alternativas
             if (conflict.isDirectory) {
                 GlassButton(
-                    text = "Mesclar as pastas",
+                    text = s("Mesclar as pastas", "Merge folders", "Combinar carpetas"),
                     onClick = { onResolve(ConflictResolution.MERGE, applyToAll) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -504,12 +601,12 @@ fun ConflictDialog(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassButton(
-                    text = "Manter (Pular)",
+                    text = s("Manter (Pular)", "Keep (Skip)", "Mantener (Omitir)"),
                     onClick = { onResolve(ConflictResolution.SKIP, applyToAll) },
                     modifier = Modifier.weight(1f),
                 )
                 GlassButton(
-                    text = "Manter ambos",
+                    text = s("Manter ambos", "Keep both", "Mantener ambos"),
                     onClick = { onResolve(ConflictResolution.KEEP_BOTH, applyToAll) },
                     modifier = Modifier.weight(1f),
                 )
@@ -551,12 +648,12 @@ private fun ConflictSide(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (size >= 0) formatSize(size) else "tamanho desconhecido",
+            text = if (size >= 0) formatSize(size) else s("tamanho desconhecido", "unknown size", "tamaño desconocido"),
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary,
         )
         Text(
-            text = if (modified > 0) formatDate(modified) else "data desconhecida",
+            text = if (modified > 0) formatDate(modified) else s("data desconhecida", "unknown date", "fecha desconocida"),
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary,
         )
@@ -635,11 +732,23 @@ fun DetailsDialog(
                 withContext(Dispatchers.IO) {
                     val backend = runCatching {
                         router.backendFor(backendMode ?: router.routeFor(entry.path), safRootId)
-                    }.getOrNull() ?: error("Backend indisponível para ${entry.path}")
+                    }.getOrNull() ?: error(
+                        tr(
+                            "Backend indisponível para ${entry.path}",
+                            "Backend unavailable for ${entry.path}",
+                            "Backend no disponible para ${entry.path}",
+                        ),
+                    )
                     try {
                         val digest = MessageDigest.getInstance("SHA-256")
                         val input = backend.openInputStream(entry.path)
-                            ?: error("Falha ao abrir ${entry.path}")
+                            ?: error(
+                                tr(
+                                    "Falha ao abrir ${entry.path}",
+                                    "Failed to open ${entry.path}",
+                                    "Error al abrir ${entry.path}",
+                                ),
+                            )
                         input.use { stream ->
                             val buffer = ByteArray(64 * 1024)
                             var processed = 0L
@@ -668,7 +777,13 @@ fun DetailsDialog(
                 }
             }
             result.onSuccess { hash -> shaHash = hash }
-                .onFailure { err -> shaError = err.message ?: "Falha ao calcular o SHA-256" }
+                .onFailure { err ->
+                    shaError = err.message ?: tr(
+                        "Falha ao calcular o SHA-256",
+                        "Failed to compute SHA-256",
+                        "Error al calcular SHA-256",
+                    )
+                }
             shaRunning = false
             shaProgressFlow.value = null
         }
@@ -676,8 +791,8 @@ fun DetailsDialog(
 
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Detalhes",
-        confirmText = "Fechar",
+        title = s("Detalhes", "Details", "Detalles"),
+        confirmText = s("Fechar", "Close", "Cerrar"),
         onConfirm = onDismiss,
         dismissText = "",
     ) {
@@ -688,35 +803,41 @@ fun DetailsDialog(
                 color = TextPrimary,
             )
             Spacer(Modifier.height(10.dp))
-            DetailRow(label = "Caminho completo", value = entry.path)
+            DetailRow(label = s("Caminho completo", "Full path", "Ruta completa"), value = entry.path)
             DetailRow(
-                label = "Tipo",
+                label = s("Tipo", "Type", "Tipo"),
                 value = when {
-                    entry.isDirectory -> "Pasta"
-                    entry.isSymlink -> "Atalho (symlink)"
-                    else -> "Arquivo"
+                    entry.isDirectory -> s("Pasta", "Folder", "Carpeta")
+                    entry.isSymlink -> s("Atalho (symlink)", "Symbolic link (symlink)", "Enlace simbólico (symlink)")
+                    else -> s("Arquivo", "File", "Archivo")
                 },
             )
             if (!entry.isDirectory) {
                 DetailRow(
-                    label = "Tamanho exato",
+                    label = s("Tamanho exato", "Exact size", "Tamaño exacto"),
                     value = if (entry.size >= 0) {
                         "${df.format(entry.size)} bytes (${formatSize(entry.size)})"
                     } else "—",
                 )
             }
             if (entry.lastModified > 0) {
-                DetailRow(label = "Última modificação", value = formatDate(entry.lastModified))
+                DetailRow(
+                    label = s("Última modificação", "Last modified", "Última modificación"),
+                    value = formatDate(entry.lastModified),
+                )
             }
             entry.symlinkTarget?.let { target ->
-                DetailRow(label = "Symlink aponta para", value = target)
+                DetailRow(
+                    label = s("Symlink aponta para", "Symlink target", "Destino del enlace"),
+                    value = target,
+                )
             }
 
             // ---- Etapa 3B: pasta → tamanho total + contagem (recursivo, IO)
             if (entry.isDirectory) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Conteúdo da pasta",
+                    text = s("Conteúdo da pasta", "Folder contents", "Contenido de la carpeta"),
                     style = MaterialTheme.typography.labelLarge,
                     color = TextPrimary,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
@@ -733,7 +854,11 @@ fun DetailsDialog(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "Calculando tamanho e contagem…",
+                            text = s(
+                                "Calculando tamanho e contagem…",
+                                "Calculating size and count…",
+                                "Calculando tamaño y conteo…",
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                         )
@@ -742,17 +867,17 @@ fun DetailsDialog(
                     folderStats != null -> {
                         val stats = folderStats!!
                         DetailRow(
-                            label = "Tamanho total",
+                            label = s("Tamanho total", "Total size", "Tamaño total"),
                             value = "${df.format(stats.totalBytes)} bytes " +
                                 "(${formatSize(stats.totalBytes)})",
                         )
-                        DetailRow(label = "Arquivos", value = "${stats.fileCount}")
-                        DetailRow(label = "Subpastas", value = "${stats.folderCount}")
+                        DetailRow(label = s("Arquivos", "Files", "Archivos"), value = "${stats.fileCount}")
+                        DetailRow(label = s("Subpastas", "Subfolders", "Subcarpetas"), value = "${stats.folderCount}")
                     }
 
                     else -> DetailRow(
-                        label = "Tamanho total",
-                        value = "— (pasta não acessível)",
+                        label = s("Tamanho total", "Total size", "Tamaño total"),
+                        value = s("— (pasta não acessível)", "— (folder not accessible)", "— (carpeta no accesible)"),
                     )
                 }
             }
@@ -768,21 +893,33 @@ fun DetailsDialog(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Verificação de integridade do arquivo.",
+                    text = s(
+                        "Verificação de integridade do arquivo.",
+                        "File integrity verification.",
+                        "Verificación de integridad del archivo.",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassButton(
-                        text = if (shaRunning) "Calculando…" else "Calcular SHA-256",
+                        text = if (shaRunning) {
+                            s("Calculando…", "Calculating…", "Calculando…")
+                        } else {
+                            s("Calcular SHA-256", "Compute SHA-256", "Calcular SHA-256")
+                        },
                         onClick = { startShaCompute() },
                         enabled = !shaRunning,
                         icon = Icons.Rounded.Fingerprint,
                         modifier = Modifier.weight(1f),
                     )
                     GlassButton(
-                        text = if (hashCopied) "Copiado!" else "Copiar hash",
+                        text = if (hashCopied) {
+                            s("Copiado!", "Copied!", "¡Copiado!")
+                        } else {
+                            s("Copiar hash", "Copy hash", "Copiar hash")
+                        },
                         onClick = {
                             shaHash?.let { clipboardManager.setText(AnnotatedString(it)) }
                             hashCopied = true
@@ -823,13 +960,13 @@ fun DetailsDialog(
             if (supportsMetadata) {
                 Spacer(Modifier.height(10.dp))
                 DetailRow(
-                    label = "Dono / Grupo atual",
+                    label = s("Dono / Grupo atual", "Current Owner / Group", "Dueño / Grupo actual"),
                     value = "${entry.owner ?: "?"} : ${entry.group ?: "?"}",
                 )
 
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Permissões (chmod)",
+                    text = s("Permissões (chmod)", "Permissions (chmod)", "Permisos (chmod)"),
                     style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                     color = TextPrimary,
                 )
@@ -852,12 +989,12 @@ fun DetailsDialog(
                         val digits = raw.filter { it in '0'..'7' }.takeLast(4)
                         octal = digits
                     },
-                    placeholder = "Octal (ex: 755)",
+                    placeholder = s("Octal (ex: 755)", "Octal (e.g. 755)", "Octal (ej: 755)"),
                     keyboardType = KeyboardType.Number,
                 )
                 Spacer(Modifier.height(10.dp))
                 GlassButton(
-                    text = "Aplicar permissões",
+                    text = s("Aplicar permissões", "Apply permissions", "Aplicar permisos"),
                     onClick = { onChmod(octal) },
                     enabled = octal.length in 3..4,
                     modifier = Modifier.fillMaxWidth(),
@@ -865,7 +1002,7 @@ fun DetailsDialog(
 
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "Dono / Grupo (chown)",
+                    text = s("Dono / Grupo (chown)", "Owner / Group (chown)", "Dueño / Grupo (chown)"),
                     style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                     color = TextPrimary,
                 )
@@ -874,27 +1011,31 @@ fun DetailsDialog(
                     GlassTextField(
                         value = owner,
                         onValueChange = { owner = it },
-                        placeholder = "dono (ex: root)",
+                        placeholder = s("dono (ex: root)", "owner (e.g. root)", "dueño (ej: root)"),
                         modifier = Modifier.weight(1f),
                     )
                     GlassTextField(
                         value = group,
                         onValueChange = { group = it },
-                        placeholder = "grupo (ex: system)",
+                        placeholder = s("grupo (ex: system)", "group (e.g. system)", "grupo (ej: system)"),
                         modifier = Modifier.weight(1f),
                     )
                 }
                 Spacer(Modifier.height(10.dp))
                 GlassButton(
-                    text = "Aplicar dono/grupo",
+                    text = s("Aplicar dono/grupo", "Apply owner/group", "Aplicar dueño/grupo"),
                     onClick = { onChown(owner.trim(), group.trim()) },
                     enabled = owner.isNotBlank() || group.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
                 DetailRow(
-                    label = "Permissões",
-                    value = entry.modeString ?: "— (disponível em modo Root/Shizuku)",
+                    label = s("Permissões", "Permissions", "Permisos"),
+                    value = entry.modeString ?: s(
+                        "— (disponível em modo Root/Shizuku)",
+                        "— (available in Root/Shizuku mode)",
+                        "— (disponible en modo Root/Shizuku)",
+                    ),
                 )
             }
         }
@@ -919,7 +1060,11 @@ private fun ChmodGrid(octal: String, onOctalChange: (String) -> Unit) {
                 )
             }
         }
-        listOf("Dono", "Grupo", "Outros").forEachIndexed { rowIndex, rowLabel ->
+        listOf(
+            s("Dono", "Owner", "Dueño"),
+            s("Grupo", "Group", "Grupo"),
+            s("Outros", "Others", "Otros"),
+        ).forEachIndexed { rowIndex, rowLabel ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = rowLabel,

@@ -10,6 +10,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.DisplayMetrics
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
@@ -97,10 +98,22 @@ object PackageInspector {
         withContext(Dispatchers.IO) {
             val file = File(archivePath).absoluteFile
             if (!file.isFile) {
-                throw IOException("Arquivo de pacote não encontrado: $archivePath")
+                throw IOException(
+                    tr(
+                        "Arquivo de pacote não encontrado: $archivePath",
+                        "Package file not found: $archivePath",
+                        "Archivo de paquete no encontrado: $archivePath",
+                    ),
+                )
             }
             val kind = PackageKind.fromPath(file.name)
-                ?: throw IllegalArgumentException("Formato de pacote não suportado: ${file.name}")
+                ?: throw IllegalArgumentException(
+                    tr(
+                        "Formato de pacote não suportado: ${file.name}",
+                        "Unsupported package format: ${file.name}",
+                        "Formato de paquete no compatible: ${file.name}",
+                    ),
+                )
 
             if (kind == PackageKind.APK) {
                 inspectSingleApk(context, file)
@@ -115,7 +128,13 @@ object PackageInspector {
 
     private fun inspectSingleApk(context: Context, apkFile: File): InspectedPackage {
         val meta = readApkMetadata(context, apkFile)
-            ?: throw IOException("Não foi possível ler os metadados do APK: ${apkFile.name}")
+            ?: throw IOException(
+                tr(
+                    "Não foi possível ler os metadados do APK: ${apkFile.name}",
+                    "Could not read APK metadata: ${apkFile.name}",
+                    "No se pudieron leer los metadatos del APK: ${apkFile.name}",
+                ),
+            )
 
         val foundAbis = readNativeAbisFromApk(apkFile)
         val supportedAbis = Build.SUPPORTED_ABIS.toSet()

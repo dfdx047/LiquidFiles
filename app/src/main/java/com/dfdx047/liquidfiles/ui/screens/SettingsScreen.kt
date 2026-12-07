@@ -88,6 +88,10 @@ import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
+import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.localizedDescription
+import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.DeepSurface
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
@@ -182,7 +186,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
             ) {
                 GlassIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Voltar",
+                    contentDescription = s("Voltar", "Back", "Volver"),
                     onClick = onClose,
                     size = if (compact) 36.dp else 42.dp,
                 )
@@ -206,7 +210,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Configurações",
+                            text = s("Configurações", "Settings", "Ajustes"),
                             color = TextPrimary,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -236,7 +240,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // ------------------------------------------------ Aparência
-                SectionLabel("APARÊNCIA — TEMA")
+                SectionLabel(s("APARÊNCIA — TEMA", "APPEARANCE — THEME", "APARIENCIA — TEMA"))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AppThemeMode.entries.forEach { mode ->
@@ -257,17 +261,24 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                         Column {
                             Text(
-                                text = "Cor de destaque",
+                                text = s("Cor de destaque", "Accent color", "Color de acento"),
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = if (settings.materialYou && supportsDynamic) {
-                                    "Material You está ativo — desative para escolher a cor."
+                                    s(
+                                        "Material You está ativo — desative para escolher a cor.",
+                                        "Material You is active — turn it off to pick a color.",
+                                        "Material You está activo — desactívalo para elegir el color.",
+                                    )
                                 } else {
-                                    "A cor escolhida tinge orbes, brilhos, botões e seleções " +
-                                        "(Liquid Glass e Sólido)."
+                                    s(
+                                        "A cor escolhida tinge orbes, brilhos, botões e seleções (Liquid Glass e Sólido).",
+                                        "The chosen color tints orbs, highlights, buttons, and selections (Liquid Glass and Solid).",
+                                        "El color elegido tiñe orbes, brillos, botones y selecciones (Liquid Glass y Sólido).",
+                                    )
                                 },
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall,
@@ -303,12 +314,23 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     ) + fadeOut(tween(180)),
                 ) {
                     SwitchRow(
-                        title = "Material You (Cores Dinâmicas)",
+                        title = s(
+                            "Material You (Cores Dinâmicas)",
+                            "Material You (Dynamic Colors)",
+                            "Material You (Colores dinámicos)",
+                        ),
                         subtitle = if (supportsDynamic) {
-                            "Usa as cores do papel de parede do sistema (Android 12+) no " +
-                                "Liquid Glass e no tema Sólido."
+                            s(
+                                "Usa as cores do papel de parede do sistema (Android 12+) no Liquid Glass e no tema Sólido.",
+                                "Uses your system wallpaper colors (Android 12+) in Liquid Glass and Solid themes.",
+                                "Usa los colores del fondo de pantalla del sistema (Android 12+) en los temas Liquid Glass y Sólido.",
+                            )
                         } else {
-                            "Indisponível neste aparelho (requer Android 12+)."
+                            s(
+                                "Indisponível neste aparelho (requer Android 12+).",
+                                "Unavailable on this device (requires Android 12+).",
+                                "No disponible en este dispositivo (requiere Android 12+).",
+                            )
                         },
                         checked = settings.materialYou && supportsDynamic,
                         enabled = supportsDynamic,
@@ -319,9 +341,16 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 // Preto Puro (OLED): funciona nos 3 temas — fundo #000000 com o
                 // vidro/orbes preservados por cima do preto
                 SwitchRow(
-                    title = "Preto Puro (Telas OLED)",
-                    subtitle = "Fundo #000000 para economizar energia em telas OLED/AMOLED, " +
-                        "mantendo os efeitos de vidro e transparência.",
+                    title = s(
+                        "Preto Puro (Telas OLED)",
+                        "Pure Black (OLED Screens)",
+                        "Negro puro (Pantallas OLED)",
+                    ),
+                    subtitle = s(
+                        "Fundo #000000 para economizar energia em telas OLED/AMOLED, mantendo os efeitos de vidro e transparência.",
+                        "#000000 background to save power on OLED/AMOLED screens while preserving glass and transparency effects.",
+                        "Fondo #000000 para ahorrar energía en pantallas OLED/AMOLED, manteniendo los efectos de vidrio y transparencia.",
+                    ),
                     checked = settings.pureBlack,
                     onCheckedChange = { SettingsRepository.setPureBlack(it) },
                 )
@@ -347,7 +376,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "Intensidade do Desfoque",
+                                        text = s("Intensidade do Desfoque", "Blur Intensity", "Intensidad del desenfoque"),
                                         color = TextPrimary,
                                         style = MaterialTheme.typography.labelLarge,
                                     )
@@ -361,8 +390,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Controla o blur dos orbes do fundo e o brilho " +
-                                        "das superfícies em vidro (0% a 100%).",
+                                    text = s(
+                                        "Controla o blur dos orbes do fundo e o brilho das superfícies em vidro (0% a 100%).",
+                                        "Controls background orb blur and glass surface glow (0% to 100%).",
+                                        "Controla el desenfoque de los orbes del fondo y el brillo de las superficies de vidrio (0% a 100%).",
+                                    ),
                                     color = TextSecondary,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
@@ -399,7 +431,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "Transparência do Vidro",
+                                        text = s("Transparência do Vidro", "Glass Transparency", "Transparencia del vidrio"),
                                         color = TextPrimary,
                                         style = MaterialTheme.typography.labelLarge,
                                     )
@@ -413,8 +445,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Controla quão transparente ficam os cards e " +
-                                        "componentes em vidro (15% a 95%).",
+                                    text = s(
+                                        "Controla quão transparente ficam os cards e componentes em vidro (15% a 95%).",
+                                        "Controls how transparent glass cards and components appear (15% to 95%).",
+                                        "Controla qué tan transparentes se ven las tarjetas y componentes de vidrio (15% a 95%).",
+                                    ),
                                     color = TextSecondary,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
@@ -448,22 +483,37 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 }
 
                 // ------------------------------------------------ Barra superior
-                SectionLabel("BARRA SUPERIOR")
+                SectionLabel(s("BARRA SUPERIOR", "TOP BAR", "BARRA SUPERIOR"))
 
                 SwitchRow(
-                    title = "Modo compacto da barra superior",
-                    subtitle = "Reduz paddings e alturas — ideal em modo horizontal.",
+                    title = s(
+                        "Modo compacto da barra superior",
+                        "Compact top bar mode",
+                        "Modo compacto de la barra superior",
+                    ),
+                    subtitle = s(
+                        "Reduz paddings e alturas — ideal em modo horizontal.",
+                        "Reduces padding and height — ideal in landscape mode.",
+                        "Reduce márgenes y altura — ideal en modo horizontal.",
+                    ),
                     checked = settings.topBarCompact,
                     onCheckedChange = { SettingsRepository.setTopBarCompact(it) },
                 )
 
                 // ------------------------------------------------ Menu flutuante
-                SectionLabel("MENU FLUTUANTE (FAB / BARRA DE AÇÕES)")
+                SectionLabel(
+                    s(
+                        "MENU FLUTUANTE (FAB / BARRA DE AÇÕES)",
+                        "FLOATING MENU (FAB / ACTION BAR)",
+                        "MENÚ FLOTANTE (FAB / BARRA DE ACCIONES)",
+                    ),
+                )
 
+                val lang = LocalAppLang.current
                 LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                     Column {
                         Text(
-                            text = "Aparência",
+                            text = s("Aparência", "Appearance", "Apariencia"),
                             color = TextPrimary,
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -475,8 +525,8 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                     FabStyle.BARRA_BASE -> Icons.Rounded.BorderBottom
                                     FabStyle.FAB_CIRCULAR -> Icons.Rounded.Circle
                                 },
-                                title = style.rotulo,
-                                subtitle = style.descricao,
+                                title = style.localizedLabel(lang),
+                                subtitle = style.localizedDescription(lang),
                                 selected = settings.fabStyle == style,
                                 onClick = { SettingsRepository.setFabStyle(style) },
                             )
@@ -485,37 +535,62 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 }
 
                 SwitchRow(
-                    title = "Esconder ao rolar",
-                    subtitle = "O menu flutuante some ao rolar para baixo e volta ao rolar para cima.",
+                    title = s("Esconder ao rolar", "Hide on scroll", "Ocultar al desplazar"),
+                    subtitle = s(
+                        "O menu flutuante some ao rolar para baixo e volta ao rolar para cima.",
+                        "The floating menu hides when scrolling down and returns when scrolling up.",
+                        "El menú flotante se oculta al desplazar hacia abajo y vuelve al subir.",
+                    ),
                     checked = settings.fabHideOnScroll,
                     onCheckedChange = { SettingsRepository.setFabHideOnScroll(it) },
                 )
 
                 // ------------------------------------------------ Abas / painel duplo
-                SectionLabel("ABAS E PAINEL DUAS ABAS")
+                SectionLabel(
+                    s(
+                        "ABAS E PAINEL DUAS ABAS",
+                        "TABS & DUAL PANEL",
+                        "PESTAÑAS Y PANEL DOBLE",
+                    ),
+                )
 
                 // Etapa 2: abrir com 2 abas é o padrão do navegador — o switch
                 // ficou informativo (desabilitado, sempre ligado).
                 SwitchRow(
-                    title = "Abrir com 2 abas",
-                    subtitle = "Padrão do navegador: o app inicia com as abas " +
-                        "Interno + Downloads.",
+                    title = s("Abrir com 2 abas", "Start with 2 tabs", "Abrir con 2 pestañas"),
+                    subtitle = s(
+                        "Padrão do navegador: o app inicia com as abas Interno + Downloads.",
+                        "Browser default: the app opens with Internal + Downloads tabs.",
+                        "Predeterminado del navegador: la app inicia con las pestañas Interno + Descargas.",
+                    ),
                     checked = true,
                     onCheckedChange = {},
                     enabled = false,
                 )
 
                 SwitchRow(
-                    title = "Painel duplo (duas pastas)",
-                    subtitle = "Exibe duas abas simultâneas — lado a lado no horizontal/" +
-                        "tablet, topo e base no retrato. Toque em um painel para ativá-lo " +
-                        "e copiar/mover entre eles.",
+                    title = s(
+                        "Painel duplo (duas pastas)",
+                        "Dual panel (two folders)",
+                        "Panel doble (dos carpetas)",
+                    ),
+                    subtitle = s(
+                        "Exibe duas abas simultâneas — lado a lado no horizontal/tablet, topo e base no retrato. Toque em um painel para ativá-lo e copiar/mover entre eles.",
+                        "Displays two tabs at once — side by side on landscape/tablet, top and bottom in portrait. Tap a panel to activate it and copy/move between them.",
+                        "Muestra dos pestañas simultáneas — lado a lado en horizontal/tablet, arriba y abajo en vertical. Toca un panel para activarlo y copiar/mover entre ellos.",
+                    ),
                     checked = settings.dualPanelEnabled,
                     onCheckedChange = { SettingsRepository.setDualPanelEnabled(it) },
                 )
 
                 // ------------------------------------------------ Opacidade da barra
-                SectionLabel("OPACIDADE DA BARRA DE TAREFAS")
+                SectionLabel(
+                    s(
+                        "OPACIDADE DA BARRA DE TAREFAS",
+                        "TASKBAR OPACITY",
+                        "OPACIDAD DE LA BARRA DE TAREAS",
+                    ),
+                )
 
                 LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                     Column {
@@ -524,7 +599,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Barra inferior e painéis flutuantes",
+                                text = s(
+                                    "Barra inferior e painéis flutuantes",
+                                    "Bottom bar & floating panels",
+                                    "Barra inferior y paneles flotantes",
+                                ),
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.labelLarge,
                             )
@@ -538,8 +617,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Controla quão opaca ou translúcida fica a barra de " +
-                                "tarefas/ações inferior (35% a 100%).",
+                            text = s(
+                                "Controla quão opaca ou translúcida fica a barra de tarefas/ações inferior (35% a 100%).",
+                                "Controls how opaque or translucent the bottom taskbar/action bar is (35% to 100%).",
+                                "Controla qué tan opaca o translúcida se ve la barra inferior de tareas/acciones (35% a 100%).",
+                            ),
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -571,34 +653,42 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 }
 
                 // ------------------------------------------------ Arquivos
-                SectionLabel("ARQUIVOS")
+                SectionLabel(s("ARQUIVOS", "FILES", "ARCHIVOS"))
 
                 LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                     Column {
                         Text(
-                            text = "Pasta inicial ao abrir o app",
+                            text = s(
+                                "Pasta inicial ao abrir o app",
+                                "Startup folder on launch",
+                                "Carpeta inicial al abrir la app",
+                            ),
                             color = TextPrimary,
                             style = MaterialTheme.typography.labelLarge,
                         )
                         Spacer(Modifier.height(6.dp))
                         StartupOptionRow(
                             icon = Icons.Rounded.PhoneAndroid,
-                            title = "Armazenamento Interno",
+                            title = StartupFolder.INTERNAL.localizedLabel(lang),
                             subtitle = "/storage/emulated/0",
                             selected = settings.startupFolder == StartupFolder.INTERNAL,
                             onClick = { SettingsRepository.setStartupFolder(StartupFolder.INTERNAL) },
                         )
                         StartupOptionRow(
                             icon = Icons.Rounded.Download,
-                            title = "Downloads",
+                            title = StartupFolder.DOWNLOADS.localizedLabel(lang),
                             subtitle = downloadsPath,
                             selected = settings.startupFolder == StartupFolder.DOWNLOADS,
                             onClick = { SettingsRepository.setStartupFolder(StartupFolder.DOWNLOADS) },
                         )
                         StartupOptionRow(
                             icon = Icons.Rounded.History,
-                            title = "Última pasta aberta",
-                            subtitle = settings.lastOpenedPath ?: "Nenhuma pasta aberta ainda",
+                            title = StartupFolder.LAST_OPENED.localizedLabel(lang),
+                            subtitle = settings.lastOpenedPath ?: s(
+                                "Nenhuma pasta aberta ainda",
+                                "No folder opened yet",
+                                "Ninguna carpeta abierta aún",
+                            ),
                             selected = settings.startupFolder == StartupFolder.LAST_OPENED,
                             onClick = { SettingsRepository.setStartupFolder(StartupFolder.LAST_OPENED) },
                         )
@@ -606,14 +696,24 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 }
 
                 SwitchRow(
-                    title = "Mostrar arquivos ocultos",
-                    subtitle = "Itens iniciados por “.” visíveis por padrão nas abas.",
+                    title = s("Mostrar arquivos ocultos", "Show hidden files", "Mostrar archivos ocultos"),
+                    subtitle = s(
+                        "Itens iniciados por “.” visíveis por padrão nas abas.",
+                        "Items starting with “.” visible by default in tabs.",
+                        "Elementos que empiezan por “.” visibles por defecto en las pestañas.",
+                    ),
                     checked = settings.showHiddenByDefault,
                     onCheckedChange = { SettingsRepository.setShowHiddenByDefault(it) },
                 )
 
                 // ------------------------------------------------ Extração e lixeira
-                SectionLabel("EXTRAÇÃO E LIXEIRA")
+                SectionLabel(
+                    s(
+                        "EXTRAÇÃO E LIXEIRA",
+                        "EXTRACTION & TRASH",
+                        "EXTRACCIÓN Y PAPELERA",
+                    ),
+                )
 
                 LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                     Column {
@@ -623,7 +723,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Margem de espaço livre",
+                                text = s(
+                                    "Margem de espaço livre",
+                                    "Free space reserve",
+                                    "Margen de espacio libre",
+                                ),
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.labelLarge,
                             )
@@ -637,8 +741,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Espaço mínimo a manter livre no armazenamento antes de " +
-                                "extrair ou compactar arquivos (segurança contra disco cheio).",
+                            text = s(
+                                "Espaço mínimo a manter livre no armazenamento antes de extrair ou compactar arquivos (segurança contra disco cheio).",
+                                "Minimum free storage space to keep before extracting or compressing files (safety against full disk).",
+                                "Espacio mínimo a mantener libre en el almacenamiento antes de extraer o comprimir archivos (protección contra disco lleno).",
+                            ),
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -677,15 +784,17 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Limpeza da lixeira",
+                                text = s("Limpeza da lixeira", "Trash retention", "Limpieza de la papelera"),
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = "$retentionDraft ${
-                                    if (retentionDraft == 1) "dia" else "dias"
-                                }",
+                                text = s(
+                                    "$retentionDraft ${if (retentionDraft == 1) "dia" else "dias"}",
+                                    "$retentionDraft ${if (retentionDraft == 1) "day" else "days"}",
+                                    "$retentionDraft ${if (retentionDraft == 1) "día" else "días"}",
+                                ),
                                 color = palette.accent,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
@@ -693,8 +802,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Itens excluídos ficam na lixeira por este período antes " +
-                                "da remoção automática definitiva.",
+                            text = s(
+                                "Itens excluídos ficam na lixeira por este período antes da remoção automática definitiva.",
+                                "Deleted items stay in Trash for this duration before automatic permanent removal.",
+                                "Los elementos eliminados permanecen en la papelera durante este período antes de borrarse definitivamente.",
+                            ),
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -711,13 +823,13 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         )
                         Row {
                             Text(
-                                text = "1 dia",
+                                text = s("1 dia", "1 day", "1 día"),
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall,
                             )
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = "365 dias",
+                                text = s("365 dias", "365 days", "365 días"),
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -726,7 +838,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 }
 
                 // ------------------------------------------------ Sobre (card clicável)
-                SectionLabel("SOBRE")
+                SectionLabel(s("SOBRE", "ABOUT", "ACERCA DE"))
 
                 LiquidGlassCard(
                     modifier = Modifier
@@ -757,12 +869,16 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Sobre o LiquidFiles",
+                                text = s("Sobre o LiquidFiles", "About LiquidFiles", "Acerca de LiquidFiles"),
                                 color = TextPrimary,
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                text = "Versão ${BuildConfig.VERSION_NAME} · DFD / dfdx047 · links do projeto",
+                                text = s(
+                                    "Versão ${BuildConfig.VERSION_NAME} · DFD / dfdx047 · links do projeto",
+                                    "Version ${BuildConfig.VERSION_NAME} · DFD / dfdx047 · project links",
+                                    "Versión ${BuildConfig.VERSION_NAME} · DFD / dfdx047 · enlaces del proyecto",
+                                ),
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
@@ -771,7 +887,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         }
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = "Abrir Sobre",
+                            contentDescription = s("Abrir Sobre", "Open About", "Abrir Acerca de"),
                             tint = TextSecondary.copy(alpha = 0.7f),
                             modifier = Modifier.size(22.dp),
                         )
@@ -922,7 +1038,7 @@ private fun ThemePreviewCard(
                 Spacer(Modifier.width(3.dp))
             }
             Text(
-                text = mode.rotulo,
+                text = mode.localizedLabel(LocalAppLang.current),
                 color = if (selected) accent else TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -963,7 +1079,7 @@ private fun AccentDot(
         if (selected && enabled) {
             Icon(
                 imageVector = Icons.Rounded.Check,
-                contentDescription = accent.rotulo,
+                contentDescription = accent.localizedLabel(LocalAppLang.current),
                 tint = onColor,
                 modifier = Modifier.size(17.dp),
             )

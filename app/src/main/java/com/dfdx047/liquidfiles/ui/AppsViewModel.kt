@@ -16,6 +16,7 @@ import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.service.FileOperationService
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -116,12 +117,27 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         clearSelection()
         val taskId = TaskQueueManager.enqueue(
             type = TaskType.BACKUP_APPS,
-            title = if (pkgs.size == 1) "Backup de APK" else "Backup de ${pkgs.size} apps",
+            title = if (pkgs.size == 1) {
+                tr("Backup de APK", "APK Backup", "Copia de APK")
+            } else {
+                tr(
+                    "Backup de ${pkgs.size} apps",
+                    "Backup of ${pkgs.size} apps",
+                    "Copia de ${pkgs.size} apps",
+                )
+            },
             sourcePaths = pkgs,
             destPath = InstalledAppsRepository.BACKUP_DIR,
         )
         FileOperationService.start(context)
-        observeTaskCompletion(taskId, errorMessage = "Falha no backup — verifique a fila de tarefas")
+        observeTaskCompletion(
+            taskId,
+            errorMessage = tr(
+                "Falha no backup — verifique a fila de tarefas",
+                "Backup failed — check task queue",
+                "Error en la copia — revisa la cola de tareas",
+            ),
+        )
     }
 
     /** Desinstala os selecionados (silencioso com Root/Shizuku/ADB; senão UI do sistema). */
@@ -131,7 +147,15 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         clearSelection()
         val taskId = TaskQueueManager.enqueue(
             type = TaskType.UNINSTALL_APPS,
-            title = if (pkgs.size == 1) "Desinstalando app" else "Desinstalando ${pkgs.size} apps",
+            title = if (pkgs.size == 1) {
+                tr("Desinstalando app", "Uninstalling app", "Desinstalando app")
+            } else {
+                tr(
+                    "Desinstalando ${pkgs.size} apps",
+                    "Uninstalling ${pkgs.size} apps",
+                    "Desinstalando ${pkgs.size} apps",
+                )
+            },
             sourcePaths = pkgs,
             destPath = "",
         )
@@ -144,18 +168,39 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         val pkgs = uiState.selection.toList()
         if (pkgs.isEmpty()) return
         if (!uiState.isPrivileged) {
-            showMessage("Limpar cache exige Root, Shizuku ou ADB ativo")
+            showMessage(
+                tr(
+                    "Limpar cache exige Root, Shizuku ou ADB ativo",
+                    "Clearing cache requires Root, Shizuku, or active ADB",
+                    "Limpiar caché requiere Root, Shizuku o ADB activo",
+                ),
+            )
             return
         }
         clearSelection()
         val taskId = TaskQueueManager.enqueue(
             type = TaskType.CLEAR_CACHE_APPS,
-            title = if (pkgs.size == 1) "Limpando cache" else "Limpando cache de ${pkgs.size} apps",
+            title = if (pkgs.size == 1) {
+                tr("Limpando cache", "Clearing cache", "Limpiando caché")
+            } else {
+                tr(
+                    "Limpando cache de ${pkgs.size} apps",
+                    "Clearing cache for ${pkgs.size} apps",
+                    "Limpiando caché de ${pkgs.size} apps",
+                )
+            },
             sourcePaths = pkgs,
             destPath = "",
         )
         FileOperationService.start(context)
-        observeTaskCompletion(taskId, errorMessage = "Falha ao limpar cache de um ou mais apps")
+        observeTaskCompletion(
+            taskId,
+            errorMessage = tr(
+                "Falha ao limpar cache de um ou mais apps",
+                "Failed to clear cache for one or more apps",
+                "Error al limpiar caché de una o más apps",
+            ),
+        )
     }
 
     fun openDetails(packageName: String) {

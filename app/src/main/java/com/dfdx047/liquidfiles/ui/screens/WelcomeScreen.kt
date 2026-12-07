@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -109,7 +110,11 @@ fun WelcomeScreen(onGranted: () -> Unit) {
             Spacer(Modifier.height(28.dp))
 
             Text(
-                text = "Bem-vindo ao LiquidFiles",
+                text = s(
+                    "Bem-vindo ao LiquidFiles",
+                    "Welcome to LiquidFiles",
+                    "Bienvenido a LiquidFiles",
+                ),
                 style = androidx.compose.material3.MaterialTheme.typography.headlineMedium,
                 color = TextPrimary,
                 textAlign = TextAlign.Center,
@@ -119,12 +124,17 @@ fun WelcomeScreen(onGranted: () -> Unit) {
 
             Text(
                 text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    "O LiquidFiles precisa do acesso a todos os arquivos para " +
-                        "listar, organizar e abrir as pastas do seu armazenamento interno. " +
-                        "Seus arquivos nunca saem do aparelho."
+                    s(
+                        "O LiquidFiles precisa do acesso a todos os arquivos para listar, organizar e abrir as pastas do seu armazenamento interno. Seus arquivos nunca saem do aparelho.",
+                        "LiquidFiles needs all files access to list, organize, and open folders on your internal storage. Your files never leave your device.",
+                        "LiquidFiles necesita acceso a todos los archivos para listar, organizar y abrir las carpetas de tu almacenamiento interno. Tus archivos nunca salen del dispositivo.",
+                    )
                 } else {
-                    "O LiquidFiles precisa da permissão de armazenamento para " +
-                        "listar, organizar e abrir as pastas do seu armazenamento interno."
+                    s(
+                        "O LiquidFiles precisa da permissão de armazenamento para listar, organizar e abrir as pastas do seu armazenamento interno.",
+                        "LiquidFiles needs storage permission to list, organize, and open folders on your internal storage.",
+                        "LiquidFiles necesita permiso de almacenamiento para listar, organizar y abrir las carpetas de tu almacenamiento interno.",
+                    )
                 },
                 style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
                 color = TextSecondary,
@@ -135,9 +145,9 @@ fun WelcomeScreen(onGranted: () -> Unit) {
 
             GlassButton(
                 text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    "Conceder acesso a arquivos"
+                    s("Conceder acesso a arquivos", "Grant file access", "Conceder acceso a archivos")
                 } else {
-                    "Conceder permissão"
+                    s("Conceder permissão", "Grant permission", "Conceder permiso")
                 },
                 onClick = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -157,7 +167,11 @@ fun WelcomeScreen(onGranted: () -> Unit) {
             Spacer(Modifier.height(16.dp))
 
             Text(
-                text = "Ao voltar para o app, o acesso é detectado automaticamente.",
+                text = s(
+                    "Ao voltar para o app, o acesso é detectado automaticamente.",
+                    "When you return to the app, access is detected automatically.",
+                    "Al volver a la app, el acceso se detecta automáticamente.",
+                ),
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                 color = TextSecondary.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center,

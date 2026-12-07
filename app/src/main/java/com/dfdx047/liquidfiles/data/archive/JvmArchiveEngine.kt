@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles.data.archive
 
 import com.dfdx047.liquidfiles.data.packages.PackageKind
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
@@ -79,15 +80,22 @@ class JvmArchiveEngine : ArchiveEngine {
     private fun formatOrThrow(archivePath: String): ArchiveFormat {
         val format = ArchiveFormat.fromPath(archivePath)
             ?: if (PackageKind.fromPath(archivePath) != null) ArchiveFormat.ZIP else null
-            ?: throw IllegalArgumentException("Formato não suportado ou extensão desconhecida: $archivePath")
+            ?: throw IllegalArgumentException(
+                tr(
+                    "Formato não suportado ou extensão desconhecida: $archivePath",
+                    "Unsupported format or unknown extension: $archivePath",
+                    "Formato no compatible o extensión desconocida: $archivePath",
+                ),
+            )
         if (format in NATIVE_ONLY_FORMATS) throw UnsupportedOperationException(nativeRequiredMessage(format))
         return format
     }
 
-    private fun nativeRequiredMessage(format: ArchiveFormat): String =
-        "O formato ${format.label} requer o módulo nativo (NativeArchiveBridge), ainda não disponível. " +
-            "A implementação JVM suporta ZIP (inclusive dividido), 7z, TAR e " +
-            ".tar.gz/.tar.bz2/.tar.xz/.tar.lz4."
+    private fun nativeRequiredMessage(format: ArchiveFormat): String = tr(
+        "O formato ${format.label} requer o módulo nativo (NativeArchiveBridge), ainda não disponível. A implementação JVM suporta ZIP (inclusive dividido), 7z, TAR e .tar.gz/.tar.bz2/.tar.xz/.tar.lz4.",
+        "The ${format.label} format requires the native module (NativeArchiveBridge), not yet available. The JVM implementation supports ZIP (including split), 7z, TAR, and .tar.gz/.tar.bz2/.tar.xz/.tar.lz4.",
+        "El formato ${format.label} requiere el módulo nativo (NativeArchiveBridge), aún no disponible. La implementación JVM admite ZIP (incluido dividido), 7z, TAR y .tar.gz/.tar.bz2/.tar.xz/.tar.lz4.",
+    )
 
     // ------------------------------------------------------------------
     // Utilidades de caminho / segurança
@@ -110,7 +118,13 @@ class JvmArchiveEngine : ArchiveEngine {
         val targetCanonical = target.canonicalFile
         val destPrefix = destCanonical.path + File.separator
         if (targetCanonical != destCanonical && !targetCanonical.path.startsWith(destPrefix)) {
-            throw IOException("Entrada fora do diretório de destino (Zip Slip): $entryPath")
+            throw IOException(
+                tr(
+                    "Entrada fora do diretório de destino (Zip Slip): $entryPath",
+                    "Entry outside destination directory (Zip Slip): $entryPath",
+                    "Entrada fuera del directorio de destino (Zip Slip): $entryPath",
+                ),
+            )
         }
         return targetCanonical
     }
@@ -134,7 +148,9 @@ class JvmArchiveEngine : ArchiveEngine {
         withContext(Dispatchers.IO) {
             val format = formatOrThrow(archivePath)
             val file = File(archivePath).absoluteFile
-            if (!file.isFile) throw IOException("Arquivo não encontrado: $archivePath")
+            if (!file.isFile) throw IOException(
+                tr("Arquivo não encontrado: $archivePath", "Archive not found: $archivePath", "Archivo no encontrado: $archivePath"),
+            )
             listEntriesInternal(format, file, password)
         }
 
@@ -157,7 +173,9 @@ class JvmArchiveEngine : ArchiveEngine {
         ArchiveFormat.TAR_BZ2 -> BZip2CompressorInputStream(input)
         ArchiveFormat.TAR_XZ -> XZCompressorInputStream(input)
         ArchiveFormat.TAR_LZ4 -> FramedLZ4CompressorInputStream(input)
-        else -> throw IllegalArgumentException("Formato TAR não reconhecido: $format")
+        else -> throw IllegalArgumentException(
+            tr("Formato TAR não reconhecido: $format", "Unrecognized TAR format: $format", "Formato TAR no reconocido: $format"),
+        )
     }
 
     private fun listZip(archive: File, password: String?): List<ArchiveEntryInfo> =
@@ -321,7 +339,13 @@ class JvmArchiveEngine : ArchiveEngine {
         openZip(archive, password).use { zip ->
             val headers = zip.fileHeaders
             if (password == null && headers.any { it.isEncrypted }) {
-                throw SecurityException("O arquivo ZIP está criptografado; informe a senha para verificá-lo.")
+                throw SecurityException(
+                    tr(
+                        "O arquivo ZIP está criptografado; informe a senha para verificá-lo.",
+                        "ZIP archive is encrypted; provide a password to verify it.",
+                        "El archivo ZIP está cifrado; proporciona la contraseña para verificarlo.",
+                    ),
+                )
             }
             val totalBytes = headers.asSequence()
                 .filter { !it.isDirectory }
@@ -440,17 +464,31 @@ class JvmArchiveEngine : ArchiveEngine {
     ): Unit = withContext(Dispatchers.IO) {
         val format = formatOrThrow(archivePath)
         val archiveFile = File(archivePath).absoluteFile
-        if (!archiveFile.isFile) throw IOException("Arquivo não encontrado: $archivePath")
+        if (!archiveFile.isFile) throw IOException(
+            tr("Arquivo não encontrado: $archivePath", "Archive not found: $archivePath", "Archivo no encontrado: $archivePath"),
+        )
 
         val destDir = if (options.inPlace) {
             archiveFile.parentFile?.absolutePath
-                ?: throw IOException("Arquivo sem pasta pai para extração no local: $archivePath")
+                ?: throw IOException(
+                    tr(
+                        "Arquivo sem pasta pai para extração no local: $archivePath",
+                        "Archive has no parent folder for in-place extraction: $archivePath",
+                        "Archivo sin carpeta contenedora para extracción in-place: $archivePath",
+                    ),
+                )
         } else {
             options.destDir
         }
         val dest = File(destDir).absoluteFile
         if (!dest.isDirectory && !dest.mkdirs()) {
-            throw IOException("Não foi possível criar o diretório de destino: $destDir")
+            throw IOException(
+                tr(
+                    "Não foi possível criar o diretório de destino: $destDir",
+                    "Could not create destination directory: $destDir",
+                    "No se pudo crear el directorio de destino: $destDir",
+                ),
+            )
         }
 
         val useJournal = options.inPlace || options.resumeFromJournal
@@ -472,7 +510,13 @@ class JvmArchiveEngine : ArchiveEngine {
         var entries: List<ArchiveEntryInfo>? = null
         if (options.verifyFirst) {
             val result = verifyInternal(format, archiveFile, options.password, onProgress)
-            if (!result.intact) throw IOException("Verificação de integridade falhou; extração abortada.")
+            if (!result.intact) throw IOException(
+                tr(
+                    "Verificação de integridade falhou; extração abortada.",
+                    "Integrity check failed; extraction aborted.",
+                    "Falló la verificación de integridad; extracción abortada.",
+                ),
+            )
             entries = result.entries
         }
         val needList = entries == null &&
@@ -550,7 +594,13 @@ class JvmArchiveEngine : ArchiveEngine {
         openZip(archiveFile, options.password).use { zip ->
             val headers = zip.fileHeaders
             if (options.password == null && headers.any { it.isEncrypted }) {
-                throw SecurityException("O arquivo ZIP está criptografado; informe a senha para extraí-lo.")
+                throw SecurityException(
+                    tr(
+                        "O arquivo ZIP está criptografado; informe a senha para extraí-lo.",
+                        "ZIP archive is encrypted; provide a password to extract it.",
+                        "El archivo ZIP está cifrado; proporciona la contraseña para extraerlo.",
+                    ),
+                )
             }
             var processed = 0L
             for (header in headers) {
@@ -561,7 +611,13 @@ class JvmArchiveEngine : ArchiveEngine {
                 val target = safeResolve(dest, entryPath)
                 if (header.isDirectory) {
                     if (!target.isDirectory && !target.mkdirs()) {
-                        throw IOException("Não foi possível criar o diretório: ${target.path}")
+                        throw IOException(
+                            tr(
+                                "Não foi possível criar o diretório: ${target.path}",
+                                "Could not create directory: ${target.path}",
+                                "No se pudo crear el directorio: ${target.path}",
+                            ),
+                        )
                     }
                 } else {
                     onProgress?.onProgress(ArchiveProgress(entryPath, processed, totalBytes))
@@ -598,7 +654,13 @@ class JvmArchiveEngine : ArchiveEngine {
                     val target = safeResolve(dest, entryPath)
                     if (entry.isDirectory) {
                         if (!target.isDirectory && !target.mkdirs()) {
-                            throw IOException("Não foi possível criar o diretório: ${target.path}")
+                            throw IOException(
+                            tr(
+                                "Não foi possível criar o diretório: ${target.path}",
+                                "Could not create directory: ${target.path}",
+                                "No se pudo crear el directorio: ${target.path}",
+                            ),
+                        )
                         }
                     } else {
                         onProgress?.onProgress(ArchiveProgress(entryPath, processed, totalBytes))
@@ -656,7 +718,13 @@ class JvmArchiveEngine : ArchiveEngine {
                 }
                 if (entry.isDirectory) {
                     if (!target.isDirectory && !target.mkdirs()) {
-                        throw IOException("Não foi possível criar o diretório: ${target.path}")
+                        throw IOException(
+                            tr(
+                                "Não foi possível criar o diretório: ${target.path}",
+                                "Could not create directory: ${target.path}",
+                                "No se pudo crear el directorio: ${target.path}",
+                            ),
+                        )
                     }
                 } else {
                     onProgress?.onProgress(ArchiveProgress(entryPath, processed, totalBytes))
@@ -723,19 +791,36 @@ class JvmArchiveEngine : ArchiveEngine {
         val format = options.format
         if (format in NATIVE_ONLY_FORMATS) throw UnsupportedOperationException(nativeRequiredMessage(format))
         if (format !in supportedFormats) {
-            throw IllegalArgumentException("Formato não suportado pela implementação JVM: ${format.label}")
+            throw IllegalArgumentException(
+                tr(
+                    "Formato não suportado pela implementação JVM: ${format.label}",
+                    "Format not supported by JVM implementation: ${format.label}",
+                    "Formato no compatible con la implementación JVM: ${format.label}",
+                ),
+            )
         }
         if (options.encryptFileNames) {
             throw UnsupportedOperationException(
-                "Criptografia de nomes de arquivo não é suportada pelas bibliotecas JVM (ZIP/7z); " +
-                    "requer o módulo nativo (NativeArchiveBridge, RAR)."
+                tr(
+                    "Criptografia de nomes de arquivo não é suportada pelas bibliotecas JVM (ZIP/7z); requer o módulo nativo (NativeArchiveBridge, RAR).",
+                    "Filename encryption is not supported by JVM libraries (ZIP/7z); requires native module (NativeArchiveBridge, RAR).",
+                    "El cifrado de nombres de archivo no es compatible con las bibliotecas JVM (ZIP/7z); requiere módulo nativo (NativeArchiveBridge, RAR).",
+                ),
             )
         }
-        if (sourcePaths.isEmpty()) throw IllegalArgumentException("Nenhum item selecionado para compactar.")
+        if (sourcePaths.isEmpty()) throw IllegalArgumentException(
+            tr(
+                "Nenhum item selecionado para compactar.",
+                "No items selected to compress.",
+                "Ningún elemento seleccionado para comprimir.",
+            ),
+        )
 
         val sources = sourcePaths.map { path ->
             File(path).absoluteFile.also {
-                if (!it.exists()) throw IOException("Origem não encontrada: $path")
+                if (!it.exists()) throw IOException(
+                    tr("Origem não encontrada: $path", "Source not found: $path", "Origen no encontrado: $path"),
+                )
             }
         }
 
@@ -973,7 +1058,13 @@ class JvmArchiveEngine : ArchiveEngine {
         ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(output, bzip2LevelFor(level))
         ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(output, xzPresetFor(level))
         ArchiveFormat.TAR_LZ4 -> FramedLZ4CompressorOutputStream(output)
-        else -> throw IllegalArgumentException("Formato TAR não suportado para escrita: $format")
+        else -> throw IllegalArgumentException(
+            tr(
+                "Formato TAR não suportado para escrita: $format",
+                "TAR format not supported for writing: $format",
+                "Formato TAR no compatible para escritura: $format",
+            ),
+        )
     }
 
     // ------------------------------------------------------------------

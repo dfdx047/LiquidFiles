@@ -64,6 +64,8 @@ import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
+import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -118,7 +120,11 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
                 items = reloadTrash()
                 onRestored()
             } else {
-                errorMessage = "Não foi possível restaurar \"${item.name}\" (verifique permissões/SAF)"
+                errorMessage = tr(
+                    "Não foi possível restaurar \"${item.name}\" (verifique permissões/SAF)",
+                    "Could not restore \"${item.name}\" (check permissions/SAF)",
+                    "No se pudo restaurar \"${item.name}\" (verifica permisos/SAF)",
+                )
             }
             busyId = null
         }
@@ -133,7 +139,11 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
             val ok = runCatching { TrashManager.deleteForever(backend, item) }.getOrDefault(false)
             backend.close()
             if (ok) items = reloadTrash()
-            else errorMessage = "Não foi possível excluir \"${item.name}\" permanentemente"
+            else errorMessage = tr(
+                "Não foi possível excluir \"${item.name}\" permanentemente",
+                "Could not permanently delete \"${item.name}\"",
+                "No se pudo eliminar \"${item.name}\" permanentemente",
+            )
             busyId = null
         }
     }
@@ -146,7 +156,11 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
             backend.close()
             items = reloadTrash()
             if (!ok || items.isNotEmpty()) {
-                errorMessage = "Alguns itens não puderam ser removidos da Lixeira"
+                errorMessage = tr(
+                    "Alguns itens não puderam ser removidos da Lixeira",
+                    "Some items could not be removed from Trash",
+                    "Algunos elementos no se pudieron eliminar de la Papelera",
+                )
             }
         }
     }
@@ -176,7 +190,7 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
         ) {
             GlassIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Voltar",
+                contentDescription = s("Voltar", "Back", "Volver"),
                 onClick = onClose,
                 size = if (compact) 36.dp else 42.dp,
             )
@@ -202,14 +216,14 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Lixeira",
+                        text = s("Lixeira", "Trash", "Papelera"),
                         color = TextPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.weight(1f))
                     GlassButton(
-                        text = "Esvaziar",
+                        text = s("Esvaziar", "Empty", "Vaciar"),
                         icon = Icons.Rounded.DeleteSweep,
                         onClick = { showEmptyDialog = true },
                         enabled = items.isNotEmpty(),
@@ -227,9 +241,17 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
         ) {
             Column {
                 Text(
-                    text = "Os itens excluídos ficam na lixeira por $retentionDays " +
-                        (if (retentionDays == 1) "dia" else "dias") +
-                        " antes da remoção automática definitiva.",
+                    text = s(
+                        "Os itens excluídos ficam na lixeira por $retentionDays " +
+                            (if (retentionDays == 1) "dia" else "dias") +
+                            " antes da remoção automática definitiva.",
+                        "Deleted items stay in Trash for $retentionDays " +
+                            (if (retentionDays == 1) "day" else "days") +
+                            " before automatic permanent removal.",
+                        "Los elementos eliminados permanecen en la papelera durante $retentionDays " +
+                            (if (retentionDays == 1) "día" else "días") +
+                            " antes de su eliminación automática definitiva.",
+                    ),
                     color = TextSecondary,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -244,11 +266,16 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = when {
-                            loading -> "Carregando itens…"
-                            items.isEmpty() -> "Lixeira vazia"
-                            else -> "${items.size} " +
-                                (if (items.size == 1) "item" else "itens") +
-                                " · ${formatSize(totalSize)}"
+                            loading -> s("Carregando itens…", "Loading items…", "Cargando elementos…")
+                            items.isEmpty() -> s("Lixeira vazia", "Trash is empty", "Papelera vacía")
+                            else -> s(
+                                "${items.size} " + (if (items.size == 1) "item" else "itens") +
+                                    " · ${formatSize(totalSize)}",
+                                "${items.size} " + (if (items.size == 1) "item" else "items") +
+                                    " · ${formatSize(totalSize)}",
+                                "${items.size} " + (if (items.size == 1) "elemento" else "elementos") +
+                                    " · ${formatSize(totalSize)}",
+                            )
                         },
                         color = TextPrimary,
                         style = MaterialTheme.typography.labelLarge,
@@ -302,8 +329,8 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
     if (showEmptyDialog) {
         GlassDialog(
             onDismiss = { showEmptyDialog = false },
-            title = "Esvaziar lixeira?",
-            confirmText = "Esvaziar",
+            title = s("Esvaziar lixeira?", "Empty trash?", "¿Vaciar papelera?"),
+            confirmText = s("Esvaziar", "Empty", "Vaciar"),
             danger = true,
             onConfirm = {
                 showEmptyDialog = false
@@ -311,9 +338,17 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
             },
         ) {
             Text(
-                text = "Todos os ${items.size} " +
-                    (if (items.size == 1) "item" else "itens") +
-                    " serão removidos definitivamente. Essa ação não pode ser desfeita.",
+                text = s(
+                    "Todos os ${items.size} " +
+                        (if (items.size == 1) "item" else "itens") +
+                        " serão removidos definitivamente. Essa ação não pode ser desfeita.",
+                    "All ${items.size} " +
+                        (if (items.size == 1) "item" else "items") +
+                        " will be permanently deleted. This action cannot be undone.",
+                    "Todos los ${items.size} " +
+                        (if (items.size == 1) "elemento" else "elementos") +
+                        " se eliminarán definitivamente. Esta acción no se puede deshacer.",
+                ),
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -362,15 +397,18 @@ private fun EmptyTrashState() {
         }
         Spacer(Modifier.height(18.dp))
         Text(
-            text = "Lixeira vazia",
+            text = s("Lixeira vazia", "Trash is empty", "Papelera vacía"),
             color = TextPrimary,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Arquivos excluídos aparecerão aqui e poderão ser restaurados " +
-                "enquanto estiverem dentro do período de retenção.",
+            text = s(
+                "Arquivos excluídos aparecerão aqui e poderão ser restaurados enquanto estiverem dentro do período de retenção.",
+                "Deleted files will appear here and can be restored while within the retention period.",
+                "Los archivos eliminados aparecerán aquí y podrán restaurarse mientras estén dentro del período de retención.",
+            ),
             color = TextSecondary,
             style = MaterialTheme.typography.labelSmall,
             textAlign = TextAlign.Center,
@@ -430,8 +468,11 @@ private fun TrashItemCard(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "${formatSize(item.sizeBytes)} · excluído em " +
-                        formatDate(item.deletedAt),
+                    text = s(
+                        "${formatSize(item.sizeBytes)} · excluído em ${formatDate(item.deletedAt)}",
+                        "${formatSize(item.sizeBytes)} · deleted on ${formatDate(item.deletedAt)}",
+                        "${formatSize(item.sizeBytes)} · eliminado el ${formatDate(item.deletedAt)}",
+                    ),
                     color = TextSecondary.copy(alpha = 0.8f),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
@@ -441,7 +482,11 @@ private fun TrashItemCard(
             Spacer(Modifier.width(6.dp))
             GlassIconButton(
                 icon = Icons.Rounded.Restore,
-                contentDescription = "Restaurar ${item.name}",
+                contentDescription = s(
+                    "Restaurar ${item.name}",
+                    "Restore ${item.name}",
+                    "Restaurar ${item.name}",
+                ),
                 onClick = onRestore,
                 size = 38.dp,
                 tint = palette.accent,
@@ -450,7 +495,11 @@ private fun TrashItemCard(
             Spacer(Modifier.width(6.dp))
             GlassIconButton(
                 icon = Icons.Rounded.DeleteForever,
-                contentDescription = "Excluir ${item.name} permanentemente",
+                contentDescription = s(
+                    "Excluir ${item.name} permanentemente",
+                    "Permanently delete ${item.name}",
+                    "Eliminar ${item.name} permanentemente",
+                ),
                 onClick = onDeleteForever,
                 size = 38.dp,
                 tint = Color(0xFFFF8A96),

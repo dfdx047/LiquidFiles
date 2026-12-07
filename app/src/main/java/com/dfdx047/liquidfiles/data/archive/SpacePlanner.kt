@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles.data.archive
 
 import android.os.StatFs
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import android.system.Os
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import java.io.File
@@ -151,17 +152,32 @@ object SpacePlanner {
     ): String? {
         val parts = mutableListOf<String>()
         if (fat32Risk) {
-            parts += "Há arquivos com mais de 4 GB: mídias FAT32 não aceitam esse tamanho. " +
-                "Use exFAT/NTFS ou o armazenamento interno."
+            parts += tr(
+                "Há arquivos com mais de 4 GB: mídias FAT32 não aceitam esse tamanho. Use exFAT/NTFS ou o armazenamento interno.",
+                "There are files larger than 4 GB: FAT32 media does not support this size. Use exFAT/NTFS or internal storage.",
+                "Hay archivos mayores de 4 GB: los medios FAT32 no admiten ese tamaño. Usa exFAT/NTFS o el almacenamiento interno.",
+            )
         }
         when {
             !canExtractNormal && !canExtractInPlace ->
-                parts += "Espaço insuficiente: libere espaço ou escolha outro destino antes de extrair."
+                parts += tr(
+                    "Espaço insuficiente: libere espaço ou escolha outro destino antes de extrair.",
+                    "Insufficient space: free up space or choose another destination before extracting.",
+                    "Espacio insuficiente: libera espacio o elige otro destino antes de extraer.",
+                )
             !canExtractNormal && canExtractInPlace ->
-                parts += "Sem espaço para extração normal; apenas no local (mesma pasta do arquivo) há espaço suficiente."
+                parts += tr(
+                    "Sem espaço para extração normal; apenas no local (mesma pasta do arquivo) há espaço suficiente.",
+                    "Not enough space for normal extraction; only in-place (same folder as archive) has enough space.",
+                    "Sin espacio para extracción normal; solo in-place (misma carpeta del archivo) hay espacio suficiente.",
+                )
         }
         if (isCrossVolume) {
-            parts += "O arquivo de origem e o destino estão em volumes diferentes."
+            parts += tr(
+                "O arquivo de origem e o destino estão em volumes diferentes.",
+                "Source archive and destination are on different volumes.",
+                "El archivo de origen y el destino están en volúmenes diferentes.",
+            )
         }
         return parts.joinToString(" ").ifEmpty { null }
     }

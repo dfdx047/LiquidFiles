@@ -2,6 +2,7 @@ package com.dfdx047.liquidfiles.data.backend.adb
 
 import com.dfdx047.liquidfiles.data.backend.ShellResult
 import com.dfdx047.liquidfiles.data.backend.shq
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.IOException
@@ -58,7 +59,9 @@ class AdbProtocolClient private constructor(
         var gotOkay = false
 
         while (true) {
-            val pkt = readPacket(input) ?: throw IOException("Conexão ADB encerrada")
+            val pkt = readPacket(input) ?: throw IOException(
+                tr("Conexão ADB encerrada", "ADB connection closed", "Conexión ADB cerrada"),
+            )
             when (pkt.command) {
                 A_OKAY -> {
                     if (pkt.arg1 == localId) {
@@ -164,7 +167,9 @@ class AdbProtocolClient private constructor(
             var sentPubKey = false
             // Aguarda mais tempo caso o diálogo "Permitir depuração" apareça para o usuário
             while (true) {
-                val pkt = readPacket(input) ?: throw IOException("Handshake ADB encerrado pelo daemon")
+                val pkt = readPacket(input) ?: throw IOException(
+                    tr("Handshake ADB encerrado pelo daemon", "ADB handshake closed by daemon", "Handshake ADB cerrado por el daemon"),
+                )
                 when (pkt.command) {
                     A_CNXN -> {
                         val negotiated = minOf(pkt.arg1.coerceAtLeast(4096), DEFAULT_MAX_DATA)
@@ -182,7 +187,13 @@ class AdbProtocolClient private constructor(
                                 writePacket(output, A_AUTH, AUTH_RSAPUBLICKEY, 0, keys.adbPublicKeyBytes())
                             } else {
                                 socket.close()
-                                throw IOException("Autorização ADB recusada pelo dispositivo")
+                                throw IOException(
+                                    tr(
+                                        "Autorização ADB recusada pelo dispositivo",
+                                        "ADB authorization denied by device",
+                                        "Autorización ADB rechazada por el dispositivo",
+                                    ),
+                                )
                             }
                         }
                     }
@@ -266,12 +277,20 @@ class AdbProtocolClient private constructor(
                 writePacket(client.output, A_OPEN, localId, 0, svc)
                 var remoteId = 0
                 while (true) {
-                    val pkt = readPacket(client.input) ?: throw IOException("Stream de escrita ADB falhou")
+                    val pkt = readPacket(client.input) ?: throw IOException(
+                        tr("Stream de escrita ADB falhou", "ADB write stream failed", "Error en el flujo de escritura ADB"),
+                    )
                     if (pkt.command == A_OKAY && pkt.arg1 == localId) {
                         remoteId = pkt.arg0
                         break
                     } else if (pkt.command == A_CLSE && pkt.arg1 == localId) {
-                        throw IOException("Daemon ADB recusou escrita em $path")
+                        throw IOException(
+                            tr(
+                                "Daemon ADB recusou escrita em $path",
+                                "ADB daemon refused writing to $path",
+                                "El daemon ADB rechazó la escritura en $path",
+                            ),
+                        )
                     }
                 }
                 val chunkMax = client.maxData.coerceAtLeast(4096)
@@ -285,7 +304,7 @@ class AdbProtocolClient private constructor(
                     }
 
                     override fun write(b: ByteArray, off: Int, len: Int) {
-                        if (streamClosed) throw IOException("Stream fechado")
+                        if (streamClosed) throw IOException(tr("Stream fechado", "Stream closed", "Flujo cerrado"))
                         var pos = off
                         var rem = len
                         while (rem > 0) {
@@ -293,10 +312,18 @@ class AdbProtocolClient private constructor(
                             val chunk = b.copyOfRange(pos, pos + step)
                             writePacket(client.output, A_WRTE, localId, remoteId, chunk)
                             while (true) {
-                                val ack = readPacket(client.input) ?: throw IOException("Conexão ADB perdida")
+                                val ack = readPacket(client.input) ?: throw IOException(
+                                    tr("Conexão ADB perdida", "ADB connection lost", "Conexión ADB perdida"),
+                                )
                                 if (ack.command == A_OKAY && ack.arg1 == localId) break
                                 if (ack.command == A_CLSE && ack.arg1 == localId) {
-                                    throw IOException("Stream de escrita fechado remotamente")
+                                    throw IOException(
+                                        tr(
+                                            "Stream de escrita fechado remotamente",
+                                            "Write stream closed remotely",
+                                            "Flujo de escritura cerrado remotamente",
+                                        ),
+                                    )
                                 }
                             }
                             pos += step

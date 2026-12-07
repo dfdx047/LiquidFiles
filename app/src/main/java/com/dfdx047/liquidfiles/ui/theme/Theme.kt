@@ -10,7 +10,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.currentAppLang
+import java.util.Locale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -319,7 +323,13 @@ fun LiquidFilesTheme(
         transparency = settings.liquidTransparency.coerceIn(0.15f, 0.95f),
         pureBlack = pureBlack,
     )
-    androidx.compose.runtime.CompositionLocalProvider(LocalLiquidPalette provides palette) {
+    val cfg = LocalConfiguration.current
+    val locale = if (!cfg.locales.isEmpty) cfg.locales[0] else Locale.getDefault()
+    val appLang = currentAppLang(locale)
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalLiquidPalette provides palette,
+        LocalAppLang provides appLang,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = LiquidTypography,

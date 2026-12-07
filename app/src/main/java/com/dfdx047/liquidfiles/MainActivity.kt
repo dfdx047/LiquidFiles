@@ -50,6 +50,7 @@ import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
 import com.dfdx047.liquidfiles.ui.dialogs.ConflictDialog
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
@@ -206,7 +207,7 @@ private fun LiquidRoot() {
                                 .substringAfterLast(':')
                                 .substringAfterLast('/')
                         }.getOrNull()?.takeIf { it.isNotBlank() }
-                            ?: "Pasta SAF"
+                            ?: tr("Pasta SAF", "SAF Folder", "Carpeta SAF")
                         SettingsRepository.addSafFolder(uri.toString(), label)
                         viewModel.refreshSafRoots()
                         viewModel.openSafFolder(uri.toString())
@@ -315,10 +316,22 @@ private fun LiquidRoot() {
                                     if (shareIntent != null) {
                                         runCatching { context.startActivity(shareIntent) }
                                     } else {
-                                        viewModel.showMessage("Não foi possível compartilhar ${entry.name}")
+                                        viewModel.showMessage(
+                                            tr(
+                                                "Não foi possível compartilhar ${entry.name}",
+                                                "Could not share ${entry.name}",
+                                                "No se pudo compartir ${entry.name}",
+                                            ),
+                                        )
                                     }
                                 } else {
-                                    viewModel.showMessage("Backend indisponível para compartilhar")
+                                    viewModel.showMessage(
+                                        tr(
+                                            "Backend indisponível para compartilhar",
+                                            "Backend unavailable for sharing",
+                                            "Backend no disponible para compartir",
+                                        ),
+                                    )
                                 }
                             }
                         },

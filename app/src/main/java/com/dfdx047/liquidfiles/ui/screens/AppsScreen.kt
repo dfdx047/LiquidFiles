@@ -74,6 +74,9 @@ import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
+import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
@@ -111,7 +114,7 @@ fun AppsScreen(
         ) {
             GlassIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Voltar",
+                contentDescription = s("Voltar", "Back", "Volver"),
                 onClick = onClose,
             )
             Box(
@@ -129,7 +132,7 @@ fun AppsScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Apps Instalados",
+                        text = s("Apps Instalados", "Installed Apps", "Apps instaladas"),
                         color = TextPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -139,7 +142,7 @@ fun AppsScreen(
             if (!ui.selectionMode) {
                 GlassIconButton(
                     icon = Icons.Rounded.SelectAll,
-                    contentDescription = "Selecionar tudo",
+                    contentDescription = s("Selecionar tudo", "Select all", "Seleccionar todo"),
                     onClick = { viewModel.selectAll() },
                 )
             }
@@ -155,16 +158,21 @@ fun AppsScreen(
             GlassTextField(
                 value = ui.query,
                 onValueChange = { viewModel.setQuery(it) },
-                placeholder = "Buscar app ou pacote…",
+                placeholder = s(
+                    "Buscar app ou pacote…",
+                    "Search app or package…",
+                    "Buscar app o paquete…",
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            val lang = LocalAppLang.current
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 AppFilter.entries.forEach { filter ->
                     GlassChip(
-                        text = filter.label,
+                        text = filter.localizedLabel(lang),
                         onClick = { viewModel.setFilter(filter) },
                         selected = ui.filter == filter,
                     )
@@ -182,7 +190,11 @@ fun AppsScreen(
                 ) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(10.dp))
-                    Text("Carregando apps…", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        s("Carregando apps…", "Loading apps…", "Cargando apps…"),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             } else if (ui.apps.isEmpty()) {
                 Column(
@@ -196,7 +208,15 @@ fun AppsScreen(
                             Icon(Icons.Rounded.Search, null, tint = TextSecondary, modifier = Modifier.size(36.dp))
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = if (ui.query.isNotEmpty()) "Nenhum resultado para \"${ui.query}\"" else "Nenhum app",
+                                text = if (ui.query.isNotEmpty()) {
+                                    s(
+                                        "Nenhum resultado para \"${ui.query}\"",
+                                        "No results for \"${ui.query}\"",
+                                        "Sin resultados para \"${ui.query}\"",
+                                    )
+                                } else {
+                                    s("Nenhum app", "No apps", "Ninguna app")
+                                },
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
@@ -260,7 +280,11 @@ fun AppsScreen(
             ) {
                 GlassPill(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                     Text(
-                        text = "${ui.selection.size} selecionado(s)",
+                        text = s(
+                            "${ui.selection.size} selecionado(s)",
+                            "${ui.selection.size} selected",
+                            "${ui.selection.size} seleccionado(s)",
+                        ),
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 6.dp),
@@ -272,13 +296,13 @@ fun AppsScreen(
                     ) {
                         GlassIconButton(
                             icon = Icons.Rounded.Backup,
-                            contentDescription = "Backup APK",
+                            contentDescription = s("Backup APK", "Backup APK", "Copia de APK"),
                             onClick = { viewModel.backupSelected() },
                             size = 40.dp,
                         )
                         GlassIconButton(
                             icon = Icons.Rounded.Delete,
-                            contentDescription = "Desinstalar",
+                            contentDescription = s("Desinstalar", "Uninstall", "Desinstalar"),
                             onClick = { viewModel.uninstallSelected() },
                             size = 40.dp,
                             tint = Color(0xFFFF8A96),
@@ -286,7 +310,7 @@ fun AppsScreen(
                         if (ui.isPrivileged) {
                             GlassIconButton(
                                 icon = Icons.Rounded.DeleteSweep,
-                                contentDescription = "Limpar cache",
+                                contentDescription = s("Limpar cache", "Clear cache", "Limpiar caché"),
                                 onClick = { viewModel.clearCacheSelected() },
                                 size = 40.dp,
                             )
@@ -294,7 +318,7 @@ fun AppsScreen(
                         if (ui.selection.size == 1) {
                             GlassIconButton(
                                 icon = Icons.Rounded.Info,
-                                contentDescription = "Info do sistema",
+                                contentDescription = s("Info do sistema", "System info", "Info del sistema"),
                                 onClick = {
                                     viewModel.openDetails(ui.selection.first())
                                     viewModel.clearSelection()
@@ -304,7 +328,7 @@ fun AppsScreen(
                         }
                         GlassIconButton(
                             icon = Icons.Rounded.Close,
-                            contentDescription = "Fechar seleção",
+                            contentDescription = s("Fechar seleção", "Close selection", "Cerrar selección"),
                             onClick = { viewModel.clearSelection() },
                             size = 40.dp,
                         )
@@ -377,7 +401,13 @@ private fun AppRow(
             )
             Text(
                 text = "${app.packageName} · v${app.versionName} · ${formatSize(app.sizeBytes)}" +
-                    if (app.splitCount > 0) " · ${app.splitCount + 1} splits" else if (app.isSystem) " · Sistema" else "",
+                    if (app.splitCount > 0) {
+                        " · ${app.splitCount + 1} splits"
+                    } else if (app.isSystem) {
+                        s(" · Sistema", " · System", " · Sistema")
+                    } else {
+                        ""
+                    },
                 color = TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,

@@ -58,6 +58,11 @@ import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
+import com.dfdx047.liquidfiles.ui.i18n.localizedShortLabel
+import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 import java.io.File
@@ -133,10 +138,15 @@ fun CompressDialog(
         else -> defaultDir.trimEnd('/') + "/" + finalName
     }
 
+    val lang = LocalAppLang.current
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Compactar ${sourcePaths.size} ${if (sourcePaths.size == 1) "item" else "itens"}",
-        confirmText = "Compactar",
+        title = s(
+            "Compactar ${sourcePaths.size} ${if (sourcePaths.size == 1) "item" else "itens"}",
+            "Compress ${sourcePaths.size} ${if (sourcePaths.size == 1) "item" else "items"}",
+            "Comprimir ${sourcePaths.size} ${if (sourcePaths.size == 1) "elemento" else "elementos"}",
+        ),
+        confirmText = s("Compactar", "Compress", "Comprimir"),
         confirmEnabled = outputPath.isNotBlank(),
         onConfirm = {
             onConfirm(
@@ -157,11 +167,11 @@ fun CompressDialog(
             GlassTextField(
                 value = name,
                 onValueChange = { name = it },
-                placeholder = "Nome do arquivo de saída",
+                placeholder = s("Nome do arquivo de saída", "Output archive name", "Nombre del archivo de salida"),
             )
             Spacer(Modifier.height(12.dp))
 
-            Text("Formato", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(s("Formato", "Format", "Formato"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -180,7 +190,11 @@ fun CompressDialog(
             }
 
             Spacer(Modifier.height(12.dp))
-            Text("Nível de compressão", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(
+                s("Nível de compressão", "Compression level", "Nivel de compresión"),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
             Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -188,7 +202,7 @@ fun CompressDialog(
             ) {
                 CompressionLevel.entries.forEach { l ->
                     GlassChip(
-                        text = l.name,
+                        text = l.localizedShortLabel(lang),
                         onClick = { level = l },
                         selected = level == l,
                     )
@@ -196,7 +210,7 @@ fun CompressDialog(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = level.label,
+                text = level.localizedLabel(lang),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary.copy(alpha = 0.8f),
             )
@@ -211,7 +225,7 @@ fun CompressDialog(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Senha (AES-256, opcional)",
+                        text = s("Senha (AES-256, opcional)", "Password (AES-256, optional)", "Contraseña (AES-256, opcional)"),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                     )
@@ -226,7 +240,11 @@ fun CompressDialog(
             } else {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Senha disponível apenas para ZIP (AES-256)",
+                    text = s(
+                        "Senha disponível apenas para ZIP (AES-256)",
+                        "Password available only for ZIP (AES-256)",
+                        "Contraseña disponible solo para ZIP (AES-256)",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary.copy(alpha = 0.7f),
                 )
@@ -236,12 +254,19 @@ fun CompressDialog(
             ArchiveCheckRow(
                 checked = separatePerItem,
                 onToggle = { separatePerItem = !separatePerItem },
-                label = "Criar um arquivo separado para cada item selecionado",
+                label = s(
+                    "Criar um arquivo separado para cada item selecionado",
+                    "Create a separate archive for each selected item",
+                    "Crear un archivo separado para cada elemento seleccionado",
+                ),
             )
             if (separatePerItem) {
                 Text(
-                    text = "Um arquivo por item, com o nome de cada item + a extensão " +
-                        "do formato (em colisão de nomes, sufixos .001, .002…).",
+                    text = s(
+                        "Um arquivo por item, com o nome de cada item + a extensão do formato (em colisão de nomes, sufixos .001, .002…).",
+                        "One archive per item, named after each item + format extension (on name collision, .001, .002… suffixes).",
+                        "Un archivo por elemento, con el nombre de cada uno + extensión del formato (en colisión, sufijos .001, .002…).",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary.copy(alpha = 0.7f),
                     modifier = Modifier.padding(start = 40.dp, top = 2.dp, bottom = 2.dp),
@@ -251,12 +276,19 @@ fun CompressDialog(
             ArchiveCheckRow(
                 checked = deleteSource,
                 onToggle = { deleteSource = !deleteSource },
-                label = "Apagar arquivos de origem após comprimir",
+                label = s(
+                    "Apagar arquivos de origem após comprimir",
+                    "Delete source files after compressing",
+                    "Eliminar archivos de origen tras comprimir",
+                ),
             )
             if (deleteSource) {
                 Text(
-                    text = "As origens só serão apagadas depois que TODA a compactação " +
-                        "concluir sem erros.",
+                    text = s(
+                        "As origens só serão apagadas depois que TODA a compactação concluir sem erros.",
+                        "Source files will only be deleted after the ENTIRE compression finishes without errors.",
+                        "Los archivos de origen solo se eliminarán después de que TODA la compresión finalice sin errores.",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFFBBF24).copy(alpha = 0.85f),
                     modifier = Modifier.padding(start = 40.dp, top = 2.dp),
@@ -342,7 +374,7 @@ private fun PasswordGlassField(
             )
         }
         GlassButton(
-            text = if (visible) "Ocultar" else "Mostrar",
+            text = if (visible) s("Ocultar", "Hide", "Ocultar") else s("Mostrar", "Show", "Mostrar"),
             onClick = onToggleVisible,
         )
     }
@@ -403,7 +435,13 @@ fun ExtractDialog(
             }
         }
         result.onSuccess { plan = it }
-            .onFailure { loadError = it.message ?: "Falha ao ler o arquivo compactado" }
+            .onFailure {
+                loadError = it.message ?: tr(
+                    "Falha ao ler o arquivo compactado",
+                    "Failed to read archive",
+                    "Error al leer el archivo comprimido",
+                )
+            }
         loading = false
     }
 
@@ -428,8 +466,12 @@ fun ExtractDialog(
 
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Extrair ${File(archivePath).name}",
-        confirmText = "Extrair",
+        title = s(
+            "Extrair ${File(archivePath).name}",
+            "Extract ${File(archivePath).name}",
+            "Extraer ${File(archivePath).name}",
+        ),
+        confirmText = s("Extrair", "Extract", "Extraer"),
         confirmEnabled = !loading && loadError == null &&
             (inPlace || destDir.isNotBlank()) && spaceOk,
         onConfirm = { onConfirm(buildOptions(resume = false)) },
@@ -444,28 +486,35 @@ fun ExtractDialog(
                         .padding(12.dp),
                 ) {
                     Text(
-                        text = "Extração interrompida encontrada",
+                        text = s(
+                            "Extração interrompida encontrada",
+                            "Interrupted extraction found",
+                            "Extracción interrumpida encontrada",
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                         color = Color(0xFFFBBF24),
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "${j.completedEntries.size} de ${j.totalEntries} entradas " +
-                            "concluídas (destino: ${j.destDir}).",
+                        text = s(
+                            "${j.completedEntries.size} de ${j.totalEntries} entradas concluídas (destino: ${j.destDir}).",
+                            "${j.completedEntries.size} of ${j.totalEntries} entries completed (destination: ${j.destDir}).",
+                            "${j.completedEntries.size} de ${j.totalEntries} entradas completadas (destino: ${j.destDir}).",
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassButton(
-                            text = "Continuar (Resume)",
+                            text = s("Continuar (Resume)", "Resume", "Reanudar"),
                             onClick = {
                                 destDir = j.destDir
                                 onConfirm(buildOptions(resume = true, overrideDestDir = j.destDir))
                             },
                         )
                         GlassButton(
-                            text = "Limpar journal",
+                            text = s("Limpar journal", "Clear journal", "Limpiar registro"),
                             onClick = {
                                 scope.launch(Dispatchers.IO) {
                                     ArchiveJournal.clear(archivePath)
@@ -479,25 +528,29 @@ fun ExtractDialog(
             }
 
             // ---- destino
-            Text("Pasta de destino", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(
+                s("Pasta de destino", "Destination folder", "Carpeta de destino"),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
             Spacer(Modifier.height(6.dp))
             if (inPlace) {
                 val archiveDir = File(archivePath).parentFile?.absolutePath ?: destDir
                 DetailRow(
-                    label = "Destino (modo In-Place)",
+                    label = s("Destino (modo In-Place)", "Destination (In-Place mode)", "Destino (modo In-Place)"),
                     value = archiveDir,
                 )
             } else {
                 GlassTextField(
                     value = destDir,
                     onValueChange = { destDir = it },
-                    placeholder = "Caminho de destino",
+                    placeholder = s("Caminho de destino", "Destination path", "Ruta de destino"),
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlassChip(text = "Interno", onClick = { destDir = "/storage/emulated/0" })
-                    GlassChip(text = "Downloads", onClick = { destDir = "/storage/emulated/0/Download" })
-                    GlassChip(text = "Documentos", onClick = { destDir = "/storage/emulated/0/Documents" })
+                    GlassChip(text = s("Interno", "Internal", "Interno"), onClick = { destDir = "/storage/emulated/0" })
+                    GlassChip(text = s("Downloads", "Downloads", "Descargas"), onClick = { destDir = "/storage/emulated/0/Download" })
+                    GlassChip(text = s("Documentos", "Documents", "Documentos"), onClick = { destDir = "/storage/emulated/0/Documents" })
                 }
             }
 
@@ -515,7 +568,7 @@ fun ExtractDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Planejando espaço…",
+                        text = s("Planejando espaço…", "Planning space…", "Calculando espacio…"),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                     )
@@ -530,18 +583,20 @@ fun ExtractDialog(
                 plan != null -> {
                     val p = plan!!
                     DetailRow(
-                        label = "Espaço livre no destino",
+                        label = s("Espaço livre no destino", "Free space at destination", "Espacio libre en el destino"),
                         value = formatSize(p.availableBytes),
                     )
                     DetailRow(
-                        label = "Modo Normal — necessário",
+                        label = s("Modo Normal — necessário", "Normal Mode — required", "Modo Normal — necesario"),
                         value = formatSize(p.requiredNormalBytes) +
-                            (if (p.canExtractNormal) "  ✓ cabe" else "  ✗ NÃO cabe"),
+                            if (p.canExtractNormal) s("  ✓ cabe", "  ✓ fits", "  ✓ cabe")
+                            else s("  ✗ NÃO cabe", "  ✗ DOES NOT fit", "  ✗ NO cabe"),
                     )
                     DetailRow(
-                        label = "Modo In-Place — necessário",
+                        label = s("Modo In-Place — necessário", "In-Place Mode — required", "Modo In-Place — necesario"),
                         value = formatSize(p.requiredInPlaceBytes) +
-                            (if (p.canExtractInPlace) "  ✓ cabe" else "  ✗ NÃO cabe"),
+                            if (p.canExtractInPlace) s("  ✓ cabe", "  ✓ fits", "  ✓ cabe")
+                            else s("  ✗ NÃO cabe", "  ✗ DOES NOT fit", "  ✗ NO cabe"),
                     )
                     p.warningMessage?.let { warning ->
                         Spacer(Modifier.height(8.dp))
@@ -555,10 +610,17 @@ fun ExtractDialog(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (inPlace) {
-                                "Espaço insuficiente até para o modo In-Place."
+                                s(
+                                    "Espaço insuficiente até para o modo In-Place.",
+                                    "Insufficient space even for In-Place mode.",
+                                    "Espacio insuficiente incluso para el modo In-Place.",
+                                )
                             } else {
-                                "Espaço insuficiente no destino (ative o modo In-Place " +
-                                    "ou libere espaço)."
+                                s(
+                                    "Espaço insuficiente no destino (ative o modo In-Place ou libere espaço).",
+                                    "Insufficient space at destination (enable In-Place mode or free up space).",
+                                    "Espacio insuficiente en el destino (activa el modo In-Place o libera espacio).",
+                                )
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFFF8A96),
@@ -583,12 +645,16 @@ fun ExtractDialog(
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "Extração In-Place",
+                        text = s("Extração In-Place", "In-Place Extraction", "Extracción In-Place"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary,
                     )
                     Text(
-                        text = "Extrai na pasta do próprio arquivo e o remove ao concluir.",
+                        text = s(
+                            "Extrai na pasta do próprio arquivo e o remove ao concluir.",
+                            "Extracts into the archive's folder and deletes it upon completion.",
+                            "Extrae en la carpeta del propio archivo y lo elimina al terminar.",
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                     )
@@ -608,12 +674,20 @@ fun ExtractDialog(
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "Verificar integridade antes (Verify First)",
+                        text = s(
+                            "Verificar integridade antes (Verify First)",
+                            "Verify integrity first (Verify First)",
+                            "Verificar integridad antes (Verify First)",
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary,
                     )
                     Text(
-                        text = "Passada de CRC antes de gravar qualquer arquivo.",
+                        text = s(
+                            "Passada de CRC antes de gravar qualquer arquivo.",
+                            "CRC check pass before writing any file.",
+                            "Comprobación CRC antes de escribir cualquier archivo.",
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                     )
@@ -624,7 +698,11 @@ fun ExtractDialog(
 
             // ---- senha opcional
             Text(
-                text = "Senha (apenas se o arquivo tiver entradas criptografadas)",
+                text = s(
+                    "Senha (apenas se o arquivo tiver entradas criptografadas)",
+                    "Password (only if archive has encrypted entries)",
+                    "Contraseña (solo si el archivo tiene entradas cifradas)",
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
             )

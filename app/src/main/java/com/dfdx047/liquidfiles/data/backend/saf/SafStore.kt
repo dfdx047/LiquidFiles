@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.ui.i18n.tr
 
 data class SafRoot(val id: String, val uri: String, val displayName: String)
 
@@ -39,5 +40,5 @@ object SafStore {
         Uri.decode(uri.lastPathSegment.orEmpty())
             .substringAfterLast(':')
             .substringAfterLast('/')
-            .ifBlank { "Pasta SAF" }
+            .ifBlank { tr("Pasta SAF", "SAF Folder", "Carpeta SAF") }
 }

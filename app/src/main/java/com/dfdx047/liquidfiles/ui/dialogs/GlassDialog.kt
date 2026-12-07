@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -62,9 +63,10 @@ fun GlassDialog(
     onConfirm: () -> Unit,
     confirmEnabled: Boolean = true,
     danger: Boolean = false,
-    dismissText: String = "Cancelar",
+    dismissText: String? = null,
     content: @Composable () -> Unit,
 ) {
+    val resolvedDismiss = dismissText ?: s("Cancelar", "Cancel", "Cancelar")
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -125,9 +127,9 @@ fun GlassDialog(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (dismissText.isNotEmpty()) {
+                        if (resolvedDismiss.isNotEmpty()) {
                             GlassButton(
-                                text = dismissText,
+                                text = resolvedDismiss,
                                 onClick = { requestDismiss() },
                             )
                             Spacer(Modifier.width(10.dp))

@@ -66,6 +66,7 @@ import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.AdbConnectDialog
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
@@ -117,19 +118,19 @@ fun StorageModeSheet(
                 .padding(bottom = 26.dp),
         ) {
             Text(
-                text = "Armazenamentos & Modos",
+                text = s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos"),
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary,
             )
             Spacer(Modifier.height(14.dp))
 
             // ---------------------------------------------------- armazenamentos
-            SectionLabel("ARMAZENAMENTOS")
+            SectionLabel(s("ARMAZENAMENTOS", "STORAGE", "ALMACENAMIENTO"))
 
             StorageRow(
                 icon = Icons.Rounded.PhoneAndroid,
                 tint = MaterialTheme.colorScheme.primary,
-                title = "Armazenamento Interno",
+                title = s("Armazenamento Interno", "Internal Storage", "Almacenamiento interno"),
                 subtitle = "/storage/emulated/0",
                 onClick = {
                     val existing = ui.tabs.firstOrNull { it.mode == BackendMode.LOCAL }
@@ -142,9 +143,16 @@ fun StorageModeSheet(
             StorageRow(
                 icon = Icons.Rounded.Shield,
                 tint = Color(0xFFFBBF24),
-                title = "Raiz do Sistema  /",
-                subtitle = if (ui.rootStatus == RootStatus.ACTIVE) "Root ativo — tocar para abrir"
-                else "Requer root (Magisk / KernelSU / APatch)",
+                title = s("Raiz do Sistema  /", "System Root  /", "Raíz del sistema  /"),
+                subtitle = if (ui.rootStatus == RootStatus.ACTIVE) {
+                    s("Root ativo — tocar para abrir", "Root active — tap to open", "Root activo — tocar para abrir")
+                } else {
+                    s(
+                        "Requer root (Magisk / KernelSU / APatch)",
+                        "Requires root (Magisk / KernelSU / APatch)",
+                        "Requiere root (Magisk / KernelSU / APatch)",
+                    )
+                },
                 onClick = {
                     viewModel.openRootTab()
                     viewModel.hideSheet()
@@ -152,7 +160,7 @@ fun StorageModeSheet(
             )
 
             val androidSubProvider = PrivilegedShellRouter.bestAvailable()?.displayName
-                ?: "Shizuku, ADB Direto ou Root"
+                ?: s("Shizuku, ADB Direto ou Root", "Shizuku, Direct ADB, or Root", "Shizuku, ADB Directo o Root")
             StorageRow(
                 icon = Icons.Rounded.Android,
                 tint = LiquidViolet,
@@ -176,11 +184,15 @@ fun StorageModeSheet(
             )
 
             // ---------------------------------------------------- pastas SAF conectadas (fonte única)
-            SectionLabel("PASTAS SAF CONECTADAS")
+            SectionLabel(s("PASTAS SAF CONECTADAS", "CONNECTED SAF FOLDERS", "CARPETAS SAF CONECTADAS"))
 
             if (settings.safFolders.isEmpty()) {
                 Text(
-                    text = "Nenhuma pasta conectada. Monte pastas de apps (Termux, emuladores, Android/obb) ou cartões SD via SAF.",
+                    text = s(
+                        "Nenhuma pasta conectada. Monte pastas de apps (Termux, emuladores, Android/obb) ou cartões SD via SAF.",
+                        "No folder connected. Mount app folders (Termux, emulators, Android/obb) or SD cards via SAF.",
+                        "Ninguna carpeta conectada. Monta carpetas de apps (Termux, emuladores, Android/obb) o tarjetas SD vía SAF.",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     modifier = Modifier.padding(bottom = 8.dp),
@@ -209,7 +221,11 @@ fun StorageModeSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Desconectar pasta SAF",
+                                    contentDescription = s(
+                                        "Desconectar pasta SAF",
+                                        "Disconnect SAF folder",
+                                        "Desconectar carpeta SAF",
+                                    ),
                                     tint = TextSecondary,
                                     modifier = Modifier.size(15.dp),
                                 )
@@ -222,7 +238,7 @@ fun StorageModeSheet(
             Spacer(Modifier.height(10.dp))
 
             GlassButton(
-                text = "Conectar pasta SAF",
+                text = s("Conectar pasta SAF", "Connect SAF folder", "Conectar carpeta SAF"),
                 onClick = {
                     viewModel.hideSheet()
                     onPickSafFolder()
@@ -239,8 +255,12 @@ fun StorageModeSheet(
             StorageRow(
                 icon = Icons.Rounded.Apps,
                 tint = Color(0xFF4ADE80),
-                title = "Apps Instalados",
-                subtitle = "Backup de APK, desinstalar, limpar cache e info",
+                title = s("Apps Instalados", "Installed Apps", "Apps instaladas"),
+                subtitle = s(
+                    "Backup de APK, desinstalar, limpar cache e info",
+                    "APK backup, uninstall, clear cache, and info",
+                    "Copia de APK, desinstalar, limpiar caché e info",
+                ),
                 onClick = {
                     onOpenApps()
                     viewModel.hideSheet()
@@ -255,8 +275,12 @@ fun StorageModeSheet(
             StorageRow(
                 icon = Icons.Rounded.Settings,
                 tint = MaterialTheme.colorScheme.primary,
-                title = "Configurações",
-                subtitle = "Temas, pasta inicial, arquivos ocultos e Sobre",
+                title = s("Configurações", "Settings", "Ajustes"),
+                subtitle = s(
+                    "Temas, pasta inicial, arquivos ocultos e Sobre",
+                    "Themes, startup folder, hidden files, and About",
+                    "Temas, carpeta inicial, archivos ocultos y Acerca de",
+                ),
                 onClick = {
                     onOpenSettings()
                     viewModel.hideSheet()
@@ -266,8 +290,12 @@ fun StorageModeSheet(
             StorageRow(
                 icon = Icons.Rounded.Task,
                 tint = MaterialTheme.colorScheme.primary,
-                title = "Tarefas em segundo plano",
-                subtitle = "Progresso, fila e histórico de operações",
+                title = s("Tarefas em segundo plano", "Background Tasks", "Tareas en segundo plano"),
+                subtitle = s(
+                    "Progresso, fila e histórico de operações",
+                    "Operation progress, queue, and history",
+                    "Progreso, cola e historial de operaciones",
+                ),
                 onClick = {
                     onOpenTasks()
                     viewModel.hideSheet()
@@ -277,8 +305,12 @@ fun StorageModeSheet(
             StorageRow(
                 icon = Icons.Rounded.Delete,
                 tint = Color(0xFFFF8A96),
-                title = "Lixeira",
-                subtitle = "Restaurar ou excluir definitivamente os arquivos excluídos",
+                title = s("Lixeira", "Trash", "Papelera"),
+                subtitle = s(
+                    "Restaurar ou excluir definitivamente os arquivos excluídos",
+                    "Restore or permanently delete removed files",
+                    "Restaurar o eliminar definitivamente archivos borrados",
+                ),
                 onClick = {
                     onOpenTrash()
                     viewModel.hideSheet()
@@ -288,15 +320,15 @@ fun StorageModeSheet(
             Spacer(Modifier.height(16.dp))
 
             // ---------------------------------------------------- privilégios
-            SectionLabel("PRIVILÉGIOS — STATUS AO VIVO")
+            SectionLabel(s("PRIVILÉGIOS — STATUS AO VIVO", "PRIVILEGES — LIVE STATUS", "PRIVILEGIOS — ESTADO EN VIVO"))
 
             StatusRow(
                 title = "Root",
                 statusText = when (ui.rootStatus) {
-                    RootStatus.ACTIVE -> "Ativo (uid 0)"
-                    RootStatus.AVAILABLE -> "Disponível — aguardando concessão"
-                    RootStatus.UNAVAILABLE -> "Indisponível"
-                    RootStatus.UNKNOWN -> "Verificando…"
+                    RootStatus.ACTIVE -> s("Ativo (uid 0)", "Active (uid 0)", "Activo (uid 0)")
+                    RootStatus.AVAILABLE -> s("Disponível — aguardando concessão", "Available — awaiting grant", "Disponible — esperando permiso")
+                    RootStatus.UNAVAILABLE -> s("Indisponível", "Unavailable", "No disponible")
+                    RootStatus.UNKNOWN -> s("Verificando…", "Checking…", "Comprobando…")
                 },
                 statusColor = when (ui.rootStatus) {
                     RootStatus.ACTIVE -> Color(0xFF4ADE80)
@@ -304,7 +336,11 @@ fun StorageModeSheet(
                     RootStatus.UNAVAILABLE -> Color(0xFFFF6B7A)
                     RootStatus.UNKNOWN -> TextSecondary
                 },
-                actionText = if (ui.rootStatus == RootStatus.ACTIVE) "Abrir /" else "Ativar root",
+                actionText = if (ui.rootStatus == RootStatus.ACTIVE) {
+                    s("Abrir /", "Open /", "Abrir /")
+                } else {
+                    s("Ativar root", "Enable root", "Activar root")
+                },
                 onAction = { viewModel.openRootTab(); viewModel.hideSheet() },
             )
 
@@ -313,10 +349,11 @@ fun StorageModeSheet(
                 title = "Shizuku / ADB",
                 statusText = when (sz.status) {
                     ShizukuStatus.CONNECTED ->
-                        if (sz.isRootPrivilege) "Conectado (root)" else "Conectado (ADB · uid 2000)"
-                    ShizukuStatus.NEED_PERMISSION -> "Sem permissão"
-                    ShizukuStatus.NOT_RUNNING -> "Inativo — servidor parado"
-                    ShizukuStatus.NOT_INSTALLED -> "Não instalado"
+                        if (sz.isRootPrivilege) s("Conectado (root)", "Connected (root)", "Conectado (root)")
+                        else s("Conectado (ADB · uid 2000)", "Connected (ADB · uid 2000)", "Conectado (ADB · uid 2000)")
+                    ShizukuStatus.NEED_PERMISSION -> s("Sem permissão", "No permission", "Sin permiso")
+                    ShizukuStatus.NOT_RUNNING -> s("Inativo — servidor parado", "Inactive — server stopped", "Inactivo — servidor detenido")
+                    ShizukuStatus.NOT_INSTALLED -> s("Não instalado", "Not installed", "No instalado")
                 },
                 statusColor = when (sz.status) {
                     ShizukuStatus.CONNECTED -> Color(0xFF4ADE80)
@@ -324,10 +361,10 @@ fun StorageModeSheet(
                     else -> Color(0xFFFF6B7A)
                 },
                 actionText = when (sz.status) {
-                    ShizukuStatus.CONNECTED -> "Verificar"
-                    ShizukuStatus.NEED_PERMISSION -> "Conceder permissão"
-                    ShizukuStatus.NOT_RUNNING -> "Abrir Shizuku"
-                    ShizukuStatus.NOT_INSTALLED -> "Instalar"
+                    ShizukuStatus.CONNECTED -> s("Verificar", "Verify", "Verificar")
+                    ShizukuStatus.NEED_PERMISSION -> s("Conceder permissão", "Grant permission", "Conceder permiso")
+                    ShizukuStatus.NOT_RUNNING -> s("Abrir Shizuku", "Open Shizuku", "Abrir Shizuku")
+                    ShizukuStatus.NOT_INSTALLED -> s("Instalar", "Install", "Instalar")
                 },
                 onAction = {
                     when (sz.status) {
@@ -340,15 +377,23 @@ fun StorageModeSheet(
             )
 
             StatusRow(
-                title = "ADB Direto (Sem Fio / Local)",
+                title = s("ADB Direto (Sem Fio / Local)", "Direct ADB (Wireless / Local)", "ADB Directo (Inalámbrico / Local)"),
                 statusText = when (directAdb.status) {
                     DirectAdbStatus.CONNECTED ->
-                        "Conectado (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})"
-                    DirectAdbStatus.CONNECTING -> "Conectando…"
-                    DirectAdbStatus.PAIRING -> "Pareando…"
-                    DirectAdbStatus.DISCOVERING -> "Buscando serviço sem fio…"
-                    DirectAdbStatus.ERROR -> directAdb.message ?: "Falha na conexão ADB"
-                    DirectAdbStatus.DISCONNECTED -> "Desconectado — Wireless / tcpip 5555"
+                        s(
+                            "Conectado (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})",
+                            "Connected (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})",
+                            "Conectado (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})",
+                        )
+                    DirectAdbStatus.CONNECTING -> s("Conectando…", "Connecting…", "Conectando…")
+                    DirectAdbStatus.PAIRING -> s("Pareando…", "Pairing…", "Emparejando…")
+                    DirectAdbStatus.DISCOVERING -> s("Buscando serviço sem fio…", "Searching wireless service…", "Buscando servicio inalámbrico…")
+                    DirectAdbStatus.ERROR -> directAdb.message ?: s("Falha na conexão ADB", "ADB connection failed", "Error en la conexión ADB")
+                    DirectAdbStatus.DISCONNECTED -> s(
+                        "Desconectado — Wireless / tcpip 5555",
+                        "Disconnected — Wireless / tcpip 5555",
+                        "Desconectado — Wireless / tcpip 5555",
+                    )
                 },
                 statusColor = when (directAdb.status) {
                     DirectAdbStatus.CONNECTED -> Color(0xFF4ADE80)
@@ -358,7 +403,11 @@ fun StorageModeSheet(
                     DirectAdbStatus.ERROR -> Color(0xFFFF6B7A)
                     DirectAdbStatus.DISCONNECTED -> TextSecondary
                 },
-                actionText = if (directAdb.status == DirectAdbStatus.CONNECTED) "Desconectar" else "Conectar",
+                actionText = if (directAdb.status == DirectAdbStatus.CONNECTED) {
+                    s("Desconectar", "Disconnect", "Desconectar")
+                } else {
+                    s("Conectar", "Connect", "Conectar")
+                },
                 onAction = {
                     if (directAdb.status == DirectAdbStatus.CONNECTED) {
                         DirectAdbTcpProvider.disconnect()

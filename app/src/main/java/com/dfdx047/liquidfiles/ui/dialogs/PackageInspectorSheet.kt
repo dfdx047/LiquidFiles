@@ -61,6 +61,8 @@ import com.dfdx047.liquidfiles.data.packages.SplitInfo
 import com.dfdx047.liquidfiles.data.packages.XapkInstaller
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
@@ -106,20 +108,32 @@ fun PackageInspectorSheet(
             when (event.status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     statusTone = InstallFeedbackTone.INFO
-                    statusMessage = "Aguardando confirmação do sistema…"
+                    statusMessage = tr(
+                        "Aguardando confirmação do sistema…",
+                        "Waiting for system confirmation…",
+                        "Esperando confirmación del sistema…",
+                    )
                     event.confirmIntent?.let { runCatching { context.startActivity(it) } }
                 }
                 PackageInstaller.STATUS_SUCCESS -> {
                     isInstalling = false
                     progressFraction = 1f
                     statusTone = InstallFeedbackTone.SUCCESS
-                    statusMessage = "Aplicativo instalado com sucesso!"
+                    statusMessage = tr(
+                        "Aplicativo instalado com sucesso!",
+                        "App installed successfully!",
+                        "¡Aplicación instalada correctamente!",
+                    )
                     onInstallSuccess?.invoke()
                 }
                 PackageInstaller.STATUS_FAILURE_ABORTED -> {
                     isInstalling = false
                     statusTone = InstallFeedbackTone.WARNING
-                    statusMessage = "Instalação cancelada pelo usuário."
+                    statusMessage = tr(
+                        "Instalação cancelada pelo usuário.",
+                        "Installation cancelled by user.",
+                        "Instalación cancelada por el usuario.",
+                    )
                 }
                 else -> {
                     isInstalling = false
@@ -167,7 +181,11 @@ fun PackageInspectorSheet(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = pkg.appName.ifBlank { pkg.packageName.ifBlank { "Pacote Android" } },
+                        text = pkg.appName.ifBlank {
+                            pkg.packageName.ifBlank {
+                                s("Pacote Android", "Android Package", "Paquete Android")
+                            }
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.SemiBold,
@@ -250,13 +268,21 @@ fun PackageInspectorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "SPLITS (${pkg.splits.size})",
+                    text = s(
+                        "SPLITS (${pkg.splits.size})",
+                        "SPLITS (${pkg.splits.size})",
+                        "SPLITS (${pkg.splits.size})",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "$compatibleSplitCount compatíveis",
+                    text = s(
+                        "$compatibleSplitCount compatíveis",
+                        "$compatibleSplitCount compatible",
+                        "$compatibleSplitCount compatibles",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (pkg.hasAbiConflict) Color(0xFFFF8A96) else TextSecondary,
                 )
@@ -284,7 +310,11 @@ fun PackageInspectorSheet(
             if (pkg.obbs.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "ARQUIVOS OBB (${pkg.obbs.size})",
+                    text = s(
+                        "ARQUIVOS OBB (${pkg.obbs.size})",
+                        "OBB FILES (${pkg.obbs.size})",
+                        "ARCHIVOS OBB (${pkg.obbs.size})",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     fontWeight = FontWeight.SemiBold,
@@ -324,8 +354,13 @@ fun PackageInspectorSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = currentEntryName?.let { "Preparando: $it" }
-                                ?: "Preparando instalação…",
+                            text = currentEntryName?.let {
+                                s("Preparando: $it", "Preparing: $it", "Preparando: $it")
+                            } ?: s(
+                                "Preparando instalação…",
+                                "Preparing installation…",
+                                "Preparando instalación…",
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary,
                             maxLines = 1,
@@ -368,15 +403,15 @@ fun PackageInspectorSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 GlassButton(
-                    text = "Fechar",
+                    text = s("Fechar", "Close", "Cerrar"),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
                 GlassButton(
                     text = when {
-                        isInstalling -> "Instalando…"
-                        pkg.hasAbiConflict -> "ABI incompatível"
-                        else -> "Instalar"
+                        isInstalling -> s("Instalando…", "Installing…", "Instalando…")
+                        pkg.hasAbiConflict -> s("ABI incompatível", "Incompatible ABI", "ABI incompatible")
+                        else -> s("Instalar", "Install", "Instalar")
                     },
                     icon = Icons.Rounded.InstallMobile,
                     enabled = !isInstalling && !pkg.hasAbiConflict,
@@ -388,7 +423,11 @@ fun PackageInspectorSheet(
                                 context.startActivity(XapkInstaller.buildInstallPermissionIntent(context))
                             }
                             statusTone = InstallFeedbackTone.WARNING
-                            statusMessage = "Conceda permissão para instalar apps desconhecidos nas Configurações e toque em Instalar novamente."
+                            statusMessage = tr(
+                                "Conceda permissão para instalar apps desconhecidos nas Configurações e toque em Instalar novamente.",
+                                "Grant permission to install unknown apps in Settings and tap Install again.",
+                                "Concede permiso para instalar apps desconocidas en Ajustes y toca Instalar de nuevo.",
+                            )
                             return@GlassButton
                         }
 
@@ -417,18 +456,30 @@ fun PackageInspectorSheet(
                                     isInstalling = false
                                     runCatching { context.startActivity(outcome.settingsIntent) }
                                     statusTone = InstallFeedbackTone.WARNING
-                                    statusMessage = "Permissão de instalação necessária. Habilite nas Configurações e tente novamente."
+                                    statusMessage = tr(
+                                        "Permissão de instalação necessária. Habilite nas Configurações e tente novamente.",
+                                        "Install permission required. Enable it in Settings and try again.",
+                                        "Se requiere permiso de instalación. Actívalo en Ajustes e inténtalo de nuevo.",
+                                    )
                                 }
                                 is InstallOutcome.AbiConflict -> {
                                     isInstalling = false
                                     statusTone = InstallFeedbackTone.ERROR
-                                    statusMessage = "Nenhuma ABI compatível encontrada (${outcome.unsupportedAbis.joinToString(", ")})."
+                                    statusMessage = tr(
+                                        "Nenhuma ABI compatível encontrada (${outcome.unsupportedAbis.joinToString(", ")}).",
+                                        "No compatible ABI found (${outcome.unsupportedAbis.joinToString(", ")}).",
+                                        "No se encontró ninguna ABI compatible (${outcome.unsupportedAbis.joinToString(", ")}).",
+                                    )
                                 }
                                 is InstallOutcome.SessionCommitted -> {
                                     activeSessionId = outcome.sessionId
                                     obbWarning = outcome.obbWarning
                                     statusTone = InstallFeedbackTone.INFO
-                                    statusMessage = "Sessão enviada ao sistema (${outcome.installedSplits.size} APK(s)). Confirme a instalação."
+                                    statusMessage = tr(
+                                        "Sessão enviada ao sistema (${outcome.installedSplits.size} APK(s)). Confirme a instalação.",
+                                        "Session sent to system (${outcome.installedSplits.size} APK(s)). Confirm installation.",
+                                        "Sesión enviada al sistema (${outcome.installedSplits.size} APK(s)). Confirma la instalación.",
+                                    )
                                 }
                                 is InstallOutcome.Failed -> {
                                     isInstalling = false
@@ -522,19 +573,31 @@ private fun AbiConflictBanner(
         Spacer(Modifier.width(10.dp))
         Column {
             Text(
-                text = "Arquitetura incompatível com este aparelho",
+                text = s(
+                    "Arquitetura incompatível com este aparelho",
+                    "Incompatible architecture for this device",
+                    "Arquitectura incompatible con este dispositivo",
+                ),
                 style = MaterialTheme.typography.labelLarge,
                 color = Color(0xFFFFB4BC),
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "ABIs do pacote: ${packageAbis.ifEmpty { listOf("desconhecida") }.joinToString(", ")}",
+                text = s(
+                    "ABIs do pacote: ${packageAbis.ifEmpty { listOf("desconhecida") }.joinToString(", ")}",
+                    "Package ABIs: ${packageAbis.ifEmpty { listOf("unknown") }.joinToString(", ")}",
+                    "ABIs del paquete: ${packageAbis.ifEmpty { listOf("desconocida") }.joinToString(", ")}",
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextPrimary,
             )
             Text(
-                text = "Suportadas pelo aparelho: ${deviceAbis.ifEmpty { listOf("—") }.joinToString(", ")}",
+                text = s(
+                    "Suportadas pelo aparelho: ${deviceAbis.ifEmpty { listOf("—") }.joinToString(", ")}",
+                    "Supported by device: ${deviceAbis.ifEmpty { listOf("—") }.joinToString(", ")}",
+                    "Compatibles con el dispositivo: ${deviceAbis.ifEmpty { listOf("—") }.joinToString(", ")}",
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
             )
@@ -607,7 +670,11 @@ private fun SplitRow(split: SplitInfo) {
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (split.isCompatible) "Compatível" else "Incompatível",
+                    text = if (split.isCompatible) {
+                        s("Compatível", "Compatible", "Compatible")
+                    } else {
+                        s("Incompatível", "Incompatible", "Incompatible")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (split.isCompatible) Color(0xFF4ADE80) else Color(0xFFFF8A96),
                 )
@@ -695,12 +762,36 @@ private fun InstallFeedbackBanner(
 
 private fun formatInstallFailureMessage(status: Int, rawMessage: String?): String {
     val base = when (status) {
-        PackageInstaller.STATUS_FAILURE_BLOCKED -> "Instalação bloqueada pelo dispositivo."
-        PackageInstaller.STATUS_FAILURE_CONFLICT -> "Conflito com versão ou assinatura já instalada."
-        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "Pacote incompatível com este aparelho."
-        PackageInstaller.STATUS_FAILURE_INVALID -> "Arquivo de pacote inválido ou corrompido."
-        PackageInstaller.STATUS_FAILURE_STORAGE -> "Espaço insuficiente no armazenamento."
-        else -> "Falha ao instalar o pacote."
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> tr(
+            "Instalação bloqueada pelo dispositivo.",
+            "Installation blocked by device.",
+            "Instalación bloqueada por el dispositivo.",
+        )
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> tr(
+            "Conflito com versão ou assinatura já instalada.",
+            "Conflict with an already installed version or signature.",
+            "Conflicto con una versión o firma ya instalada.",
+        )
+        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> tr(
+            "Pacote incompatível com este aparelho.",
+            "Package incompatible with this device.",
+            "Paquete incompatible con este dispositivo.",
+        )
+        PackageInstaller.STATUS_FAILURE_INVALID -> tr(
+            "Arquivo de pacote inválido ou corrompido.",
+            "Invalid or corrupted package file.",
+            "Archivo de paquete inválido o dañado.",
+        )
+        PackageInstaller.STATUS_FAILURE_STORAGE -> tr(
+            "Espaço insuficiente no armazenamento.",
+            "Insufficient storage space.",
+            "Espacio de almacenamiento insuficiente.",
+        )
+        else -> tr(
+            "Falha ao instalar o pacote.",
+            "Failed to install package.",
+            "Error al instalar el paquete.",
+        )
     }
     return if (!rawMessage.isNullOrBlank()) "$base ($rawMessage)" else base
 }

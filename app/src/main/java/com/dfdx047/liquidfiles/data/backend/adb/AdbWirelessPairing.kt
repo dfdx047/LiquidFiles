@@ -1,5 +1,6 @@
 package com.dfdx047.liquidfiles.data.backend.adb
 
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -42,7 +43,11 @@ object AdbWirelessPairing {
         timeoutMs: Long = 15_000,
     ) {
         val cleanCode = pairingCode.trim()
-        if (cleanCode.isEmpty()) throw IllegalArgumentException("Código de pareamento vazio")
+        if (cleanCode.isEmpty()) {
+            throw IllegalArgumentException(
+                tr("Código de pareamento vazio", "Empty pairing code", "Código de emparejamiento vacío"),
+            )
+        }
 
         val rawSocket = Socket()
         rawSocket.connect(InetSocketAddress(host, port), 5_000)
@@ -124,8 +129,11 @@ object AdbWirelessPairing {
         }
 
         throw IOException(
-            "O provedor Conscrypt TLS desta ROM bloqueou exportKeyingMaterial para pareamento sem fio. " +
-                "Use ADB Local (127.0.0.1:5555 via tcpip/LADB) ou Shizuku/Sui."
+            tr(
+                "O provedor Conscrypt TLS desta ROM bloqueou exportKeyingMaterial para pareamento sem fio. Use ADB Local (127.0.0.1:5555 via tcpip/LADB) ou Shizuku/Sui.",
+                "This ROM's Conscrypt TLS provider blocked exportKeyingMaterial for wireless pairing. Use Local ADB (127.0.0.1:5555 via tcpip/LADB) or Shizuku/Sui.",
+                "El proveedor Conscrypt TLS de esta ROM bloqueó exportKeyingMaterial para emparejamiento inalámbrico. Usa ADB Local (127.0.0.1:5555 vía tcpip/LADB) o Shizuku/Sui.",
+            ),
         )
     }
 
@@ -147,7 +155,13 @@ object AdbWirelessPairing {
         val type = bb.get().toInt() and 0xFF
         val size = bb.int
         if (version != PACKET_VERSION || type != expectedType || size <= 0 || size > MAX_PAYLOAD) {
-            throw IOException("Pacote de pareamento inválido (v=$version, tipo=$type, tam=$size)")
+            throw IOException(
+                tr(
+                    "Pacote de pareamento inválido (v=$version, tipo=$type, tam=$size)",
+                    "Invalid pairing packet (v=$version, type=$type, size=$size)",
+                    "Paquete de emparejamiento inválido (v=$version, tipo=$type, tam=$size)",
+                ),
+            )
         }
         val payload = ByteArray(size)
         input.readFully(payload)
@@ -190,7 +204,9 @@ object AdbWirelessPairing {
         }
 
         fun processPeerMsg(peerBytes: ByteArray): ByteArray {
-            if (peerBytes.size != 32) throw IOException("Mensagem SPAKE2 inválida")
+            if (peerBytes.size != 32) {
+                throw IOException(tr("Mensagem SPAKE2 inválida", "Invalid SPAKE2 message", "Mensaje SPAKE2 inválido"))
+            }
             val peerPoint = EdPoint.decode(peerBytes)
             val unmasked = peerPoint.add(EdPoint.POINT_N.mul(passwordScalar).negate())
             val z = unmasked.mul(privateScalar).encode()
@@ -282,7 +298,9 @@ object AdbWirelessPairing {
                     val sign = (copy[31].toInt() ushr 7) and 1 == 1
                     copy[31] = (copy[31].toInt() and 0x7F).toByte()
                     val y = fromLittleEndian(copy)
-                    if (y >= P) throw IOException("Coordenada Ed25519 inválida")
+                    if (y >= P) throw IOException(
+                        tr("Coordenada Ed25519 inválida", "Invalid Ed25519 coordinate", "Coordenada Ed25519 inválida"),
+                    )
                     val x = recoverX(y, sign)
                     return fromAffine(x, y)
                 }
@@ -300,7 +318,9 @@ object AdbWirelessPairing {
                         x = x.multiply(SQRT_MINUS_1).mod(P)
                     }
                     if (v.multiply(x).multiply(x).subtract(u).mod(P) != BigInteger.ZERO) {
-                        throw IOException("Ponto fora da curva Ed25519")
+                        throw IOException(
+                            tr("Ponto fora da curva Ed25519", "Point not on Ed25519 curve", "Punto fuera de la curva Ed25519"),
+                        )
                     }
                     if (x.testBit(0) != sign) x = P.subtract(x).mod(P)
                     return x

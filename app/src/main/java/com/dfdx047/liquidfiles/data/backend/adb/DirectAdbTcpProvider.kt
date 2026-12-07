@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import com.dfdx047.liquidfiles.data.backend.ShellResult
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +42,7 @@ data class DirectAdbState(
 object DirectAdbTcpProvider : PrivilegedShellProvider {
 
     override val id: String = "direct_adb_tcp"
-    override val displayName: String = "ADB Direto (TCP/TLS)"
+    override val displayName: String get() = tr("ADB Direto (TCP/TLS)", "Direct ADB (TCP/TLS)", "ADB Directo (TCP/TLS)")
 
     private const val PREFS = "liquidfiles_adb"
     private const val KEY_HOST = "host"
@@ -89,14 +90,16 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
 
     private suspend fun connectInternal(host: String, port: Int, useTls: Boolean): Result<Int> =
         withContext(Dispatchers.IO) {
-            val ctx = appContext ?: return@withContext Result.failure(IllegalStateException("Contexto indisponível"))
+            val ctx = appContext ?: return@withContext Result.failure(
+                IllegalStateException(tr("Contexto indisponível", "Context unavailable", "Contexto no disponible")),
+            )
             _state.update {
                 it.copy(
                     status = DirectAdbStatus.CONNECTING,
                     host = host,
                     port = port,
                     useTls = useTls,
-                    message = "Conectando a $host:$port…",
+                    message = tr("Conectando a $host:$port…", "Connecting to $host:$port…", "Conectando a $host:$port…"),
                 )
             }
             runCatching {
@@ -116,7 +119,11 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
                         port = port,
                         useTls = useTls,
                         uid = resolvedUid,
-                        message = "Conectado ($host:$port · uid $resolvedUid)",
+                        message = tr(
+                            "Conectado ($host:$port · uid $resolvedUid)",
+                            "Connected ($host:$port · uid $resolvedUid)",
+                            "Conectado ($host:$port · uid $resolvedUid)",
+                        ),
                     )
                 }
                 resolvedUid
@@ -125,7 +132,11 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
                     it.copy(
                         status = DirectAdbStatus.ERROR,
                         uid = -1,
-                        message = err.message ?: "Falha ao conectar em $host:$port",
+                        message = err.message ?: tr(
+                            "Falha ao conectar em $host:$port",
+                            "Failed to connect to $host:$port",
+                            "Error al conectar con $host:$port",
+                        ),
                     )
                 }
             }
@@ -136,12 +147,18 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
         pairingPort: Int,
         pairingCode: String,
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val ctx = appContext ?: return@withContext Result.failure(IllegalStateException("Contexto indisponível"))
+        val ctx = appContext ?: return@withContext Result.failure(
+            IllegalStateException(tr("Contexto indisponível", "Context unavailable", "Contexto no disponible")),
+        )
         val cleanHost = host.ifBlank { "127.0.0.1" }
         _state.update {
             it.copy(
                 status = DirectAdbStatus.PAIRING,
-                message = "Pareando em $cleanHost:$pairingPort…",
+                message = tr(
+                    "Pareando em $cleanHost:$pairingPort…",
+                    "Pairing on $cleanHost:$pairingPort…",
+                    "Emparejando en $cleanHost:$pairingPort…",
+                ),
             )
         }
         val pairResult = runCatching {
@@ -154,9 +171,17 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
                 it.copy(
                     status = DirectAdbStatus.DISCONNECTED,
                     message = if (discoveredPort != null) {
-                        "Pareado! Conectando na porta TLS $discoveredPort…"
+                        tr(
+                            "Pareado! Conectando na porta TLS $discoveredPort…",
+                            "Paired! Connecting on TLS port $discoveredPort…",
+                            "¡Emparejado! Conectando en el puerto TLS $discoveredPort…",
+                        )
                     } else {
-                        "Pareado com sucesso! Informe a porta de conexão sem fio para conectar."
+                        tr(
+                            "Pareado com sucesso! Informe a porta de conexão sem fio para conectar.",
+                            "Paired successfully! Enter the wireless connection port to connect.",
+                            "¡Emparejado con éxito! Ingresa el puerto de conexión inalámbrica para conectar.",
+                        )
                     },
                 )
             }
@@ -167,7 +192,11 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
             _state.update {
                 it.copy(
                     status = DirectAdbStatus.ERROR,
-                    message = err.message ?: "Falha no pareamento sem fio",
+                    message = err.message ?: tr(
+                        "Falha no pareamento sem fio",
+                        "Wireless pairing failed",
+                        "Error en el emparejamiento inalámbrico",
+                    ),
                 )
             }
         }
@@ -183,7 +212,7 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
             it.copy(
                 status = DirectAdbStatus.DISCONNECTED,
                 uid = -1,
-                message = "Desconectado",
+                message = tr("Desconectado", "Disconnected", "Desconectado"),
             )
         }
     }
@@ -224,7 +253,16 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
         val nsd = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
         stopDiscovery()
         if (_state.value.status == DirectAdbStatus.DISCONNECTED) {
-            _state.update { it.copy(status = DirectAdbStatus.DISCOVERING, message = "Procurando Depuração Sem Fio…") }
+            _state.update {
+                it.copy(
+                    status = DirectAdbStatus.DISCOVERING,
+                    message = tr(
+                        "Procurando Depuração Sem Fio…",
+                        "Searching for Wireless Debugging…",
+                        "Buscando Depuración inalámbrica…",
+                    ),
+                )
+            }
         }
         connectListener = createDiscoveryListener(nsd, "_adb-tls-connect._tcp.") { port ->
             _state.update { it.copy(discoveredConnectPort = port) }
@@ -301,7 +339,11 @@ object DirectAdbTcpProvider : PrivilegedShellProvider {
                 client = null
                 _state.update { s ->
                     if (s.status == DirectAdbStatus.CONNECTED) {
-                        s.copy(status = DirectAdbStatus.DISCONNECTED, uid = -1, message = "Conexão ADB perdida")
+                        s.copy(
+                            status = DirectAdbStatus.DISCONNECTED,
+                            uid = -1,
+                            message = tr("Conexão ADB perdida", "ADB connection lost", "Conexión ADB perdida"),
+                        )
                     } else s
                 }
             }.getOrNull()

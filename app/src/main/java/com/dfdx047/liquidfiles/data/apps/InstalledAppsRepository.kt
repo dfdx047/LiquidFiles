@@ -8,6 +8,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.LruCache
 import com.dfdx047.liquidfiles.data.packages.XapkInstaller
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile as Zip4jFile
@@ -113,7 +114,7 @@ object InstalledAppsRepository {
                 // APK único: cópia direta
                 val src = File(splits.firstOrNull() ?: sourceDir)
                 val dest = uniqueFile(dir, "${ai.packageName}_v${safeVersion}.apk")
-                onItem("Copiando ${src.name}…")
+                onItem(tr("Copiando ${src.name}…", "Copying ${src.name}…", "Copiando ${src.name}…"))
                 return@withContext runCatching {
                     src.inputStream().use { i -> dest.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
                     dest.absolutePath
@@ -124,7 +125,13 @@ object InstalledAppsRepository {
 
             // App split: gera .apks completo (splits + manifest.json)
             val dest = uniqueFile(dir, "${ai.packageName}_v${safeVersion}.apks")
-            onItem("Gerando .apks com ${splits.size} splits…")
+            onItem(
+                tr(
+                    "Gerando .apks com ${splits.size} splits…",
+                    "Generating .apks with ${splits.size} splits…",
+                    "Generando .apks con ${splits.size} splits…",
+                ),
+            )
             return@withContext runCatching {
                 val splitNames = splits.mapIndexed { index, path ->
                     val f = File(path)
@@ -167,7 +174,7 @@ object InstalledAppsRepository {
                     splits.forEachIndexed { index, path ->
                         val f = File(path)
                         if (!f.isFile) return@forEachIndexed
-                        onItem("Adicionando ${f.name}…")
+                        onItem(tr("Adicionando ${f.name}…", "Adding ${f.name}…", "Agregando ${f.name}…"))
                         val entryName = splitNames[index]
                         zf.addFile(
                             f,

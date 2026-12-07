@@ -1,0 +1,126 @@
+package com.dfdx047.liquidfiles.ui.i18n
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.dfdx047.liquidfiles.data.apps.AppFilter
+import com.dfdx047.liquidfiles.data.archive.CompressionLevel
+import com.dfdx047.liquidfiles.data.settings.AccentColor
+import com.dfdx047.liquidfiles.data.settings.AppThemeMode
+import com.dfdx047.liquidfiles.data.settings.FabStyle
+import com.dfdx047.liquidfiles.data.settings.StartupFolder
+import com.dfdx047.liquidfiles.data.tasks.TaskStatus
+import com.dfdx047.liquidfiles.data.tasks.TaskType
+import java.util.Locale
+
+enum class AppLang { PT, EN, ES }
+
+fun currentAppLang(locale: Locale = Locale.getDefault()): AppLang =
+    when (locale.language.lowercase(Locale.ROOT)) {
+        "pt" -> AppLang.PT
+        "es" -> AppLang.ES
+        else -> AppLang.EN
+    }
+
+val LocalAppLang = staticCompositionLocalOf { AppLang.EN }
+
+fun tr(pt: String, en: String, es: String, lang: AppLang = currentAppLang()): String = when (lang) {
+    AppLang.PT -> pt
+    AppLang.EN -> en
+    AppLang.ES -> es
+}
+
+@Composable
+fun s(pt: String, en: String, es: String): String =
+    tr(pt, en, es, LocalAppLang.current)
+
+fun AppThemeMode.localizedLabel(lang: AppLang): String = when (this) {
+    AppThemeMode.LIQUID_GLASS -> "Liquid Glass"
+    AppThemeMode.SOLID -> tr("Sólido", "Solid", "Sólido", lang)
+    AppThemeMode.SYNTHWAVE -> "Synthwave"
+}
+
+fun AccentColor.localizedLabel(lang: AppLang): String = when (this) {
+    AccentColor.CIANO -> tr("Ciano", "Cyan", "Cian", lang)
+    AccentColor.AZUL_ELETTRICO -> tr("Azul Elétrico", "Electric Blue", "Azul Eléctrico", lang)
+    AccentColor.ROXO -> tr("Roxo", "Purple", "Púrpura", lang)
+    AccentColor.VERDE_ESMERALDA -> tr("Verde Esmeralda", "Emerald Green", "Verde Esmeralda", lang)
+    AccentColor.LARANJA -> tr("Laranja", "Orange", "Naranja", lang)
+    AccentColor.VERMELHO -> tr("Vermelho", "Red", "Rojo", lang)
+    AccentColor.ROSA -> tr("Rosa", "Pink", "Rosa", lang)
+}
+
+fun FabStyle.localizedLabel(lang: AppLang): String = when (this) {
+    FabStyle.CAPSULA -> tr("Cápsula Flutuante", "Floating Pill", "Cápsula Flotante", lang)
+    FabStyle.BARRA_BASE -> tr("Barra Acoplada na Base", "Docked Bottom Bar", "Barra Inferior Fija", lang)
+    FabStyle.FAB_CIRCULAR -> tr("Botão Circular Expansível", "Expandable FAB", "Botón Circular Expandible", lang)
+}
+
+fun FabStyle.localizedDescription(lang: AppLang): String = when (this) {
+    FabStyle.CAPSULA -> tr(
+        "Pill translúcida que abre Armazenamentos & Modos.",
+        "Translucent pill that opens Storage & Modes.",
+        "Píldora translúcida que abre Almacenamiento y Modos.",
+        lang,
+    )
+    FabStyle.BARRA_BASE -> tr(
+        "Barra de ações fixa grudada na base da tela.",
+        "Action bar pinned to the bottom of the screen.",
+        "Barra de acciones fija en la parte inferior.",
+        lang,
+    )
+    FabStyle.FAB_CIRCULAR -> tr(
+        "FAB que expande os atalhos sob demanda.",
+        "Circular FAB that expands shortcuts on demand.",
+        "Botón circular que despliega accesos directos.",
+        lang,
+    )
+}
+
+fun StartupFolder.localizedLabel(lang: AppLang): String = when (this) {
+    StartupFolder.INTERNAL -> tr("Armazenamento Interno", "Internal Storage", "Almacenamiento Interno", lang)
+    StartupFolder.DOWNLOADS -> tr("Downloads", "Downloads", "Descargas", lang)
+    StartupFolder.LAST_OPENED -> tr("Última pasta aberta", "Last opened folder", "Última carpeta abierta", lang)
+}
+
+fun CompressionLevel.localizedLabel(lang: AppLang): String = when (this) {
+    CompressionLevel.STORE -> tr("Sem compressão (somente armazenamento)", "Store only (no compression)", "Sin compresión (solo almacenamiento)", lang)
+    CompressionLevel.FAST -> tr("Rápida", "Fast", "Rápida", lang)
+    CompressionLevel.NORMAL -> tr("Normal", "Normal", "Normal", lang)
+    CompressionLevel.MAXIMUM -> tr("Máxima", "Maximum", "Máxima", lang)
+    CompressionLevel.ULTRA -> tr("Ultra (compressão máxima, mais lenta)", "Ultra (maximum compression, slower)", "Ultra (compresión máxima, más lenta)", lang)
+}
+
+fun CompressionLevel.localizedShortLabel(lang: AppLang): String = when (this) {
+    CompressionLevel.STORE -> tr("Store", "Store", "Store", lang)
+    CompressionLevel.FAST -> tr("Rápida", "Fast", "Rápida", lang)
+    CompressionLevel.NORMAL -> "Normal"
+    CompressionLevel.MAXIMUM -> tr("Máxima", "Max", "Máxima", lang)
+    CompressionLevel.ULTRA -> "Ultra"
+}
+
+fun AppFilter.localizedLabel(lang: AppLang): String = when (this) {
+    AppFilter.USER -> tr("Usuário", "User", "Usuario", lang)
+    AppFilter.SYSTEM -> tr("Sistema", "System", "Sistema", lang)
+    AppFilter.ALL -> tr("Todos", "All", "Todos", lang)
+}
+
+fun TaskType.localizedLabel(lang: AppLang): String = when (this) {
+    TaskType.COPY -> tr("Copiar", "Copy", "Copiar", lang)
+    TaskType.MOVE -> tr("Mover", "Move", "Mover", lang)
+    TaskType.DELETE -> tr("Excluir", "Delete", "Eliminar", lang)
+    TaskType.EXTRACT -> tr("Extrair", "Extract", "Extraer", lang)
+    TaskType.COMPRESS -> tr("Compactar", "Compress", "Comprimir", lang)
+    TaskType.BACKUP_APPS -> tr("Backup de App", "App Backup", "Copia de App", lang)
+    TaskType.UNINSTALL_APPS -> tr("Desinstalar", "Uninstall", "Desinstalar", lang)
+    TaskType.CLEAR_CACHE_APPS -> tr("Limpar cache", "Clear cache", "Limpiar caché", lang)
+}
+
+fun TaskStatus.localizedLabel(lang: AppLang): String = when (this) {
+    TaskStatus.QUEUED -> tr("Na fila", "Queued", "En cola", lang)
+    TaskStatus.RUNNING -> tr("Em andamento", "Running", "En curso", lang)
+    TaskStatus.PAUSED -> tr("Pausada", "Paused", "Pausada", lang)
+    TaskStatus.WAITING_CONFLICT -> tr("Conflito pendente", "Conflict pending", "Conflicto pendiente", lang)
+    TaskStatus.COMPLETED -> tr("Concluída", "Completed", "Completada", lang)
+    TaskStatus.FAILED -> tr("Falhou", "Failed", "Error", lang)
+    TaskStatus.CANCELLED -> tr("Cancelada", "Cancelled", "Cancelada", lang)
+}

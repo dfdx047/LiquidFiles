@@ -2,6 +2,7 @@ package com.dfdx047.liquidfiles.data.packages
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
@@ -33,7 +34,13 @@ object XapkPacker {
         onProgress: ((currentEntry: String, bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
     ): File = withContext(Dispatchers.IO) {
         if (sourcePaths.isEmpty()) {
-            throw IllegalArgumentException("Nenhum arquivo de origem informado para empacotar.")
+            throw IllegalArgumentException(
+                tr(
+                    "Nenhum arquivo de origem informado para empacotar.",
+                    "No source files provided for packing.",
+                    "No se especificaron archivos de origen para empaquetar.",
+                ),
+            )
         }
 
         val apkFiles = mutableListOf<File>()
@@ -42,16 +49,32 @@ object XapkPacker {
 
         if (apkFiles.isEmpty()) {
             throw IllegalArgumentException(
-                "É necessário informar pelo menos um arquivo .apk para gerar um .xapk."
+                tr(
+                    "É necessário informar pelo menos um arquivo .apk para gerar um .xapk.",
+                    "At least one .apk file is required to generate an .xapk.",
+                    "Se requiere al menos un archivo .apk para generar un .xapk.",
+                ),
             )
         }
 
         val baseApk = selectBaseApk(apkFiles)
         val meta = PackageInspector.readApkMetadata(context, baseApk)
-            ?: throw IOException("Não foi possível ler os metadados do APK base: ${baseApk.name}")
+            ?: throw IOException(
+                tr(
+                    "Não foi possível ler os metadados do APK base: ${baseApk.name}",
+                    "Could not read base APK metadata: ${baseApk.name}",
+                    "No se pudieron leer los metadatos del APK base: ${baseApk.name}",
+                ),
+            )
 
         val packageName = meta.packageName.ifBlank {
-            throw IOException("O APK base não possui packageName válido: ${baseApk.name}")
+            throw IOException(
+                tr(
+                    "O APK base não possui packageName válido: ${baseApk.name}",
+                    "Base APK has no valid packageName: ${baseApk.name}",
+                    "El APK base no tiene un packageName válido: ${baseApk.name}",
+                ),
+            )
         }
         val appName = meta.appName.ifBlank { packageName }
         val versionName = meta.versionName.ifBlank { "1.0" }
@@ -76,7 +99,13 @@ object XapkPacker {
         val outputFile = File(outputPath).absoluteFile
         outputFile.parentFile?.mkdirs()
         if (outputFile.exists() && !outputFile.delete()) {
-            throw IOException("Não foi possível substituir o arquivo de saída: ${outputFile.absolutePath}")
+            throw IOException(
+                tr(
+                    "Não foi possível substituir o arquivo de saída: ${outputFile.absolutePath}",
+                    "Could not replace output file: ${outputFile.absolutePath}",
+                    "No se pudo reemplazar el archivo de salida: ${outputFile.absolutePath}",
+                ),
+            )
         }
 
         var processedBytes = 0L
@@ -153,7 +182,13 @@ object XapkPacker {
         for (rawPath in sourcePaths) {
             val file = File(rawPath).absoluteFile
             if (!file.exists()) {
-                throw IOException("Arquivo ou pasta de origem não encontrado: $rawPath")
+                throw IOException(
+                    tr(
+                        "Arquivo ou pasta de origem não encontrado: $rawPath",
+                        "Source file or folder not found: $rawPath",
+                        "Archivo o carpeta de origen no encontrado: $rawPath",
+                    ),
+                )
             }
             val candidates = if (file.isDirectory) {
                 file.walkTopDown().filter { it.isFile }.toList()

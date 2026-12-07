@@ -81,6 +81,8 @@ import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
+import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -170,13 +172,25 @@ fun TextEditorScreen(
             runCatching {
                 val router = BackendRouter(context.applicationContext)
                 val backend = router.backendFor(backendMode, safRootId)
-                    ?: throw IOException("Backend indisponível para ${entry.name}")
+                    ?: throw IOException(
+                        tr(
+                            "Backend indisponível para ${entry.name}",
+                            "Backend unavailable for ${entry.name}",
+                            "Backend no disponible para ${entry.name}",
+                        ),
+                    )
                 try {
                     val knownSize = entry.size.takeIf { it >= 0L }
                         ?: backend.stat(entry.path)?.size
                         ?: -1L
                     val input = backend.openInputStream(entry.path)
-                        ?: throw IOException("Não foi possível abrir o arquivo")
+                        ?: throw IOException(
+                            tr(
+                                "Não foi possível abrir o arquivo",
+                                "Could not open file",
+                                "No se pudo abrir el archivo",
+                            ),
+                        )
 
                     input.use { stream ->
                         if (knownSize > LARGE_FILE_THRESHOLD_BYTES) {
@@ -219,7 +233,11 @@ fun TextEditorScreen(
                 isLoading = false
             }
             .onFailure { err ->
-                loadError = err.message ?: "Não foi possível ler o arquivo"
+                loadError = err.message ?: tr(
+                    "Não foi possível ler o arquivo",
+                    "Could not read file",
+                    "No se pudo leer el archivo",
+                )
                 isLoading = false
             }
     }
@@ -251,10 +269,18 @@ fun TextEditorScreen(
                 runCatching {
                     val router = BackendRouter(context.applicationContext)
                     val backend = router.backendFor(backendMode, safRootId)
-                        ?: throw IOException("Backend indisponível")
+                        ?: throw IOException(
+                            tr("Backend indisponível", "Backend unavailable", "Backend no disponible"),
+                        )
                     try {
                         val output = backend.openOutputStream(entry.path, append = false)
-                            ?: throw IOException("Não foi possível abrir o arquivo para escrita")
+                            ?: throw IOException(
+                                tr(
+                                    "Não foi possível abrir o arquivo para escrita",
+                                    "Could not open file for writing",
+                                    "No se pudo abrir el archivo para escritura",
+                                ),
+                            )
                         output.use { stream ->
                             stream.write(contentToSave.toByteArray(Charsets.UTF_8))
                             stream.flush()
@@ -268,11 +294,15 @@ fun TextEditorScreen(
             res
                 .onSuccess {
                     originalContent = contentToSave
-                    saveFeedback = "Salvo"
+                    saveFeedback = tr("Salvo", "Saved", "Guardado")
                     onSaved()
                 }
                 .onFailure { err ->
-                    saveError = err.message ?: "Falha ao salvar o arquivo"
+                    saveError = err.message ?: tr(
+                        "Falha ao salvar o arquivo",
+                        "Failed to save file",
+                        "Error al guardar el archivo",
+                    )
                 }
         }
     }
@@ -382,7 +412,11 @@ fun TextEditorScreen(
         ) {
             GlassIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Voltar para os arquivos",
+                contentDescription = s(
+                    "Voltar para os arquivos",
+                    "Back to files",
+                    "Volver a los archivos",
+                ),
                 onClick = { requestClose() },
                 size = btnSize,
             )
@@ -396,7 +430,11 @@ fun TextEditorScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = saveFeedback ?: if (isReadOnlyLargeFile) "Somente leitura" else entry.path,
+                    text = saveFeedback ?: if (isReadOnlyLargeFile) {
+                        s("Somente leitura", "Read-only", "Solo lectura")
+                    } else {
+                        entry.path
+                    },
                     color = when {
                         saveFeedback != null -> Color(0xFF4ADE80)
                         isReadOnlyLargeFile -> Color(0xFFFBBF24)
@@ -409,21 +447,25 @@ fun TextEditorScreen(
             }
             GlassIconButton(
                 icon = Icons.Rounded.WrapText,
-                contentDescription = "Quebra de linha",
+                contentDescription = s("Quebra de linha", "Word wrap", "Ajuste de línea"),
                 onClick = { wrapText = !wrapText },
                 size = btnSize,
                 tint = if (wrapText) palette.accent else TextPrimary,
             )
             GlassIconButton(
                 icon = Icons.Rounded.Search,
-                contentDescription = "Buscar no texto",
+                contentDescription = s("Buscar no texto", "Search in text", "Buscar en el texto"),
                 onClick = { searchVisible = !searchVisible },
                 size = btnSize,
                 tint = if (searchVisible) palette.accent else TextPrimary,
             )
             GlassIconButton(
                 icon = Icons.Rounded.Save,
-                contentDescription = if (isSaving) "Salvando…" else "Salvar",
+                contentDescription = if (isSaving) {
+                    s("Salvando…", "Saving…", "Guardando…")
+                } else {
+                    s("Salvar", "Save", "Guardar")
+                },
                 enabled = isDirty && !isLoading && !isSaving && !isReadOnlyLargeFile,
                 size = btnSize,
                 tint = if (isDirty && !isSaving) palette.accent else TextPrimary,
@@ -443,7 +485,7 @@ fun TextEditorScreen(
             if (!isReadOnlyLargeFile) {
                 ToolChip(
                     icon = if (isEditing) Icons.Rounded.Check else Icons.Rounded.Edit,
-                    label = if (isEditing) "Concluir" else "Editar",
+                    label = if (isEditing) s("Concluir", "Done", "Listo") else s("Editar", "Edit", "Editar"),
                     selected = isEditing,
                     onClick = {
                         if (isEditing) {
@@ -458,7 +500,7 @@ fun TextEditorScreen(
             } else {
                 ToolChip(
                     icon = Icons.Rounded.Lock,
-                    label = "Somente leitura",
+                    label = s("Somente leitura", "Read-only", "Solo lectura"),
                     selected = true,
                     enabled = false,
                     onClick = {},
@@ -467,14 +509,18 @@ fun TextEditorScreen(
             if (isMd) {
                 ToolChip(
                     icon = Icons.Rounded.Preview,
-                    label = if (showPreview) "Código" else "Visualizar",
+                    label = if (showPreview) {
+                        s("Código", "Code", "Código")
+                    } else {
+                        s("Visualizar", "Preview", "Vista previa")
+                    },
                     selected = showPreview,
                     onClick = { showPreview = !showPreview },
                 )
             }
             ToolChip(
                 icon = Icons.Rounded.FormatListNumbered,
-                label = "Linhas",
+                label = s("Linhas", "Lines", "Líneas"),
                 selected = showLineNumbers && !wrapText,
                 enabled = !wrapText,
                 onClick = { showLineNumbers = !showLineNumbers },
@@ -513,7 +559,7 @@ fun TextEditorScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "Buscar",
+                    text = s("Buscar", "Find", "Buscar"),
                     color = TextSecondary,
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -533,7 +579,11 @@ fun TextEditorScreen(
                             Box {
                                 if (searchQuery.isEmpty()) {
                                     Text(
-                                        text = "Texto no arquivo…",
+                                        text = s(
+                                            "Texto no arquivo…",
+                                            "Text in file…",
+                                            "Texto en el archivo…",
+                                        ),
                                         color = TextSecondary.copy(alpha = 0.6f),
                                         style = TextStyle(fontSize = 14.sp),
                                     )
@@ -554,21 +604,21 @@ fun TextEditorScreen(
                 )
                 GlassIconButton(
                     icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Ocorrência anterior",
+                    contentDescription = s("Ocorrência anterior", "Previous match", "Coincidencia anterior"),
                     onClick = { goToMatch(matchIndex - 1) },
                     size = 34.dp,
                     enabled = matches.isNotEmpty(),
                 )
                 GlassIconButton(
                     icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Próxima ocorrência",
+                    contentDescription = s("Próxima ocorrência", "Next match", "Siguiente coincidencia"),
                     onClick = { goToMatch(matchIndex + 1) },
                     size = 34.dp,
                     enabled = matches.isNotEmpty(),
                 )
                 GlassIconButton(
                     icon = Icons.Rounded.Close,
-                    contentDescription = "Fechar busca",
+                    contentDescription = s("Fechar busca", "Close search", "Cerrar búsqueda"),
                     onClick = { searchVisible = false; searchQuery = "" },
                     size = 34.dp,
                 )
@@ -578,7 +628,11 @@ fun TextEditorScreen(
         // ------------------------------------------------------ avisos (arquivo > 2 MB / erro ao salvar)
         if (isReadOnlyLargeFile && !isLoading && loadError == null) {
             Text(
-                text = "Arquivo maior que 2 MB — aberto em modo Somente Leitura (exibindo os primeiros 512 KB para proteger a memória).",
+                text = s(
+                    "Arquivo maior que 2 MB — aberto em modo Somente Leitura (exibindo os primeiros 512 KB para proteger a memória).",
+                    "File larger than 2 MB — opened in Read-Only mode (showing the first 512 KB to protect memory).",
+                    "Archivo mayor de 2 MB — abierto en modo Solo lectura (mostrando los primeros 512 KB para proteger la memoria).",
+                ),
                 color = Color(0xFFFBBF24),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier
@@ -614,7 +668,7 @@ fun TextEditorScreen(
                         CircularProgressIndicator(color = palette.accent)
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Lendo arquivo…",
+                            text = s("Lendo arquivo…", "Reading file…", "Leyendo archivo…"),
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelMedium,
                         )
@@ -628,7 +682,11 @@ fun TextEditorScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "Não foi possível abrir o arquivo",
+                            text = s(
+                                "Não foi possível abrir o arquivo",
+                                "Could not open file",
+                                "No se pudo abrir el archivo",
+                            ),
                             color = Color(0xFFFF8A96),
                             style = MaterialTheme.typography.bodyLarge,
                         )
@@ -639,7 +697,7 @@ fun TextEditorScreen(
                             style = MaterialTheme.typography.labelSmall,
                         )
                         Spacer(Modifier.height(14.dp))
-                        GlassButton(text = "Fechar editor", onClick = onClose)
+                        GlassButton(text = s("Fechar editor", "Close editor", "Cerrar editor"), onClick = onClose)
                     }
                 }
                 showPreview && isMd -> {
@@ -732,12 +790,20 @@ fun TextEditorScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${numberFmt.format(lineCount)} linhas · ${numberFmt.format(charCount)} caracteres",
+                text = s(
+                    "${numberFmt.format(lineCount)} linhas · ${numberFmt.format(charCount)} caracteres",
+                    "${numberFmt.format(lineCount)} lines · ${numberFmt.format(charCount)} chars",
+                    "${numberFmt.format(lineCount)} líneas · ${numberFmt.format(charCount)} caracteres",
+                ),
                 color = TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
             )
             Text(
-                text = if (isReadOnlyLargeFile) "UTF-8 · Somente leitura" else "UTF-8",
+                text = if (isReadOnlyLargeFile) {
+                    s("UTF-8 · Somente leitura", "UTF-8 · Read-only", "UTF-8 · Solo lectura")
+                } else {
+                    "UTF-8"
+                },
                 color = if (isReadOnlyLargeFile) Color(0xFFFBBF24) else MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
@@ -749,8 +815,8 @@ fun TextEditorScreen(
     if (showExitDialog) {
         GlassDialog(
             onDismiss = { showExitDialog = false },
-            title = "Descartar alterações?",
-            confirmText = "Descartar",
+            title = s("Descartar alterações?", "Discard changes?", "¿Descartar cambios?"),
+            confirmText = s("Descartar", "Discard", "Descartar"),
             danger = true,
             onConfirm = {
                 showExitDialog = false
@@ -758,14 +824,21 @@ fun TextEditorScreen(
             },
         ) {
             Text(
-                text = "\"${entry.name}\" tem alterações não salvas. " +
-                    "Se sair agora, elas serão perdidas.",
+                text = s(
+                    "\"${entry.name}\" tem alterações não salvas. Se sair agora, elas serão perdidas.",
+                    "\"${entry.name}\" has unsaved changes. If you leave now, they will be lost.",
+                    "\"${entry.name}\" tiene cambios sin guardar. Si sales ahora, se perderán.",
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Dica: use o botão \"Salvar\" na barra superior antes de sair.",
+                text = s(
+                    "Dica: use o botão \"Salvar\" na barra superior antes de sair.",
+                    "Tip: use the \"Save\" button in the top bar before closing.",
+                    "Consejo: usa el botón \"Guardar\" en la barra superior antes de salir.",
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary.copy(alpha = 0.7f),
             )

@@ -29,6 +29,7 @@ import com.dfdx047.liquidfiles.data.tasks.FileTask
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskType
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -199,7 +200,13 @@ class FileOperationService : Service() {
                     val path = InstalledAppsRepository.backupApk(applicationContext, pkg) { detail ->
                         TaskQueueManager.updateTask(task.id) { it.copy(currentItemName = "$pkg · $detail") }
                     }
-                    if (path == null) error("Falha no backup de $pkg")
+                    if (path == null) error(
+                        tr(
+                            "Falha no backup de $pkg",
+                            "Failed to back up $pkg",
+                            "Error al respaldar $pkg",
+                        ),
+                    )
                 }
                 AppBatchOp.UNINSTALL -> {
                     InstalledAppsRepository.uninstall(applicationContext, pkg)
@@ -239,13 +246,31 @@ class FileOperationService : Service() {
                 ownedBackendFor(task.destMode, task.destSafRootId)
             } else {
                 ownedBackendFor(task.destPath)
-            }) ?: error("Backend de destino indisponível (${task.destPath})")
+            }) ?: error(
+                tr(
+                    "Backend de destino indisponível (${task.destPath})",
+                    "Destination backend unavailable (${task.destPath})",
+                    "Backend de destino no disponible (${task.destPath})",
+                ),
+            )
             val destStat = destBackend.stat(task.destPath)
             if (destStat != null && !destStat.isDirectory) {
-                error("O destino ${task.destPath} existe e não é uma pasta")
+                error(
+                    tr(
+                        "O destino ${task.destPath} existe e não é uma pasta",
+                        "Destination ${task.destPath} exists and is not a folder",
+                        "El destino ${task.destPath} existe y no es una carpeta",
+                    ),
+                )
             }
             if (destStat == null && !destBackend.mkdir(task.destPath)) {
-                error("Falha ao criar a pasta de destino ${task.destPath}")
+                error(
+                    tr(
+                        "Falha ao criar a pasta de destino ${task.destPath}",
+                        "Failed to create destination folder ${task.destPath}",
+                        "Error al crear la carpeta de destino ${task.destPath}",
+                    ),
+                )
             }
 
             val sources = task.sourcePaths.mapNotNull { path ->
@@ -256,7 +281,13 @@ class FileOperationService : Service() {
                 } ?: return@mapNotNull null
                 backend.stat(path)?.let { backend to it }
             }
-            if (sources.isEmpty()) error("Nenhuma fonte existente (${task.sourcePaths.joinToString()})")
+            if (sources.isEmpty()) error(
+                tr(
+                    "Nenhuma fonte existente (${task.sourcePaths.joinToString()})",
+                    "No existing source found (${task.sourcePaths.joinToString()})",
+                    "No se encontró ningún origen existente (${task.sourcePaths.joinToString()})",
+                ),
+            )
 
             val total = sources.sumOf { (backend, entry) -> totalSizeOf(backend, entry) }
             TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, progress = 0f) }
@@ -287,7 +318,13 @@ class FileOperationService : Service() {
         var targetPath = joinPathFor(dstBackend, dstDir, src.name)
 
         if (src.isDirectory && !src.isSymlink && isDescendantPath(srcBackend, src.path, dstBackend, targetPath)) {
-            error("Não é possível copiar ou mover uma pasta para dentro de si mesma (${src.name})")
+            error(
+                tr(
+                    "Não é possível copiar ou mover uma pasta para dentro de si mesma (${src.name})",
+                    "Cannot copy or move a folder into itself (${src.name})",
+                    "No se puede copiar o mover una carpeta dentro de sí misma (${src.name})",
+                ),
+            )
         }
 
         if (isSamePath(srcBackend, src.path, dstBackend, targetPath)) {
@@ -334,7 +371,9 @@ class FileOperationService : Service() {
         if (move && srcBackend.mode == dstBackend.mode && dstBackend.mode != BackendMode.SAF &&
             resolution != ConflictResolution.MERGE
         ) {
-            if (!dstBackend.move(src.path, targetPath)) error("Falha ao mover ${src.path}")
+            if (!dstBackend.move(src.path, targetPath)) error(
+                tr("Falha ao mover ${src.path}", "Failed to move ${src.path}", "Error al mover ${src.path}"),
+            )
             ctx.bytesProcessed += size
             publishProgress(task.id, ctx, src.name, force = true)
             return true
@@ -342,7 +381,13 @@ class FileOperationService : Service() {
 
         if (src.isDirectory) {
             if (dstBackend.stat(targetPath) == null && !dstBackend.mkdir(targetPath)) {
-                error("Falha ao criar a pasta ${targetPath}")
+                error(
+                    tr(
+                        "Falha ao criar a pasta $targetPath",
+                        "Failed to create folder $targetPath",
+                        "Error al crear la carpeta $targetPath",
+                    ),
+                )
             }
             var allChildrenProcessed = true
             for (child in srcBackend.list(src.path)) {
@@ -406,10 +451,14 @@ class FileOperationService : Service() {
         dstBackend: FileBackend,
         dstPath: String,
     ) {
-        val input = srcBackend.openInputStream(srcPath) ?: error("Falha ao abrir $srcPath")
+        val input = srcBackend.openInputStream(srcPath) ?: error(
+            tr("Falha ao abrir $srcPath", "Failed to open $srcPath", "Error al abrir $srcPath"),
+        )
         val output = dstBackend.openOutputStream(dstPath) ?: run {
             input.close()
-            error("Falha ao criar $dstPath")
+            error(
+                tr("Falha ao criar $dstPath", "Failed to create $dstPath", "Error al crear $dstPath"),
+            )
         }
         var windowBytes = 0L
         var windowStart = System.currentTimeMillis()
@@ -456,9 +505,21 @@ class FileOperationService : Service() {
      */
     private suspend fun extractArchive(task: FileTask, ctx: TaskContext) {
         val options = task.extractOptions
-            ?: error("Tarefa de extração sem ExtractOptions (${task.id})")
+            ?: error(
+                tr(
+                    "Tarefa de extração sem ExtractOptions (${task.id})",
+                    "Extract task missing ExtractOptions (${task.id})",
+                    "Tarea de extracción sin ExtractOptions (${task.id})",
+                ),
+            )
         val archivePath = task.sourcePaths.firstOrNull()
-            ?: error("Tarefa de extração sem arquivo de origem (${task.id})")
+            ?: error(
+                tr(
+                    "Tarefa de extração sem arquivo de origem (${task.id})",
+                    "Extract task missing source archive (${task.id})",
+                    "Tarea de extracción sin archivo de origen (${task.id})",
+                ),
+            )
         ensureRunning(task.id, ctx)
         JvmArchiveEngine().extract(archivePath, options, ArchiveProgressBridge(task.id))
         ensureRunning(task.id, ctx)
@@ -470,7 +531,13 @@ class FileOperationService : Service() {
      */
     private suspend fun compressArchive(task: FileTask, ctx: TaskContext) {
         val options = task.compressOptions
-            ?: error("Tarefa de compactação sem CompressOptions (${task.id})")
+            ?: error(
+                tr(
+                    "Tarefa de compactação sem CompressOptions (${task.id})",
+                    "Compress task missing CompressOptions (${task.id})",
+                    "Tarea de compresión sin CompressOptions (${task.id})",
+                ),
+            )
         ensureRunning(task.id, ctx)
         JvmArchiveEngine().compress(
             task.sourcePaths,
@@ -501,7 +568,13 @@ class FileOperationService : Service() {
                 val backend = explicitBackend ?: ownedBackendFor(path) ?: return@mapNotNull null
                 backend.stat(path)?.let { backend to it }
             }
-            if (sources.isEmpty()) error("Nenhuma fonte existente (${task.sourcePaths.joinToString()})")
+            if (sources.isEmpty()) error(
+                tr(
+                    "Nenhuma fonte existente (${task.sourcePaths.joinToString()})",
+                    "No existing source found (${task.sourcePaths.joinToString()})",
+                    "No se encontró ningún origen existente (${task.sourcePaths.joinToString()})",
+                ),
+            )
             val total = sources.sumOf { (backend, entry) -> totalSizeOf(backend, entry) }
             TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, progress = 0f) }
             for ((backend, entry) in sources) {
@@ -643,10 +716,14 @@ class FileOperationService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Tarefas em segundo plano",
+            tr("Tarefas em segundo plano", "Background tasks", "Tareas en segundo plano"),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Progresso de cópias, movimentos e exclusões em segundo plano"
+            description = tr(
+                "Progresso de cópias, movimentos e exclusões em segundo plano",
+                "Progress of background copies, moves, and deletions",
+                "Progreso de copias, movimientos y eliminaciones en segundo plano",
+            )
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -671,13 +748,29 @@ class FileOperationService : Service() {
     private fun buildNotification(running: FileTask?, queuedCount: Int): Notification {
         val text = when {
             running == null ->
-                if (queuedCount > 0) "$queuedCount tarefa(s) na fila" else "Preparando…"
+                if (queuedCount > 0) {
+                    tr(
+                        "$queuedCount tarefa(s) na fila",
+                        "$queuedCount task(s) queued",
+                        "$queuedCount tarea(s) en cola",
+                    )
+                } else {
+                    tr("Preparando…", "Preparing…", "Preparando…")
+                }
             running.status == TaskStatus.WAITING_CONFLICT ->
-                "Aguardando decisão de conflito: ${running.currentItemName}"
+                tr(
+                    "Aguardando decisão de conflito: ${running.currentItemName}",
+                    "Waiting for conflict decision: ${running.currentItemName}",
+                    "Esperando decisión de conflicto: ${running.currentItemName}",
+                )
             running.status == TaskStatus.PAUSED ->
-                "Pausada — ${running.currentItemName}".trim()
+                tr(
+                    "Pausada — ${running.currentItemName}",
+                    "Paused — ${running.currentItemName}",
+                    "Pausada — ${running.currentItemName}",
+                ).trim()
             else -> listOf(
-                running.currentItemName.ifBlank { "Preparando…" },
+                running.currentItemName.ifBlank { tr("Preparando…", "Preparing…", "Preparando…") },
                 formatSpeed(running.speedBytesPerSec),
             ).filter { it.isNotBlank() }.joinToString(" · ")
         }
@@ -698,7 +791,7 @@ class FileOperationService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "Cancelar",
+                tr("Cancelar", "Cancel", "Cancelar"),
                 cancelPending,
             )
             .build()
@@ -718,7 +811,9 @@ class FileOperationService : Service() {
 
     // ---------------------------------------------------------------- companion
 
-    private class TaskCancelledException : Exception("Tarefa cancelada")
+    private class TaskCancelledException : Exception(
+        tr("Tarefa cancelada", "Task cancelled", "Tarea cancelada"),
+    )
 
     /**
      * Callback de progresso do motor de archives → fila de tarefas (Etapa 4C):

@@ -40,6 +40,7 @@ import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.data.trash.TrashManager
 import com.dfdx047.liquidfiles.service.FileOperationService
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -151,7 +152,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             uiState = uiState.copy(shizukuState = st)
         }
         ShizukuManager.permissionListener = { granted ->
-            showMessage(if (granted) "Permissão do Shizuku concedida" else "Permissão do Shizuku negada")
+            showMessage(
+                if (granted) {
+                    tr("Permissão do Shizuku concedida", "Shizuku permission granted", "Permiso de Shizuku concedido")
+                } else {
+                    tr("Permissão do Shizuku negada", "Shizuku permission denied", "Permiso de Shizuku denegado")
+                },
+            )
             refreshShizuku()
         }
         FileOpener.cleanOldCache(app)
@@ -363,7 +370,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
             updateTab(tabId) { it.copy(items = emptyList(), isLoading = false) }
-            showMessage("Privilégio indisponível para esta aba")
+            showMessage(
+                tr(
+                    "Privilégio indisponível para esta aba",
+                    "Privilege unavailable for this tab",
+                    "Privilegio no disponible para esta pestaña",
+                ),
+            )
             return
         }
         val path = tab.currentPath
@@ -501,10 +514,19 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             destSafRootId = dstTab.safRootId,
         )
         showMessage(
-            if (move) "Na fila: mover ${srcPaths.size} " +
-                (if (srcPaths.size == 1) "item" else "itens")
-            else "Na fila: copiar ${srcPaths.size} " +
-                (if (srcPaths.size == 1) "item" else "itens")
+            if (move) {
+                tr(
+                    "Na fila: mover ${srcPaths.size} " + (if (srcPaths.size == 1) "item" else "itens"),
+                    "Queued: move ${srcPaths.size} " + (if (srcPaths.size == 1) "item" else "items"),
+                    "En cola: mover ${srcPaths.size} " + (if (srcPaths.size == 1) "elemento" else "elementos"),
+                )
+            } else {
+                tr(
+                    "Na fila: copiar ${srcPaths.size} " + (if (srcPaths.size == 1) "item" else "itens"),
+                    "Queued: copy ${srcPaths.size} " + (if (srcPaths.size == 1) "item" else "items"),
+                    "En cola: copiar ${srcPaths.size} " + (if (srcPaths.size == 1) "elemento" else "elementos"),
+                )
+            },
         )
     }
 
@@ -536,8 +558,19 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Título amigável da tarefa: "Copiar foto.jpg" ou "Mover 3 itens". */
     private fun transferTitle(move: Boolean, names: List<String>): String {
-        val verb = if (move) "Mover" else "Copiar"
-        return if (names.size == 1) "$verb ${names.first()}" else "$verb ${names.size} itens"
+        return if (move) {
+            if (names.size == 1) {
+                tr("Mover ${names.first()}", "Move ${names.first()}", "Mover ${names.first()}")
+            } else {
+                tr("Mover ${names.size} itens", "Move ${names.size} items", "Mover ${names.size} elementos")
+            }
+        } else {
+            if (names.size == 1) {
+                tr("Copiar ${names.first()}", "Copy ${names.first()}", "Copiar ${names.first()}")
+            } else {
+                tr("Copiar ${names.size} itens", "Copy ${names.size} items", "Copiar ${names.size} elementos")
+            }
+        }
     }
 
     /**
@@ -584,7 +617,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         if (entries.isEmpty()) return
         val dst = uiState.tabs.firstOrNull { it.id != src.id }
         if (dst == null) {
-            showMessage("Abra outra aba (+) para transferir")
+            showMessage(tr("Abra outra aba (+) para transferir", "Open another tab (+) to transfer", "Abre otra pestaña (+) para transferir"))
             return
         }
         val byPath = src.items.associateBy { it.path }
@@ -606,7 +639,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             destSafRootId = dst.safRootId,
         )
         showMessage(
-            if (move) "Na fila: mover para a outra aba" else "Na fila: copiar para a outra aba"
+            if (move) {
+                tr("Na fila: mover para a outra aba", "Queued: move to other tab", "En cola: mover a la otra pestaña")
+            } else {
+                tr("Na fila: copiar para a outra aba", "Queued: copy to other tab", "En cola: copiar a la otra pestaña")
+            },
         )
     }
 
@@ -616,17 +653,26 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         if (name.isBlank()) return
         val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
+        if (backend == null) {
+            showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
+            return
+        }
         val target = joinPath(tab.currentPath, name.trim())
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Criando pasta…")
+            uiState = uiState.copy(busyMessage = tr("Criando pasta…", "Creating folder…", "Creando carpeta…"))
             val ok = try {
                 withContext(Dispatchers.IO) { backend.mkdir(target) }
             } finally {
                 backend.close()
                 uiState = uiState.copy(busyMessage = null)
             }
-            showMessage(if (ok) "Pasta \"$name\" criada" else "Não foi possível criar a pasta")
+            showMessage(
+                if (ok) {
+                    tr("Pasta \"$name\" criada", "Folder \"$name\" created", "Carpeta \"$name\" creada")
+                } else {
+                    tr("Não foi possível criar a pasta", "Could not create folder", "No se pudo crear la carpeta")
+                },
+            )
             loadDirectory(tab.id)
             refreshStorage()
         }
@@ -645,10 +691,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
+        if (backend == null) {
+            showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
+            return
+        }
         val target = joinPath(tab.currentPath, clean)
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Criando arquivo…")
+            uiState = uiState.copy(busyMessage = tr("Criando arquivo…", "Creating file…", "Creando archivo…"))
             val ok = try {
                 withContext(Dispatchers.IO) {
                     runCatching { backend.createFile(target, mimeForName(clean)) }.getOrDefault(false)
@@ -657,7 +706,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 backend.close()
                 uiState = uiState.copy(busyMessage = null)
             }
-            showMessage(if (ok) "Arquivo \"$clean\" criado" else "Não foi possível criar o arquivo")
+            showMessage(
+                if (ok) {
+                    tr("Arquivo \"$clean\" criado", "File \"$clean\" created", "Archivo \"$clean\" creado")
+                } else {
+                    tr("Não foi possível criar o arquivo", "Could not create file", "No se pudo crear el archivo")
+                },
+            )
             loadDirectory(tab.id)
             refreshStorage()
             if (ok && openInEditor) {
@@ -676,9 +731,15 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun renameItem(entry: BackendEntry, newName: String) {
         val tab = activeTab ?: return
         val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
+        if (backend == null) {
+            showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
+            return
+        }
         val clean = newName.trim()
-        if (clean.isEmpty()) { showMessage("Nome inválido"); return }
+        if (clean.isEmpty()) {
+            showMessage(tr("Nome inválido", "Invalid name", "Nombre inválido"))
+            return
+        }
         val parent = if (tab.mode != BackendMode.SAF && entry.path.startsWith("/")) {
             entry.path.substringBeforeLast('/').ifEmpty { "/" }
         } else {
@@ -686,14 +747,20 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
         val newPath = joinPath(parent, clean)
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Renomeando…")
+            uiState = uiState.copy(busyMessage = tr("Renomeando…", "Renaming…", "Renombrando…"))
             val ok = try {
                 withContext(Dispatchers.IO) { backend.rename(entry.path, newPath) }
             } finally {
                 backend.close()
                 uiState = uiState.copy(busyMessage = null)
             }
-            showMessage(if (ok) "Renomeado para \"$clean\"" else "Não foi possível renomear")
+            showMessage(
+                if (ok) {
+                    tr("Renomeado para \"$clean\"", "Renamed to \"$clean\"", "Renombrado a \"$clean\"")
+                } else {
+                    tr("Não foi possível renomear", "Could not rename", "No se pudo renombrar")
+                },
+            )
             loadDirectory(tab.id)
         }
     }
@@ -708,11 +775,20 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         if (entries.isEmpty()) return
         val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
+        if (backend == null) {
+            showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
+            return
+        }
         val tabId = tab.id
         val useTrash = toTrash && tab.mode != BackendMode.SAF
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = if (useTrash) "Movendo para a Lixeira…" else "Excluindo…")
+            uiState = uiState.copy(
+                busyMessage = if (useTrash) {
+                    tr("Movendo para a Lixeira…", "Moving to Trash…", "Moviendo a la Papelera…")
+                } else {
+                    tr("Excluindo…", "Deleting…", "Eliminando…")
+                },
+            )
             val result = try {
                 withContext(Dispatchers.IO) {
                     if (useTrash) {
@@ -733,12 +809,28 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             showMessage(
                 when {
                     ok && wentToTrash ->
-                        if (n == 1) "Item movido para a Lixeira" else "$n itens movidos para a Lixeira"
-                    wentToTrash -> "Falha ao mover um ou mais itens para a Lixeira"
+                        if (n == 1) {
+                            tr("Item movido para a Lixeira", "Item moved to Trash", "Elemento movido a la Papelera")
+                        } else {
+                            tr("$n itens movidos para a Lixeira", "$n items moved to Trash", "$n elementos movidos a la Papelera")
+                        }
+                    wentToTrash -> tr(
+                        "Falha ao mover um ou mais itens para a Lixeira",
+                        "Failed to move one or more items to Trash",
+                        "Error al mover uno o más elementos a la Papelera",
+                    )
                     ok ->
-                        if (n == 1) "Item excluído" else "$n itens excluídos"
-                    else -> "Falha ao excluir um ou mais itens"
-                }
+                        if (n == 1) {
+                            tr("Item excluído", "Item deleted", "Elemento eliminado")
+                        } else {
+                            tr("$n itens excluídos", "$n items deleted", "$n elementos eliminados")
+                        }
+                    else -> tr(
+                        "Falha ao excluir um ou mais itens",
+                        "Failed to delete one or more items",
+                        "Error al eliminar uno o más elementos",
+                    )
+                },
             )
             loadDirectory(tabId)
             refreshStorage()
@@ -750,14 +842,14 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val backend = router.backendFor(tab.mode, tab.safRootId)
             if (backend == null) {
-                showMessage("Backend indisponível")
+                showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
                 return@launch
             }
             try {
                 if (entry.isSymlink) {
                     val target = withContext(Dispatchers.IO) { backend.resolveSymlink(entry.path) }
                     if (target == null) {
-                        showMessage("Atalho inválido ou quebrado")
+                        showMessage(tr("Atalho inválido ou quebrado", "Invalid or broken symlink", "Enlace simbólico inválido o roto"))
                         return@launch
                     }
                     val st = withContext(Dispatchers.IO) { backend.stat(target) }
@@ -791,41 +883,67 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun openViaOpener(ctx: Context, backend: com.dfdx047.liquidfiles.data.backend.FileBackend, entry: BackendEntry) {
         val intent = FileOpener.viewIntentFor(ctx, backend, entry)
         if (intent == null) {
-            showMessage("Não foi possível abrir este arquivo")
+            showMessage(
+                tr("Não foi possível abrir este arquivo", "Could not open this file", "No se pudo abrir este archivo"),
+            )
             return
         }
         runCatching { ctx.startActivity(intent) }
-            .onFailure { showMessage("Nenhum app encontrado para abrir este arquivo") }
+            .onFailure {
+                showMessage(
+                    tr(
+                        "Nenhum app encontrado para abrir este arquivo",
+                        "No app found to open this file",
+                        "No se encontró ninguna app para abrir este archivo",
+                    ),
+                )
+            }
     }
 
     // ---------------------------------------------------------------- root / shizuku / privilégios
 
     fun chmodEntry(entry: BackendEntry, octal: String) {
         applyMetadataOp(entry) { backend -> backend.chmod(entry.path, octal) }
-        showMessage("Aplicando permissões $octal…")
+        showMessage(tr("Aplicando permissões $octal…", "Applying permissions $octal…", "Aplicando permisos $octal…"))
     }
 
     fun chownEntry(entry: BackendEntry, owner: String, group: String) {
         applyMetadataOp(entry) { backend -> backend.chown(entry.path, owner, group) }
-        showMessage("Alterando dono/grupo…")
+        showMessage(tr("Alterando dono/grupo…", "Changing owner/group…", "Cambiando dueño/grupo…"))
     }
 
     private fun applyMetadataOp(entry: BackendEntry, op: suspend (com.dfdx047.liquidfiles.data.backend.FileBackend) -> Boolean) {
         val tab = activeTab ?: return
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null || !backend.supportsMetadata()) {
-            showMessage("Operação disponível apenas em modo Root/Shizuku")
+            showMessage(
+                tr(
+                    "Operação disponível apenas em modo Root/Shizuku",
+                    "Operation available only in Root/Shizuku mode",
+                    "Operación disponible solo en modo Root/Shizuku",
+                ),
+            )
             return
         }
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Aplicando…")
+            uiState = uiState.copy(busyMessage = tr("Aplicando…", "Applying…", "Aplicando…"))
             val ok = try {
                 withContext(Dispatchers.IO) { op(backend) }
             } finally {
                 backend.close()
                 uiState = uiState.copy(busyMessage = null)
             }
-            showMessage(if (ok) "Operação concluída" else "Operação falhou (privilégio negado?)")
+            showMessage(
+                if (ok) {
+                    tr("Operação concluída", "Operation completed", "Operación completada")
+                } else {
+                    tr(
+                        "Operação falhou (privilégio negado?)",
+                        "Operation failed (permission denied?)",
+                        "Operación fallida (¿permiso denegado?)",
+                    )
+                },
+            )
             loadDirectory(tab.id)
         }
     }
@@ -833,11 +951,19 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun remountRw() {
         val tab = activeTab ?: return
         if (tab.mode != BackendMode.ROOT && tab.mode != BackendMode.SHIZUKU) {
-            showMessage("Remount disponível em modo Root/Shizuku")
+            showMessage(
+                tr(
+                    "Remount disponível em modo Root/Shizuku",
+                    "Remount available in Root/Shizuku mode",
+                    "Remount disponible en modo Root/Shizuku",
+                ),
+            )
             return
         }
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Tentando remontar R/W…")
+            uiState = uiState.copy(
+                busyMessage = tr("Tentando remontar R/W…", "Trying to remount R/W…", "Intentando remontar R/W…"),
+            )
             val backend = router.backendFor(tab.mode, tab.safRootId)
             val ok = try {
                 if (backend != null) withContext(Dispatchers.IO) { backend.remountRw() } else false
@@ -845,7 +971,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 backend?.close()
                 uiState = uiState.copy(busyMessage = null)
             }
-            showMessage(if (ok) "Partição remontada como R/W" else "Não foi possível remontar R/W")
+            showMessage(
+                if (ok) {
+                    tr("Partição remontada como R/W", "Partition remounted as R/W", "Partición remontada como R/W")
+                } else {
+                    tr("Não foi possível remontar R/W", "Could not remount R/W", "No se pudo remontar R/W")
+                },
+            )
         }
     }
 
@@ -864,10 +996,14 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             when (st) {
                 RootStatus.ACTIVE -> {
                     addTab(BackendMode.ROOT, null, "/")
-                    showMessage("Modo Root ativo")
+                    showMessage(tr("Modo Root ativo", "Root mode active", "Modo Root activo"))
                 }
-                RootStatus.AVAILABLE -> showMessage("Acesso root não concedido")
-                else -> showMessage("Root indisponível neste dispositivo")
+                RootStatus.AVAILABLE -> showMessage(
+                    tr("Acesso root não concedido", "Root access not granted", "Acceso root no concedido"),
+                )
+                else -> showMessage(
+                    tr("Root indisponível neste dispositivo", "Root unavailable on this device", "Root no disponible en este dispositivo"),
+                )
             }
         }
     }
@@ -885,26 +1021,38 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 ShizukuManager.bindFileService()
             }
             addTab(BackendMode.SHIZUKU, null, target)
-            showMessage("Aberto via ${adbProvider.displayName}")
+            showMessage(tr("Aberto via ${adbProvider.displayName}", "Opened via ${adbProvider.displayName}", "Abierto vía ${adbProvider.displayName}"))
             return
         }
         if (uiState.rootStatus == RootStatus.ACTIVE || RootShell.isRootActive()) {
             addTab(BackendMode.ROOT, null, target)
-            showMessage("Aberto via Root (/Android/$sub)")
+            showMessage(tr("Aberto via Root (/Android/$sub)", "Opened via Root (/Android/$sub)", "Abierto vía Root (/Android/$sub)"))
             return
         }
         val st = ShizukuManager.currentState()
         when (st.status) {
             ShizukuStatus.NEED_PERMISSION -> {
                 ShizukuManager.requestPermission()
-                showMessage("Conceda a permissão no Shizuku…")
+                showMessage(tr("Conceda a permissão no Shizuku…", "Grant permission in Shizuku…", "Concede el permiso en Shizuku…"))
             }
             ShizukuStatus.NOT_RUNNING -> {
                 ShizukuManager.openShizukuApp()
-                showMessage("Ative Shizuku, ADB Direto ou Root em Armazenamentos & Modos")
+                showMessage(
+                    tr(
+                        "Ative Shizuku, ADB Direto ou Root em Armazenamentos & Modos",
+                        "Enable Shizuku, Direct ADB, or Root in Storage & Modes",
+                        "Activa Shizuku, ADB Directo o Root en Almacenamiento y Modos",
+                    ),
+                )
             }
             ShizukuStatus.NOT_INSTALLED ->
-                showMessage("Ative Shizuku/Sui, ADB Direto ou Root em Armazenamentos & Modos")
+                showMessage(
+                    tr(
+                        "Ative Shizuku/Sui, ADB Direto ou Root em Armazenamentos & Modos",
+                        "Enable Shizuku/Sui, Direct ADB, or Root in Storage & Modes",
+                        "Activa Shizuku/Sui, ADB Directo o Root en Almacenamiento y Modos",
+                    ),
+                )
             ShizukuStatus.CONNECTED -> Unit
         }
     }
@@ -928,7 +1076,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             SafStore.add(context, uri, label)
             refreshSafRoots()
             openSafFolder(uri.toString())
-            showMessage("Pasta SAF conectada")
+            showMessage(tr("Pasta SAF conectada", "SAF folder connected", "Carpeta SAF conectada"))
         }
     }
 
@@ -1063,22 +1211,34 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         if (entries.isEmpty()) return
         val tab = activeTab
         if (tab != null && tab.mode == BackendMode.SAF) {
-            showMessage("Compactação direta suportada apenas em pastas locais no momento")
+            showMessage(
+                tr(
+                    "Compactação direta suportada apenas em pastas locais no momento",
+                    "Direct compression is currently supported only in local folders",
+                    "La compresión directa solo es compatible en carpetas locales por ahora",
+                ),
+            )
             return
         }
         val name = File(outputPath).name
         TaskQueueManager.enqueue(
             type = TaskType.COMPRESS,
-            title = if (entries.size == 1) "Compactar ${entries.first().name} → $name"
-            else "Compactar ${entries.size} itens → $name",
+            title = if (entries.size == 1) {
+                tr("Compactar ${entries.first().name} → $name", "Compress ${entries.first().name} → $name", "Comprimir ${entries.first().name} → $name")
+            } else {
+                tr("Compactar ${entries.size} itens → $name", "Compress ${entries.size} items → $name", "Comprimir ${entries.size} elementos → $name")
+            },
             sourcePaths = entries.map { it.path },
             destPath = outputPath,
             compressOptions = options,
         )
         FileOperationService.start(getApplication())
         showMessage(
-            if (entries.size == 1) "Na fila: compactar ${entries.first().name}"
-            else "Na fila: compactar ${entries.size} itens"
+            if (entries.size == 1) {
+                tr("Na fila: compactar ${entries.first().name}", "Queued: compress ${entries.first().name}", "En cola: comprimir ${entries.first().name}")
+            } else {
+                tr("Na fila: compactar ${entries.size} itens", "Queued: compress ${entries.size} items", "En cola: comprimir ${entries.size} elementos")
+            },
         )
     }
 
@@ -1090,20 +1250,26 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun enqueueExtract(archivePath: String, options: ExtractOptions) {
         val tab = activeTab
         if (tab != null && tab.mode == BackendMode.SAF) {
-            showMessage("Extração direta suportada apenas em pastas locais no momento")
+            showMessage(
+                tr(
+                    "Extração direta suportada apenas em pastas locais no momento",
+                    "Direct extraction is currently supported only in local folders",
+                    "La extracción directa solo es compatible en carpetas locales por ahora",
+                ),
+            )
             return
         }
         val name = File(archivePath).name
         val dest = if (options.inPlace) archivePath.substringBeforeLast('/', "") else options.destDir
         TaskQueueManager.enqueue(
             type = TaskType.EXTRACT,
-            title = "Extrair $name",
+            title = tr("Extrair $name", "Extract $name", "Extraer $name"),
             sourcePaths = listOf(archivePath),
             destPath = dest,
             extractOptions = options,
         )
         FileOperationService.start(getApplication())
-        showMessage("Na fila: extrair $name")
+        showMessage(tr("Na fila: extrair $name", "Queued: extract $name", "En cola: extraer $name"))
     }
 
     // ---------------------------------------------------------------- Etapa 4: navegação em arquivos compactados
@@ -1214,7 +1380,15 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             val backend = router.backendFor(tab.mode, tab.safRootId)
             if (backend == null) {
                 updateTab(tabId) {
-                    it.copy(items = emptyList(), isLoading = false, error = "Privilégio indisponível para esta aba")
+                    it.copy(
+                        items = emptyList(),
+                        isLoading = false,
+                        error = tr(
+                            "Privilégio indisponível para esta aba",
+                            "Privilege unavailable for this tab",
+                            "Privilegio no disponible para esta pestaña",
+                        ),
+                    )
                 }
                 return@launch
             }
@@ -1253,8 +1427,16 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 .onFailure { err ->
                     val message = when {
-                        err is SecurityException -> "Senha necessária ou incorreta"
-                        else -> "Arquivo corrompido ou formato não suportado"
+                        err is SecurityException -> tr(
+                            "Senha necessária ou incorreta",
+                            "Password required or incorrect",
+                            "Contraseña requerida o incorrecta",
+                        )
+                        else -> tr(
+                            "Arquivo corrompido ou formato não suportado",
+                            "Corrupted archive or unsupported format",
+                            "Archivo dañado o formato no compatible",
+                        )
                     }
                     updateTab(tabId) { t ->
                         if (t.archiveContextPath != archivePath) t
@@ -1274,7 +1456,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             openArchiveCopies[tabId]?.takeIf { it.isFile }?.let { return it }
         }
         val resolved = resolveLocalFile(backend, archivePath)
-            ?: throw java.io.IOException("Não foi possível ler o arquivo")
+            ?: throw java.io.IOException(
+                tr("Não foi possível ler o arquivo", "Could not read file", "No se pudo leer el archivo"),
+            )
         if (resolved.isTempCopy) {
             synchronized(openArchiveCopies) {
                 openArchiveCopies[tabId]?.let { old -> runCatching { old.delete() } }
@@ -1343,17 +1527,25 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
-            showMessage("Backend indisponível")
+            showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
             return
         }
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Inspecionando ${entry.name}…")
+            uiState = uiState.copy(
+                busyMessage = tr("Inspecionando ${entry.name}…", "Inspecting ${entry.name}…", "Inspeccionando ${entry.name}…"),
+            )
             var tempCopy: File? = null
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     try {
                         val resolved = resolveLocalFile(backend, entry.path)
-                            ?: throw java.io.IOException("Não foi possível abrir ${entry.name}")
+                            ?: throw java.io.IOException(
+                                tr(
+                                    "Não foi possível abrir ${entry.name}",
+                                    "Could not open ${entry.name}",
+                                    "No se pudo abrir ${entry.name}",
+                                ),
+                            )
                         if (resolved.isTempCopy) tempCopy = resolved.file
                         PackageInspector.inspect(context, resolved.file.absolutePath)
                     } finally {
@@ -1370,7 +1562,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 .onFailure { err ->
                     runCatching { tempCopy?.delete() }
-                    showMessage(err.message ?: "Não foi possível inspecionar ${entry.name}")
+                    showMessage(
+                        err.message ?: tr(
+                            "Não foi possível inspecionar ${entry.name}",
+                            "Could not inspect ${entry.name}",
+                            "No se pudo inspeccionar ${entry.name}",
+                        ),
+                    )
                 }
         }
     }
@@ -1391,11 +1589,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
-            showMessage("Backend indisponível")
+            showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
             return
         }
         viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Empacotando XAPK…")
+            uiState = uiState.copy(busyMessage = tr("Empacotando XAPK…", "Packing XAPK…", "Empaquetando XAPK…"))
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val tempCopies = mutableListOf<File>()
@@ -1405,14 +1603,20 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                                 entry.path
                             } else {
                                 val resolved = resolveLocalFile(backend, entry.path)
-                                    ?: throw java.io.IOException("Não foi possível ler ${entry.name}")
+                                    ?: throw java.io.IOException(
+                                        tr(
+                                            "Não foi possível ler ${entry.name}",
+                                            "Could not read ${entry.name}",
+                                            "No se pudo leer ${entry.name}",
+                                        ),
+                                    )
                                 if (resolved.isTempCopy) tempCopies += resolved.file
                                 resolved.file.absolutePath
                             }
                         }
 
                         val baseName = if (entries.size == 1) {
-                            entries.first().name.substringBeforeLast('.').ifBlank { "pacote" }
+                            entries.first().name.substringBeforeLast('.').ifBlank { tr("pacote", "package", "paquete") }
                         } else {
                             entries.firstOrNull {
                                 val lower = it.name.lowercase()
@@ -1422,7 +1626,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                                     !lower.startsWith("split_config.")
                             }?.name?.substringBeforeLast('.')
                                 ?: tab.currentPath.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
-                                ?: "pacote"
+                                ?: tr("pacote", "package", "paquete")
                         }
 
                         val canWriteDirect = tab.mode == BackendMode.LOCAL ||
@@ -1453,7 +1657,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             XapkPacker.packAsXapk(context, resolvedPaths, tmpOut.absolutePath)
                             val destPath = joinPath(tab.currentPath, candidate)
                             val outStream = backend.openOutputStream(destPath)
-                                ?: throw java.io.IOException("Não foi possível criar $candidate na pasta atual")
+                                ?: throw java.io.IOException(
+                                    tr(
+                                        "Não foi possível criar $candidate na pasta atual",
+                                        "Could not create $candidate in current folder",
+                                        "No se pudo crear $candidate en la carpeta actual",
+                                    ),
+                                )
                             tmpOut.inputStream().use { input ->
                                 outStream.use { output -> input.copyTo(output, 64 * 1024) }
                             }
@@ -1469,11 +1679,17 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             clearSelection()
             result
                 .onSuccess { outName ->
-                    showMessage("Pacote XAPK criado: $outName")
+                    showMessage(tr("Pacote XAPK criado: $outName", "XAPK package created: $outName", "Paquete XAPK creado: $outName"))
                     reloadAllTabs()
                 }
                 .onFailure { err ->
-                    showMessage(err.message ?: "Falha ao empacotar como XAPK")
+                    showMessage(
+                        err.message ?: tr(
+                            "Falha ao empacotar como XAPK",
+                            "Failed to pack as XAPK",
+                            "Error al empaquetar como XAPK",
+                        ),
+                    )
                 }
         }
     }
@@ -1511,7 +1727,7 @@ fun crumbsFor(tab: BrowserTabState, safRootName: String?): List<Pair<String, Str
         val rest = segments.drop(3).mapIndexed { i, seg ->
             seg to ("/" + segments.take(4 + i).joinToString("/"))
         }
-        return listOf("Interno" to rootPath) + rest
+        return listOf(tr("Interno", "Internal", "Interno") to rootPath) + rest
     }
     return segments.mapIndexed { i, seg ->
         seg to ("/" + segments.take(i + 1).joinToString("/"))

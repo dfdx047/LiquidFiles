@@ -26,6 +26,7 @@ import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbStatus
 import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
@@ -72,10 +73,14 @@ fun AdbConnectDialog(
 
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Conectar ADB Direto",
-        confirmText = if (adbState.status == DirectAdbStatus.CONNECTED) "Concluído" else "Conectar",
+        title = s("Conectar ADB Direto", "Connect Direct ADB", "Conectar ADB Directo"),
+        confirmText = if (adbState.status == DirectAdbStatus.CONNECTED) {
+            s("Concluído", "Done", "Listo")
+        } else {
+            s("Conectar", "Connect", "Conectar")
+        },
         confirmEnabled = !busy,
-        dismissText = "Fechar",
+        dismissText = s("Fechar", "Close", "Cerrar"),
         onConfirm = {
             if (adbState.status == DirectAdbStatus.CONNECTED) {
                 onConnected()
@@ -102,12 +107,12 @@ fun AdbConnectDialog(
         DialogScrollContent {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassChip(
-                    text = "ADB Sem Fio",
+                    text = s("ADB Sem Fio", "Wireless ADB", "ADB Inalámbrico"),
                     selected = mode == AdbConnectMode.WIRELESS,
                     onClick = { mode = AdbConnectMode.WIRELESS },
                 )
                 GlassChip(
-                    text = "ADB Local (TCP)",
+                    text = s("ADB Local (TCP)", "Local ADB (TCP)", "ADB Local (TCP)"),
                     selected = mode == AdbConnectMode.LOCAL_TCP,
                     onClick = { mode = AdbConnectMode.LOCAL_TCP },
                 )
@@ -117,7 +122,11 @@ fun AdbConnectDialog(
 
             if (mode == AdbConnectMode.WIRELESS) {
                 Text(
-                    text = "1. Ative Depuração Sem Fio nas Opções do Desenvolvedor e toque em Parear com código.",
+                    text = s(
+                        "1. Ative Depuração Sem Fio nas Opções do Desenvolvedor e toque em Parear com código.",
+                        "1. Enable Wireless Debugging in Developer Options and tap Pair device with pairing code.",
+                        "1. Activa Depuración inalámbrica en Opciones de desarrollador y toca Emparejar dispositivo con código.",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
@@ -126,7 +135,7 @@ fun AdbConnectDialog(
                     GlassTextField(
                         value = pairingPort,
                         onValueChange = { pairingPort = it.filter(Char::isDigit).take(5) },
-                        placeholder = "Porta pareamento",
+                        placeholder = s("Porta pareamento", "Pairing port", "Puerto emparej."),
                         keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f),
                     )
@@ -134,14 +143,18 @@ fun AdbConnectDialog(
                     GlassTextField(
                         value = pairingCode,
                         onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
-                        placeholder = "Código 6 dígitos",
+                        placeholder = s("Código 6 dígitos", "6-digit code", "Código 6 dígitos"),
                         keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f),
                     )
                 }
                 Spacer(Modifier.height(8.dp))
                 GlassButton(
-                    text = if (adbState.status == DirectAdbStatus.PAIRING) "Pareando…" else "Parear",
+                    text = if (adbState.status == DirectAdbStatus.PAIRING) {
+                        s("Pareando…", "Pairing…", "Emparejando…")
+                    } else {
+                        s("Parear", "Pair", "Emparejar")
+                    },
                     enabled = !busy && pairingPort.toIntOrNull() != null && pairingCode.length == 6,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
@@ -160,7 +173,11 @@ fun AdbConnectDialog(
 
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "2. Conectar via TLS (porta exibida na tela de Depuração Sem Fio):",
+                    text = s(
+                        "2. Conectar via TLS (porta exibida na tela de Depuração Sem Fio):",
+                        "2. Connect via TLS (port shown on Wireless Debugging screen):",
+                        "2. Conectar vía TLS (puerto mostrado en Depuración inalámbrica):",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
@@ -176,14 +193,18 @@ fun AdbConnectDialog(
                     GlassTextField(
                         value = connectPort,
                         onValueChange = { connectPort = it.filter(Char::isDigit).take(5) },
-                        placeholder = "Porta TLS",
+                        placeholder = s("Porta TLS", "TLS port", "Puerto TLS"),
                         keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f),
                     )
                 }
             } else {
                 Text(
-                    text = "Compatível com adb tcpip 5555, LADB, Brevent ou Termux ADB.",
+                    text = s(
+                        "Compatível com adb tcpip 5555, LADB, Brevent ou Termux ADB.",
+                        "Compatible with adb tcpip 5555, LADB, Brevent, or Termux ADB.",
+                        "Compatible con adb tcpip 5555, LADB, Brevent o Termux ADB.",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )

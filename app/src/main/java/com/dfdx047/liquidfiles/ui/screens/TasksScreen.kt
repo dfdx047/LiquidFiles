@@ -59,6 +59,9 @@ import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
+import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -99,7 +102,7 @@ fun TasksScreen(onClose: () -> Unit) {
         ) {
             GlassIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Voltar",
+                contentDescription = s("Voltar", "Back", "Volver"),
                 onClick = onClose,
                 size = if (compact) 36.dp else 42.dp,
             )
@@ -125,14 +128,14 @@ fun TasksScreen(onClose: () -> Unit) {
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Tarefas",
+                        text = s("Tarefas", "Tasks", "Tareas"),
                         color = TextPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.weight(1f))
                     GlassButton(
-                        text = "Limpar",
+                        text = s("Limpar", "Clear", "Limpiar"),
                         icon = Icons.Rounded.DoneAll,
                         onClick = { TaskQueueManager.clearFinished() },
                         enabled = history.isNotEmpty(),
@@ -155,13 +158,25 @@ fun TasksScreen(onClose: () -> Unit) {
                 ) {
                     Spacer(Modifier.height(4.dp))
                     if (active.isNotEmpty()) {
-                        SectionLabel("EM ANDAMENTO / NA FILA")
+                        SectionLabel(
+                            s(
+                                "EM ANDAMENTO / NA FILA",
+                                "IN PROGRESS / QUEUED",
+                                "EN CURSO / EN COLA",
+                            ),
+                        )
                         active.forEach { task ->
                             TaskCard(task)
                         }
                     }
                     if (history.isNotEmpty()) {
-                        SectionLabel("HISTÓRICO — CONCLUÍDAS / FALHAS / CANCELADAS")
+                        SectionLabel(
+                            s(
+                                "HISTÓRICO — CONCLUÍDAS / FALHAS / CANCELADAS",
+                                "HISTORY — COMPLETED / FAILED / CANCELLED",
+                                "HISTORIAL — COMPLETADAS / FALLIDAS / CANCELADAS",
+                            ),
+                        )
                         history.forEach { task ->
                             TaskCard(task)
                         }
@@ -287,8 +302,11 @@ private fun TaskCard(task: FileTask) {
             if (task.status == TaskStatus.WAITING_CONFLICT) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Aguardando decisão de conflito no destino — resolva pelo " +
-                        "diálogo ou cancele a tarefa.",
+                    text = s(
+                        "Aguardando decisão de conflito no destino — resolva pelo diálogo ou cancele a tarefa.",
+                        "Waiting for destination conflict decision — resolve via the dialog or cancel the task.",
+                        "Esperando decisión de conflicto en el destino — resuélvelo en el diálogo o cancela la tarea.",
+                    ),
                     color = Color(0xFFFBBF24),
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -315,13 +333,13 @@ private fun TaskCard(task: FileTask) {
                 ) {
                     when (task.status) {
                         TaskStatus.PAUSED -> GlassButton(
-                            text = "Retomar",
+                            text = s("Retomar", "Resume", "Reanudar"),
                             icon = Icons.Rounded.PlayArrow,
                             onClick = { TaskQueueManager.resumeTask(task.id) },
                         )
 
                         TaskStatus.QUEUED, TaskStatus.RUNNING -> GlassButton(
-                            text = "Pausar",
+                            text = s("Pausar", "Pause", "Pausar"),
                             icon = Icons.Rounded.Pause,
                             onClick = { TaskQueueManager.pauseTask(task.id) },
                         )
@@ -329,7 +347,7 @@ private fun TaskCard(task: FileTask) {
                         else -> Unit
                     }
                     GlassButton(
-                        text = "Cancelar",
+                        text = s("Cancelar", "Cancel", "Cancelar"),
                         icon = Icons.Rounded.Close,
                         contentColor = Color(0xFFFF8A96),
                         onClick = { TaskQueueManager.cancelTask(task.id) },
@@ -368,15 +386,18 @@ private fun EmptyTasksState() {
         }
         Spacer(Modifier.height(18.dp))
         Text(
-            text = "Nenhuma tarefa",
+            text = s("Nenhuma tarefa", "No tasks", "Sin tareas"),
             color = TextPrimary,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Cópias, movimentos e exclusões em segundo plano aparecerão aqui " +
-                "com progresso e velocidade em tempo real.",
+            text = s(
+                "Cópias, movimentos e exclusões em segundo plano aparecerão aqui com progresso e velocidade em tempo real.",
+                "Background copies, moves, and deletions will appear here with real-time progress and speed.",
+                "Las copias, movimientos y eliminaciones en segundo plano aparecerán aquí con progreso y velocidad en tiempo real.",
+            ),
             color = TextSecondary,
             style = MaterialTheme.typography.labelSmall,
             textAlign = TextAlign.Center,
@@ -392,15 +413,8 @@ private fun typeIcon(type: TaskType): ImageVector = when (type) {
     TaskType.BACKUP_APPS, TaskType.UNINSTALL_APPS, TaskType.CLEAR_CACHE_APPS -> Icons.Rounded.Android
 }
 
-private fun statusLabel(status: TaskStatus): String = when (status) {
-    TaskStatus.QUEUED -> "Na fila"
-    TaskStatus.RUNNING -> "Em andamento"
-    TaskStatus.PAUSED -> "Pausada"
-    TaskStatus.WAITING_CONFLICT -> "Conflito pendente"
-    TaskStatus.COMPLETED -> "Concluída"
-    TaskStatus.FAILED -> "Falhou"
-    TaskStatus.CANCELLED -> "Cancelada"
-}
+@Composable
+private fun statusLabel(status: TaskStatus): String = status.localizedLabel(LocalAppLang.current)
 
 @Composable
 private fun statusColor(status: TaskStatus): Color = when (status) {

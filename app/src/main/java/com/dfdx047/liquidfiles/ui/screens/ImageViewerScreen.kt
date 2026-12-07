@@ -68,6 +68,7 @@ import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
@@ -155,7 +156,7 @@ fun ImageViewerScreen(
             ) {
                 GlassIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Voltar",
+                    contentDescription = s("Voltar", "Back", "Volver"),
                     onClick = onClose,
                     size = 40.dp,
                 )
@@ -176,7 +177,7 @@ fun ImageViewerScreen(
                 }
                 GlassIconButton(
                     icon = Icons.Rounded.Share,
-                    contentDescription = "Compartilhar",
+                    contentDescription = s("Compartilhar", "Share", "Compartir"),
                     onClick = { onShare(currentEntry) },
                     size = 40.dp,
                 )
@@ -369,7 +370,11 @@ private fun ZoomableImagePage(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Não foi possível carregar a imagem",
+                        text = s(
+                            "Não foi possível carregar a imagem",
+                            "Could not load image",
+                            "No se pudo cargar la imagen",
+                        ),
                         color = TextSecondary,
                         style = MaterialTheme.typography.bodyMedium,
                     )

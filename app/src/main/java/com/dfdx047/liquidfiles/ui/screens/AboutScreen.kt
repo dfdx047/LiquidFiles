@@ -63,6 +63,7 @@ import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
+import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -120,7 +121,7 @@ fun AboutScreen(onBack: () -> Unit) {
             ) {
                 GlassIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Voltar",
+                    contentDescription = s("Voltar", "Back", "Volver"),
                     onClick = onBack,
                 )
                 Box(
@@ -140,7 +141,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Sobre o LiquidFiles",
+                            text = s("Sobre o LiquidFiles", "About LiquidFiles", "Acerca de LiquidFiles"),
                             color = TextPrimary,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -175,7 +176,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 if (appIcon != null) {
                     Image(
                         bitmap = appIcon,
-                        contentDescription = "Ícone do app",
+                        contentDescription = s("Ícone do app", "App icon", "Icono de la app"),
                         modifier = Modifier
                             .size(80.dp)
                             .clip(RoundedCornerShape(20.dp)),
@@ -198,22 +199,32 @@ fun AboutScreen(onBack: () -> Unit) {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Versão ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                text = s(
+                    "Versão ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    "Versión ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                ),
                 color = TextSecondary,
                 style = MaterialTheme.typography.labelMedium,
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Desenvolvido por DFD / dfdx047",
+                text = s(
+                    "Desenvolvido por DFD / dfdx047",
+                    "Developed by DFD / dfdx047",
+                    "Desarrollado por DFD / dfdx047",
+                ),
                 color = palette.accent,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "Gerenciador de arquivos com visual Liquid Glass: navegue, organize, " +
-                    "compacte, extraia e instale apps — com Root, Shizuku ou SAF. " +
-                    "Seus arquivos nunca saem do aparelho.",
+                text = s(
+                    "Gerenciador de arquivos com visual Liquid Glass: navegue, organize, compacte, extraia e instale apps — com Root, Shizuku ou SAF. Seus arquivos nunca saem do aparelho.",
+                    "File manager with a Liquid Glass look: browse, organize, compress, extract, and install apps — with Root, Shizuku, ADB, or SAF. Your files never leave your device.",
+                    "Gestor de archivos con estilo Liquid Glass: navega, organiza, comprime, extrae e instala apps — con Root, Shizuku, ADB o SAF. Tus archivos nunca salen del dispositivo.",
+                ),
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
@@ -245,7 +256,11 @@ fun AboutScreen(onBack: () -> Unit) {
             AboutLinkRow(
                 icon = Icons.Rounded.Coffee,
                 tint = Color(0xFFFF5E5B),
-                title = "Ko-fi — Apoiar o projeto",
+                title = s(
+                    "Ko-fi — Apoiar o projeto",
+                    "Ko-fi — Support the project",
+                    "Ko-fi — Apoyar el proyecto",
+                ),
                 subtitle = "ko-fi.com/dfdx047",
                 url = "https://ko-fi.com/dfdx047",
             )
@@ -291,7 +306,7 @@ private fun AboutLinkRow(
         }
         Icon(
             imageVector = Icons.Rounded.OpenInNew,
-            contentDescription = "Abrir no navegador",
+            contentDescription = s("Abrir no navegador", "Open in browser", "Abrir en el navegador"),
             tint = TextSecondary.copy(alpha = 0.6f),
             modifier = Modifier.size(15.dp),
         )
