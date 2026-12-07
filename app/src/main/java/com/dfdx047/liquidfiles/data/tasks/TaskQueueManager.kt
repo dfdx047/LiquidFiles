@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.update
 import java.util.UUID
 
 /** Tipos de operação suportados pela fila de tarefas em segundo plano. */
-enum class TaskType { COPY, MOVE, DELETE, EXTRACT, COMPRESS }
+enum class TaskType { COPY, MOVE, DELETE, EXTRACT, COMPRESS, BACKUP_APPS, UNINSTALL_APPS, CLEAR_CACHE_APPS }
 
 /** Estados possíveis de uma tarefa na fila. */
 enum class TaskStatus {

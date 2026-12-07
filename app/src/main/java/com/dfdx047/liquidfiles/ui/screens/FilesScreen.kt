@@ -145,7 +145,6 @@ import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
-import com.dfdx047.liquidfiles.data.installer.InstallMode
 import com.dfdx047.liquidfiles.data.isEditableTextName
 import com.dfdx047.liquidfiles.data.settings.AppSettings
 import com.dfdx047.liquidfiles.data.settings.FabStyle
@@ -691,11 +690,9 @@ fun FilesScreen(
                                 icon = Icons.Rounded.Android,
                                 contentDescription = "Instalar selecionados",
                                 onClick = {
-                                    viewModel.installPackages(
-                                        selectedEntries.filter { isPackageName(it.name) },
-                                        InstallMode.AUTO,
-                                    )
+                                    val firstPkg = selectedEntries.firstOrNull { isPackageName(it.name) }
                                     viewModel.clearSelection()
+                                    if (firstPkg != null) viewModel.inspectPackage(firstPkg)
                                 },
                                 size = 40.dp,
                                 tint = Color(0xFF4ADE80),
@@ -857,7 +854,7 @@ fun FilesScreen(
                     FileAction.DETAILS -> dialog = FilesDialog.Details(entry, supportsMetadata)
                     FileAction.DELETE -> dialog = FilesDialog.Delete(listOf(entry))
                     FileAction.INSTALL ->
-                        viewModel.installPackages(listOf(entry), InstallMode.AUTO)
+                        viewModel.inspectPackage(entry)
                     FileAction.PACK_AS_XAPK ->
                         viewModel.packAsXapk(listOf(entry))
                     // Etapa 2: um toque envia direto para a pasta da outra aba
@@ -1853,22 +1850,6 @@ private fun FileList(
             onDragBegin(entry)
         }
 
-        fun onDragMove(index: Int, change: PointerInputChange) {
-            val rowTop = listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index == index }?.offset ?: return
-            val y = rowTop + change.position.y
-            selectAtViewportY(y)
-            val h = listHeightPx
-            val edgePx = with(dragDensity) { 96.dp.toPx() }
-            if (h > 0) {
-                when {
-                    y < edgePx -> startAutoScroll(-1)
-                    y > h - edgePx -> startAutoScroll(1)
-                    else -> stopAutoScroll()
-                }
-            }
-        }
-
         fun onDragEnd() {
             dragging = false
             lastIndex = -1
@@ -1956,7 +1937,6 @@ private fun FileRow(
     onMoreClick: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
-    dragModifier: Modifier = Modifier,
 ) {
     val iconColor = kindColor(entry.kind)
     // Fase 2: ícone real de APK/XAPK carregado de forma assíncrona (com cache)
@@ -1991,9 +1971,6 @@ private fun FileRow(
                 else Color.Transparent,
                 shape = RoundedCornerShape(18.dp),
             )
-            // v0.1.1: segurar + arrastar seleciona continuamente (em paralelo
-            // ao toque curto/toque longo simples acima)
-            .then(dragModifier)
             .pointerInput(entry.path) {
                 detectTapGestures(
                     onTap = { onTap() },

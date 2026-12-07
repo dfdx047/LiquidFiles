@@ -30,19 +30,13 @@ import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuState
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
 import com.dfdx047.liquidfiles.data.installer.ApkIconLoader
-import com.dfdx047.liquidfiles.data.installer.InstallMode
-import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
 import com.dfdx047.liquidfiles.data.mimeForName
 import com.dfdx047.liquidfiles.data.packages.InspectedPackage
 import com.dfdx047.liquidfiles.data.packages.PackageInspector
 import com.dfdx047.liquidfiles.data.packages.XapkPacker
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
-import com.dfdx047.liquidfiles.data.tasks.LegacyTaskStatus
-import com.dfdx047.liquidfiles.data.tasks.TaskKind
-import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
-import com.dfdx047.liquidfiles.data.tasks.TaskState
 import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.data.trash.TrashManager
 import com.dfdx047.liquidfiles.service.FileOperationService
@@ -134,22 +128,8 @@ data class RootUiState(
     val sheetOpen: Boolean = false,
     val busyMessage: String? = null,
     val message: String? = null,
-    // v0.1-beta: editor embutido de texto/XML/Markdown/código
-    val editor: EditorUi? = null,
     // Etapa 5: inspetor de pacotes (.apk/.xapk/.apks/.apkm)
     val inspectedPackage: InspectedPackage? = null,
-)
-
-/** Estado do leitor/editor embutido de Texto, XML, Markdown e código. */
-data class EditorUi(
-    val entry: BackendEntry,
-    val loading: Boolean = true,
-    val content: String = "",
-    /** true quando o arquivo excedeu o limite de leitura (conteúdo parcial). */
-    val truncated: Boolean = false,
-    val error: String? = null,
-    /** v0.1.1: abre já em Modo Edição (arquivo recém-criado/vazio). */
-    val startInEditMode: Boolean = false,
 )
 
 class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -200,26 +180,6 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 )
             } finally {
                 trashBackend.close()
-            }
-        }
-        // Exibição da lista: ao LIGAR uma opção, recarrega as abas afetadas
-        // para que contagem/datas apareçam imediatamente (desligar é só UI).
-        viewModelScope.launch {
-            var prev = SettingsRepository.settings.value
-            SettingsRepository.settings.collect { s ->
-                val countTurnedOn = s.showFolderItemCount && !prev.showFolderItemCount
-                val dateTurnedOn =
-                    (s.showFileCreationDate && !prev.showFileCreationDate) ||
-                        (s.showFolderDate && !prev.showFolderDate)
-                prev = s
-                if (countTurnedOn) {
-                    uiState.tabs.forEach { loadDirectory(it.id) }
-                } else if (dateTurnedOn) {
-                    // Local/SAF sempre trazem createdAt; Root/Shizuku precisam recolistar
-                    uiState.tabs
-                        .filter { it.mode == BackendMode.ROOT || it.mode == BackendMode.SHIZUKU }
-                        .forEach { loadDirectory(it.id) }
-                }
             }
         }
     }
@@ -437,50 +397,6 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                         }
                 )
             updateTab(tabId) { it.copy(items = filtered, isLoading = false) }
-            // v0.1.1.3: contagem de itens das pastas — só com a opção ligada
-            // e SEMPRE fora da listagem principal (não bloqueia a UI)
-            if (SettingsRepository.settings.value.showFolderItemCount) {
-                refreshFolderCounts(tabId, path, showHidden, filtered)
-            }
-        }
-    }
-
-    /**
-     * Conta os filhos diretos das pastas de [items] e aplica `itemCount` de
-     * forma assíncrona. Descarta o resultado se a aba navegou para outro
-     * caminho ou está recarregando (evita sobrescrever uma listagem nova).
-     */
-    private fun refreshFolderCounts(
-        tabId: Int,
-        expectedPath: String,
-        includeHidden: Boolean,
-        items: List<BackendEntry>,
-    ) {
-        val tab = findTab(tabId) ?: return
-        val folders = items.filter { it.isDirectory }
-        if (folders.isEmpty()) return
-        val backend = router.backendFor(tab.mode, tab.safRootId) ?: return
-        viewModelScope.launch {
-            val counts = withContext(Dispatchers.IO) {
-                try {
-                    folders.mapNotNull { folder ->
-                        val count = runCatching { backend.countChildren(folder.path, includeHidden) }
-                            .getOrNull()
-                        count?.let { folder.path to it }
-                    }.toMap()
-                } finally {
-                    backend.close()
-                }
-            }
-            if (counts.isEmpty()) return@launch
-            updateTab(tabId) { t ->
-                if (t.currentPath != expectedPath || t.isLoading) t
-                else t.copy(
-                    items = t.items.map { e ->
-                        counts[e.path]?.let { e.copy(itemCount = it) } ?: e
-                    }
-                )
-            }
         }
     }
 
@@ -752,106 +668,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     size = 0,
                     lastModified = System.currentTimeMillis(),
                 )
-                if (onOpenCreated != null) {
-                    onOpenCreated(created)
-                } else {
-                    openTextEditor(created, startInEditMode = true)
-                }
+                onOpenCreated?.invoke(created)
             }
         }
-    }
-
-    // ---------------------------------------------------------------- editor embutido
-
-    /** Limite de leitura do editor: acima disso o conteúdo é truncado. */
-    private val maxEditorBytes = 10L * 1024 * 1024
-
-    /** Abre o leitor/editor embutido para [entry] em qualquer backend. */
-    fun openTextEditor(entry: BackendEntry, startInEditMode: Boolean = false) {
-        val tab = activeTab ?: return
-        uiState = uiState.copy(editor = EditorUi(entry, startInEditMode = startInEditMode))
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) {
-            uiState = uiState.copy(
-                editor = EditorUi(entry, loading = false, error = "Backend indisponível")
-            )
-            return
-        }
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val input = backend.openInputStream(entry.path)
-                        ?: throw java.io.IOException("Não foi possível abrir o arquivo")
-                    input.use { stream ->
-                        val buf = ByteArray(64 * 1024)
-                        val out = java.io.ByteArrayOutputStream()
-                        var total = 0L
-                        while (total < maxEditorBytes) {
-                            val want = minOf(buf.size.toLong(), maxEditorBytes - total).toInt()
-                            val n = stream.read(buf, 0, want)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                            total += n
-                        }
-                        // Se ainda há dado além do limite, o arquivo foi truncado
-                        val truncated = runCatching { stream.read() != -1 }.getOrDefault(false)
-                        String(out.toByteArray(), Charsets.UTF_8) to truncated
-                    }
-                }
-            }
-            backend.close()
-            result
-                .onSuccess { (text, truncated) ->
-                    uiState = uiState.copy(
-                        editor = uiState.editor?.copy(
-                            loading = false,
-                            content = text,
-                            truncated = truncated,
-                        )
-                    )
-                }
-                .onFailure {
-                    uiState = uiState.copy(
-                        editor = uiState.editor?.copy(
-                            loading = false,
-                            error = "Não foi possível ler o arquivo (privilégio negado?)",
-                        )
-                    )
-                }
-        }
-    }
-
-    /** Grava o conteúdo do editor no arquivo de origem (openOutputStream). */
-    fun saveTextEditor(content: String) {
-        val ed = uiState.editor ?: return
-        val tab = activeTab ?: return
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
-        viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Salvando…")
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val output = backend.openOutputStream(ed.entry.path) ?: return@runCatching false
-                    output.use {
-                        it.write(content.toByteArray(Charsets.UTF_8))
-                        it.flush()
-                    }
-                    true
-                }.getOrDefault(false)
-            }
-            backend.close()
-            uiState = uiState.copy(
-                busyMessage = null,
-                editor = if (ok) uiState.editor?.copy(content = content, error = null) else uiState.editor,
-            )
-            showMessage(if (ok) "Arquivo salvo" else "Não foi possível salvar o arquivo")
-            if (ok) loadDirectory(tab.id)
-        }
-    }
-
-    /** Fecha o editor embutido (a confirmação de alterações é responsabilidade da UI). */
-    fun closeTextEditor() {
-        uiState = uiState.copy(editor = null)
     }
 
     fun renameItem(entry: BackendEntry, newName: String) {
@@ -1656,74 +1475,6 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { err ->
                     showMessage(err.message ?: "Falha ao empacotar como XAPK")
                 }
-        }
-    }
-
-    // ---------------------------------------------------------------- Fase 2: instalação de pacotes
-
-    fun installPackages(entries: List<BackendEntry>, mode: InstallMode) {
-        if (entries.isEmpty()) return
-        val tab = activeTab ?: return
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
-        val items = entries.toList()
-        val outcomes = java.util.concurrent.CopyOnWriteArrayList<com.dfdx047.liquidfiles.data.installer.InstallOutcome>()
-        val id = TaskManager.submit(
-            kind = TaskKind.INSTALL,
-            title = if (items.size == 1) "Instalar ${items.first().name}" else "Instalar ${items.size} pacotes",
-        ) {
-            try {
-                items.forEachIndexed { index, entry ->
-                    ensureNotCancelled()
-                    detail(entry.name)
-                    val resolved = resolveLocalFile(backend, entry.path)
-                        ?: throw java.io.IOException("Não foi possível ler ${entry.name}")
-                    try {
-                        val outcome = PackageInstallManager.installFile(
-                            context = context,
-                            file = resolved.file,
-                            mode = mode,
-                            onBytes = { d, t, _ ->
-                                val frac = if (t > 0) (d * 100 / t).coerceIn(0, 99) else 0
-                                report(index * 100L + frac, items.size * 100L, entry.name)
-                            },
-                        )
-                        outcomes.add(outcome)
-                    } finally {
-                        if (resolved.isTempCopy) runCatching { resolved.file.delete() }
-                    }
-                    report((index + 1) * 100L, items.size * 100L, entry.name)
-                }
-            } finally {
-                backend.close()
-            }
-        }
-        watchTask(id) {
-            val failed = outcomes.filter { !it.success }
-            when {
-                outcomes.isEmpty() -> Unit
-                failed.isEmpty() -> showMessage(if (items.size == 1) "Pacote instalado" else "${items.size} pacotes instalados")
-                failed.size == outcomes.size -> {
-                    val first = failed.first()
-                    showMessage(if (first.needsUnknownAppsPermission) "Permita a instalação de apps desconhecidos nas configurações" else "Falha na instalação: ${first.message}")
-                }
-                else -> showMessage("${failed.size} de ${outcomes.size} pacotes falharam")
-            }
-            loadDirectory(tab.id)
-        }
-    }
-
-    /** Aguarda uma tarefa sair da fila e executa [onFinished] (recarregar pasta etc.). */
-    private fun watchTask(id: Long, onFinished: (TaskState) -> Unit) {
-        viewModelScope.launch {
-            while (true) {
-                val st = TaskManager.tasks.value.firstOrNull { it.id == id } ?: break
-                if (st.status != LegacyTaskStatus.RUNNING && st.status != LegacyTaskStatus.QUEUED) {
-                    onFinished(st)
-                    break
-                }
-                delay(250)
-            }
         }
     }
 

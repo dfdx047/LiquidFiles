@@ -63,12 +63,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Fase 2: fila de tarefas em segundo plano -->
-        <service
-            android:name=".data.tasks.TaskService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
         <!-- Etapa 3A: núcleo de tarefas em segundo plano (cópia/movimento/exclusão) -->
         <service
             android:name=".service.FileOperationService"

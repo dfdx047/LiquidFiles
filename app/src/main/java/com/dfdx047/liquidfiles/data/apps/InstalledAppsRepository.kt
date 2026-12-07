@@ -7,8 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.LruCache
-import com.dfdx047.liquidfiles.data.backend.root.RootShell
-import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
+import com.dfdx047.liquidfiles.data.packages.XapkInstaller
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile as Zip4jFile
@@ -203,7 +202,7 @@ object InstalledAppsRepository {
      * UI padrão de desinstalação do sistema.
      */
     suspend fun uninstall(context: Context, packageName: String): Boolean = withContext(Dispatchers.IO) {
-        if (PackageInstallManager.uninstallSilent(packageName)) return@withContext true
+        if (XapkInstaller.uninstallSilent(packageName)) return@withContext true
         // Fallback: Intent padrão (abre confirmação do sistema)
         runCatching {
             val intent = Intent(Intent.ACTION_DELETE).apply {
@@ -215,9 +214,9 @@ object InstalledAppsRepository {
         }.getOrDefault(false)
     }
 
-    /** Limpa cache via Root/Shizuku; false se nenhum privilégio ativo. */
+    /** Limpa cache via Root/Shizuku/ADB; false se nenhum privilégio ativo. */
     suspend fun clearCache(packageName: String): Boolean =
-        PackageInstallManager.clearCacheSilent(packageName)
+        XapkInstaller.clearCacheSilent(packageName)
 
     /** Abre os detalhes do app na tela de Info do sistema. */
     fun openAppDetails(context: Context, packageName: String) {

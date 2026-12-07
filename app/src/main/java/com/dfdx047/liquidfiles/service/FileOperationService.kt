@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.dfdx047.liquidfiles.R
+import com.dfdx047.liquidfiles.data.apps.InstalledAppsRepository
 import com.dfdx047.liquidfiles.data.archive.ArchiveProgress
 import com.dfdx047.liquidfiles.data.archive.ArchiveProgressListener
 import com.dfdx047.liquidfiles.data.archive.JvmArchiveEngine
@@ -178,6 +179,44 @@ class FileOperationService : Service() {
             TaskType.DELETE -> deleteSources(task, ctx)
             TaskType.EXTRACT -> extractArchive(task, ctx)
             TaskType.COMPRESS -> compressArchive(task, ctx)
+            TaskType.BACKUP_APPS -> executeAppBatch(task, ctx, AppBatchOp.BACKUP)
+            TaskType.UNINSTALL_APPS -> executeAppBatch(task, ctx, AppBatchOp.UNINSTALL)
+            TaskType.CLEAR_CACHE_APPS -> executeAppBatch(task, ctx, AppBatchOp.CLEAR_CACHE)
+        }
+    }
+
+    private enum class AppBatchOp { BACKUP, UNINSTALL, CLEAR_CACHE }
+
+    private suspend fun executeAppBatch(task: FileTask, ctx: TaskContext, op: AppBatchOp) {
+        val pkgs = task.sourcePaths
+        val total = pkgs.size.toLong().coerceAtLeast(1L)
+        TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, bytesProcessed = 0L, progress = 0f) }
+        pkgs.forEachIndexed { index, pkg ->
+            ensureRunning(task.id, ctx)
+            TaskQueueManager.updateTask(task.id) { it.copy(currentItemName = pkg) }
+            when (op) {
+                AppBatchOp.BACKUP -> {
+                    val path = InstalledAppsRepository.backupApk(applicationContext, pkg) { detail ->
+                        TaskQueueManager.updateTask(task.id) { it.copy(currentItemName = "$pkg · $detail") }
+                    }
+                    if (path == null) error("Falha no backup de $pkg")
+                }
+                AppBatchOp.UNINSTALL -> {
+                    InstalledAppsRepository.uninstall(applicationContext, pkg)
+                }
+                AppBatchOp.CLEAR_CACHE -> {
+                    InstalledAppsRepository.clearCache(pkg)
+                }
+            }
+            val done = (index + 1).toLong()
+            TaskQueueManager.updateTask(task.id) { t ->
+                t.copy(
+                    bytesProcessed = done,
+                    totalBytes = total,
+                    progress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                    currentItemName = pkg,
+                )
+            }
         }
     }
 

@@ -65,21 +65,12 @@ data class AppSettings(
     val bottomBarOpacity: Float = 0.85f,
     /** Barra superior em modo compacto (menos padding/altura). */
     val topBarCompact: Boolean = false,
-    /** Abrir o app já com 2 abas (Interno + Downloads). */
-    val dualTabStartup: Boolean = false,
     /** Painel duplo lado a lado em modo horizontal/tablet. */
     val dualPanelEnabled: Boolean = false,
     /** Aparência do menu flutuante (FAB / barra de ações). */
     val fabStyle: FabStyle = FabStyle.CAPSULA,
     /** Esconder o menu flutuante ao rolar para baixo. */
     val fabHideOnScroll: Boolean = false,
-    // ------------------------------------------------------------ Exibição da Lista
-    /** Exibir a quantidade de itens dentro de cada pasta antes de abri-la. */
-    val showFolderItemCount: Boolean = true,
-    /** Exibir a data das pastas na lista. */
-    val showFolderDate: Boolean = true,
-    /** Exibir a data de criação dos arquivos na lista (além da tela de detalhes). */
-    val showFileCreationDate: Boolean = true,
     // ------------------------------------------------------------ Liquid Glass (controles de vidro)
     /** Intensidade do desfoque (blur) dos orbes/fundo e superfícies (0–1). */
     val liquidBlurIntensity: Float = 0.65f,
@@ -113,15 +104,11 @@ object SettingsRepository {
     private const val KEY_LAST_PATH = "last_opened_path"
     private const val KEY_BOTTOM_BAR_OPACITY = "bottom_bar_opacity"
     private const val KEY_TOPBAR_COMPACT = "topbar_compact"
-    private const val KEY_DUAL_TAB_STARTUP = "dual_tab_startup"
     private const val KEY_DUAL_PANEL = "dual_panel_enabled"
     private const val KEY_FAB_STYLE = "fab_style"
     private const val KEY_FAB_HIDE_ON_SCROLL = "fab_hide_on_scroll"
     private const val KEY_LIQUID_BLUR = "liquid_blur_intensity"
     private const val KEY_LIQUID_TRANSPARENCY = "liquid_transparency"
-    private const val KEY_SHOW_FOLDER_ITEM_COUNT = "show_folder_item_count"
-    private const val KEY_SHOW_FOLDER_DATE = "show_folder_date"
-    private const val KEY_SHOW_FILE_CREATION_DATE = "show_file_creation_date"
     private const val KEY_PURE_BLACK = "pure_black"
     private const val KEY_KEEP_FREE_MB = "keep_free_mb"
     private const val KEY_TRASH_RETENTION_DAYS = "trash_retention_days"
@@ -161,7 +148,6 @@ object SettingsRepository {
             lastOpenedPath = p.getString(KEY_LAST_PATH, null)?.takeIf { it.isNotBlank() },
             bottomBarOpacity = p.getFloat(KEY_BOTTOM_BAR_OPACITY, 0.85f).coerceIn(0.35f, 1f),
             topBarCompact = p.getBoolean(KEY_TOPBAR_COMPACT, false),
-            dualTabStartup = p.getBoolean(KEY_DUAL_TAB_STARTUP, false),
             dualPanelEnabled = p.getBoolean(KEY_DUAL_PANEL, false),
             fabStyle = enumOr(FabStyle.CAPSULA) {
                 FabStyle.valueOf(p.getString(KEY_FAB_STYLE, null) ?: "")
@@ -169,9 +155,6 @@ object SettingsRepository {
             fabHideOnScroll = p.getBoolean(KEY_FAB_HIDE_ON_SCROLL, false),
             liquidBlurIntensity = p.getFloat(KEY_LIQUID_BLUR, 0.65f).coerceIn(0f, 1f),
             liquidTransparency = p.getFloat(KEY_LIQUID_TRANSPARENCY, 0.55f).coerceIn(0.15f, 0.95f),
-            showFolderItemCount = p.getBoolean(KEY_SHOW_FOLDER_ITEM_COUNT, true),
-            showFolderDate = p.getBoolean(KEY_SHOW_FOLDER_DATE, true),
-            showFileCreationDate = p.getBoolean(KEY_SHOW_FILE_CREATION_DATE, true),
             pureBlack = p.getBoolean(KEY_PURE_BLACK, false),
             keepFreeMb = p.getInt(KEY_KEEP_FREE_MB, 512).coerceIn(64, 8192),
             trashRetentionDays = p.getInt(KEY_TRASH_RETENTION_DAYS, 30).coerceIn(1, 365),
@@ -223,8 +206,6 @@ object SettingsRepository {
 
     fun setTopBarCompact(compact: Boolean) = update { copy(topBarCompact = compact) }
 
-    fun setDualTabStartup(enabled: Boolean) = update { copy(dualTabStartup = enabled) }
-
     fun setDualPanelEnabled(enabled: Boolean) = update { copy(dualPanelEnabled = enabled) }
 
     fun setFabStyle(style: FabStyle) = update { copy(fabStyle = style) }
@@ -236,12 +217,6 @@ object SettingsRepository {
 
     fun setLiquidTransparency(transparency: Float) =
         update { copy(liquidTransparency = transparency.coerceIn(0.15f, 0.95f)) }
-
-    fun setShowFolderItemCount(enabled: Boolean) = update { copy(showFolderItemCount = enabled) }
-
-    fun setShowFolderDate(enabled: Boolean) = update { copy(showFolderDate = enabled) }
-
-    fun setShowFileCreationDate(enabled: Boolean) = update { copy(showFileCreationDate = enabled) }
 
     fun setPureBlack(enabled: Boolean) = update { copy(pureBlack = enabled) }
 
@@ -299,15 +274,11 @@ object SettingsRepository {
             ?.putString(KEY_LAST_PATH, next.lastOpenedPath)
             ?.putFloat(KEY_BOTTOM_BAR_OPACITY, next.bottomBarOpacity)
             ?.putBoolean(KEY_TOPBAR_COMPACT, next.topBarCompact)
-            ?.putBoolean(KEY_DUAL_TAB_STARTUP, next.dualTabStartup)
             ?.putBoolean(KEY_DUAL_PANEL, next.dualPanelEnabled)
             ?.putString(KEY_FAB_STYLE, next.fabStyle.name)
             ?.putBoolean(KEY_FAB_HIDE_ON_SCROLL, next.fabHideOnScroll)
             ?.putFloat(KEY_LIQUID_BLUR, next.liquidBlurIntensity)
             ?.putFloat(KEY_LIQUID_TRANSPARENCY, next.liquidTransparency)
-            ?.putBoolean(KEY_SHOW_FOLDER_ITEM_COUNT, next.showFolderItemCount)
-            ?.putBoolean(KEY_SHOW_FOLDER_DATE, next.showFolderDate)
-            ?.putBoolean(KEY_SHOW_FILE_CREATION_DATE, next.showFileCreationDate)
             ?.putBoolean(KEY_PURE_BLACK, next.pureBlack)
             ?.putInt(KEY_KEEP_FREE_MB, next.keepFreeMb)
             ?.putInt(KEY_TRASH_RETENTION_DAYS, next.trashRetentionDays)

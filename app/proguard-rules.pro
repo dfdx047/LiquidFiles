@@ -64,6 +64,5 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# ---------- LZ4-Java & Coil 3 ----------
--dontwarn net.jpountz.**
+# ---------- Coil 3 ----------
 -dontwarn coil3.**

@@ -47,12 +47,10 @@ import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
-import com.dfdx047.liquidfiles.data.tasks.TaskManager
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
-import com.dfdx047.liquidfiles.ui.components.TaskPanel
 import com.dfdx047.liquidfiles.ui.dialogs.ConflictDialog
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
@@ -137,21 +135,11 @@ private fun LiquidRoot() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            launch {
-                TaskQueueManager.tasks.first { it.isNotEmpty() }
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
-            launch {
-                TaskManager.tasks.first { it.isNotEmpty() }
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+            TaskQueueManager.tasks.first { it.isNotEmpty() }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
@@ -340,9 +328,6 @@ private fun LiquidRoot() {
         } else {
             WelcomeScreen(onGranted = { granted = true })
         }
-
-        // Painel flutuante Liquid Glass da fila de tarefas (minimizável em pill)
-        TaskPanel(modifier = Modifier.align(Alignment.BottomEnd))
 
         // Gerenciador de Apps em overlay de tela cheia
         AnimatedVisibility(

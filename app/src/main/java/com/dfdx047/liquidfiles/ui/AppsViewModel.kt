@@ -12,9 +12,10 @@ import com.dfdx047.liquidfiles.data.apps.InstalledAppsRepository
 import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
-import com.dfdx047.liquidfiles.data.tasks.LegacyTaskStatus
-import com.dfdx047.liquidfiles.data.tasks.TaskKind
-import com.dfdx047.liquidfiles.data.tasks.TaskManager
+import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
+import com.dfdx047.liquidfiles.data.tasks.TaskStatus
+import com.dfdx047.liquidfiles.data.tasks.TaskType
+import com.dfdx047.liquidfiles.service.FileOperationService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -113,39 +114,28 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         val pkgs = uiState.selection.toList()
         if (pkgs.isEmpty()) return
         clearSelection()
-        val taskId = TaskManager.submit(
-            TaskKind.BACKUP,
-            if (pkgs.size == 1) "Backup de APK" else "Backup de ${pkgs.size} apps",
-        ) {
-            pkgs.forEachIndexed { index, pkg ->
-                ensureNotCancelled()
-                detail(pkg)
-                val path = InstalledAppsRepository.backupApk(context, pkg) { item -> detail("$pkg · $item") }
-                if (path == null) throw IllegalStateException("Falha no backup de $pkg")
-                report(((index + 1) * 100).toLong(), (pkgs.size * 100).toLong(), pkg)
-            }
-        }
-        observeTaskCompletion(taskId, errorMessage = "Falha no backup — verifique o painel de tarefas")
+        val taskId = TaskQueueManager.enqueue(
+            type = TaskType.BACKUP_APPS,
+            title = if (pkgs.size == 1) "Backup de APK" else "Backup de ${pkgs.size} apps",
+            sourcePaths = pkgs,
+            destPath = InstalledAppsRepository.BACKUP_DIR,
+        )
+        FileOperationService.start(context)
+        observeTaskCompletion(taskId, errorMessage = "Falha no backup — verifique a fila de tarefas")
     }
 
-    /** Desinstala os selecionados (silencioso com Root/Shizuku; senão UI do sistema). */
+    /** Desinstala os selecionados (silencioso com Root/Shizuku/ADB; senão UI do sistema). */
     fun uninstallSelected() {
         val pkgs = uiState.selection.toList()
         if (pkgs.isEmpty()) return
         clearSelection()
-        val taskId = TaskManager.submit(
-            TaskKind.UNINSTALL,
-            if (pkgs.size == 1) "Desinstalando app" else "Desinstalando ${pkgs.size} apps",
-        ) {
-            var done = 0
-            pkgs.forEach { pkg ->
-                ensureNotCancelled()
-                detail(pkg)
-                InstalledAppsRepository.uninstall(context, pkg)
-                done++
-                report(done * 100L, pkgs.size * 100L, pkg)
-            }
-        }
+        val taskId = TaskQueueManager.enqueue(
+            type = TaskType.UNINSTALL_APPS,
+            title = if (pkgs.size == 1) "Desinstalando app" else "Desinstalando ${pkgs.size} apps",
+            sourcePaths = pkgs,
+            destPath = "",
+        )
+        FileOperationService.start(context)
         observeTaskCompletion(taskId, refreshAfter = true)
     }
 
@@ -158,19 +148,13 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         clearSelection()
-        val taskId = TaskManager.submit(
-            TaskKind.CLEAR_CACHE,
-            if (pkgs.size == 1) "Limpando cache" else "Limpando cache de ${pkgs.size} apps",
-        ) {
-            var done = 0
-            pkgs.forEach { pkg ->
-                ensureNotCancelled()
-                detail(pkg)
-                InstalledAppsRepository.clearCache(pkg)
-                done++
-                report(done * 100L, pkgs.size * 100L, pkg)
-            }
-        }
+        val taskId = TaskQueueManager.enqueue(
+            type = TaskType.CLEAR_CACHE_APPS,
+            title = if (pkgs.size == 1) "Limpando cache" else "Limpando cache de ${pkgs.size} apps",
+            sourcePaths = pkgs,
+            destPath = "",
+        )
+        FileOperationService.start(context)
         observeTaskCompletion(taskId, errorMessage = "Falha ao limpar cache de um ou mais apps")
     }
 
@@ -179,18 +163,16 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun observeTaskCompletion(
-        taskId: Long,
+        taskId: String,
         errorMessage: String? = null,
         refreshAfter: Boolean = false,
     ) {
         viewModelScope.launch {
-            val finished = TaskManager.tasks.first { list ->
+            val finished = TaskQueueManager.tasks.first { list ->
                 val t = list.firstOrNull { it.id == taskId }
-                t == null || t.status == LegacyTaskStatus.DONE ||
-                    t.status == LegacyTaskStatus.ERROR ||
-                    t.status == LegacyTaskStatus.CANCELLED
+                t == null || t.status.isTerminal
             }.firstOrNull { it.id == taskId }
-            if (finished?.status == LegacyTaskStatus.ERROR && errorMessage != null) {
+            if (finished?.status == TaskStatus.FAILED && errorMessage != null) {
                 showMessage(errorMessage)
             }
             if (refreshAfter) refresh()

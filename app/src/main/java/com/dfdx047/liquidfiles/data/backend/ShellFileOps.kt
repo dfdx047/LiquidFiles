@@ -12,8 +12,7 @@ object ShellFileOps {
         exec: suspend (String) -> ShellResult?,
     ): List<BackendEntry> {
         val target = path.ifBlank { "/" }
-        val entries = runFind(target, exec) ?: runStatList(target, exec) ?: emptyList()
-        return withBirthTimes(entries, exec)
+        return runFind(target, exec) ?: runStatList(target, exec) ?: emptyList()
     }
 
     suspend fun stat(

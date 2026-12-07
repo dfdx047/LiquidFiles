@@ -181,13 +181,6 @@ private fun inlineMd(text: String, base: androidx.compose.ui.text.TextStyle): An
         }
     }
 
-private fun androidx.compose.ui.text.TextStyle.toSpanStyle(): SpanStyle = SpanStyle(
-    fontFamily = fontFamily,
-    fontWeight = fontWeight,
-    fontSize = fontSize,
-    color = color,
-)
-
 // ---------------------------------------------------------------------- preview
 
 /**

@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -388,6 +389,7 @@ private fun typeIcon(type: TaskType): ImageVector = when (type) {
     TaskType.MOVE -> Icons.Rounded.DriveFileMove
     TaskType.DELETE -> Icons.Rounded.Delete
     TaskType.EXTRACT, TaskType.COMPRESS -> Icons.Rounded.FolderZip
+    TaskType.BACKUP_APPS, TaskType.UNINSTALL_APPS, TaskType.CLEAR_CACHE_APPS -> Icons.Rounded.Android
 }
 
 private fun statusLabel(status: TaskStatus): String = when (status) {

@@ -21,7 +21,6 @@ import com.dfdx047.liquidfiles.data.settings.AppThemeMode
 // ---------------------------------------------------------------- paletas base
 
 val LiquidCyan = Color(0xFF22D3EE)
-val LiquidBlue = Color(0xFF3B82F6)
 val LiquidViolet = Color(0xFF8B5CF6)
 val DeepBackground = Color(0xFF060913)
 val DeepSurface = Color(0xFF0B1020)

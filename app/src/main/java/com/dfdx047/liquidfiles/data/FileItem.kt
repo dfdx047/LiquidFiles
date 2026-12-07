@@ -1,6 +1,5 @@
 package com.dfdx047.liquidfiles.data
 
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,8 +32,6 @@ private val EDITOR_EXT = setOf(
 /** true quando o nome deve abrir no editor embutido de texto/código. */
 fun isEditableTextName(name: String): Boolean =
     name.substringAfterLast('.', "").lowercase(Locale.US) in EDITOR_EXT
-
-fun File.kind(): FileKind = kindOfName(name, isDirectory)
 
 fun kindOfName(name: String, isDirectory: Boolean): FileKind {
     if (isDirectory) return FileKind.FOLDER
@@ -69,15 +66,6 @@ fun formatDate(timestamp: Long): String {
     if (timestamp <= 0L) return "—"
     return SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
 }
-
-/** Rótulo PT-BR da contagem de itens de uma pasta ("Vazia"/"1 item"/"X itens"). */
-fun folderCountLabel(count: Int): String = when {
-    count <= 0 -> "Vazia"
-    count == 1 -> "1 item"
-    else -> "$count itens"
-}
-
-fun mimeFor(file: File): String = mimeForName(file.name)
 
 fun mimeForName(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.US)

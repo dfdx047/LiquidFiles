@@ -554,4 +554,25 @@ object XapkInstaller {
     private fun friendlyObbRestrictionMessage(packageName: String): String =
         "O Android restringiu a escrita direta em Android/obb/$packageName. " +
             "O aplicativo será instalado normalmente; ative Shizuku, ADB Direto, Root ou conecte Android/obb via SAF para copiar os arquivos .obb."
+
+    // ------------------------------------------------------------------
+    // Desinstalação e limpeza de cache silenciosas (Root / Shizuku / ADB)
+    // ------------------------------------------------------------------
+
+    private val VALID_PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
+
+    suspend fun uninstallSilent(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        val pkg = packageName.trim()
+        if (!VALID_PACKAGE_NAME.matches(pkg)) return@withContext false
+        val provider = PrivilegedShellRouter.bestAvailable() ?: return@withContext false
+        provider.exec("pm uninstall --user 0 ${shq(pkg)}", 25_000)?.isSuccess == true
+    }
+
+    suspend fun clearCacheSilent(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        val pkg = packageName.trim()
+        if (!VALID_PACKAGE_NAME.matches(pkg)) return@withContext false
+        val provider = PrivilegedShellRouter.bestAvailable() ?: return@withContext false
+        val q = shq(pkg)
+        provider.exec("rm -rf /data/user/0/$q/cache/* /data/user/0/$q/code_cache/*", 20_000)?.isSuccess == true
+    }
 }
