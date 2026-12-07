@@ -1,5 +1,11 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-07 — RELEASE v0.3.0-beta: Auditoria completa (Ondas 1–5), ADB Universal e i18n PT-BR/EN/ES
+
+- **Ondas 1–5 (Auditoria)**: endurecimento de `RootShell`/`BackendRouter` (escape e symlinks), provedor embutido ADB Direto TCP/TLS (`AdbProtocolClient`, `AdbWirelessPairing` TLS 1.3 + SPAKE2 + mDNS, `AdbConnectDialog`), fila e instalador unificados no `TaskQueueManager`/`FileOperationService`/`XapkInstaller`, cancelamento seguro no `JvmArchiveEngine`, `SafStore` unificado no `SettingsRepository`, `PureBlack` OLED + `LiquidGlass`/`TextEditorScreen` otimizados e remoção de classes/preferências legadas.
+- **Tradução Completa (PT-BR / EN / ES)**: detecção automática via `LocalConfiguration.locales` + `locales_config.xml` (`L10n.kt`, `values-pt`, `values-es`) cobrindo todas as telas, diálogos, ViewModels, notificações e provedores.
+- **Build & Entrega**: `versionCode 4` / `versionName 0.3.0-beta` (`:app:assembleRelease` R8 → **BUILD SUCCESSFUL**), APK assinado salvo em `APK/versao-jogavel/LiquidFiles-v0.3.0-beta-release.apk`, instalado via USB no HONOR Magic 7 Pro e publicado no GitHub Release `v0.3.0-beta`.
+
 ## 2026-12-07 — RELEASE v0.2.0-beta: Docs minimalistas + créditos + APK assinado no GitHub
 
 - `app/build.gradle.kts`: `versionCode 3` / `versionName 0.2.0-beta`; `proguard-rules.pro` atualizado com keeps para `kotlinx.serialization`, `lz4-java` e `coil3`.

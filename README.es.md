@@ -21,7 +21,7 @@
 
 ## Descripción general
 
-**LiquidFiles** es un gestor de archivos de código abierto para Android escrito en Kotlin con Jetpack Compose y Material 3. Combina una interfaz translúcida de tipo glassmorphism con backends privilegiados (Root, Shizuku/ADB y SAF), un motor de archivos multiformato con extracción In-Place estilo HatchZip, cola de tareas en segundo plano, inspector e instalador de paquetes APK/XAPK/APKS/APKM y visores integrados de imágenes y texto/código.
+**LiquidFiles** es un gestor de archivos de código abierto para Android escrito en Kotlin con Jetpack Compose y Material 3. Combina una interfaz de tipo glassmorphism con backends privilegiados (Root, Shizuku/Sui, ADB Directo TCP/TLS integrado y SAF), motor de archivos multiformato con extracción In-Place estilo HatchZip, cola unificada de tareas en segundo plano, inspector e instalador de paquetes APK/XAPK/APKS/APKM, visores integrados de imágenes y texto/código y detección automática de idioma en Español, Inglés y Portugués (BR).
 
 Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios, sin rastreadores y sin cuentas.
 
@@ -38,7 +38,8 @@ Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios,
 
 ### Interfaz & Temas
 - **Tres temas visuales**: **Liquid Glass** (orbes ambientales animados, superficies escarchadas, intensidad de desenfoque y transparencia configurables), **Sólido** (colores dinámicos Material You en Android 12+ o paleta de 7 colores) y **Synthwave** (superficie oscura con acentos magenta/cian).
-- **Negro Puro (OLED)** conservando los brillos de vidrio.
+- **Negro Puro (OLED)** conservando los brillos de vidrio en todos los temas.
+- **Detección automática de idioma**: traducción completa en **Español**, **English** y **Português (Brasil)** con soporte por aplicación en Android 13+ (`locales_config.xml`) y actualización inmediata en la interfaz.
 - **Diseño adaptativo**: barra superior colapsable al desplazar, desvanecido escarchado en bordes de lista, adaptación horizontal/tablet y 3 estilos de menú flotante (Cápsula Flotante, Barra Acoplada Inferior y Botón Circular Expandible).
 
 ### Multipestaña & Gestión de Archivos
@@ -51,7 +52,7 @@ Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios,
 ### Almacenamiento & Backends de Acceso
 - **Almacenamiento local**: acceso directo al sistema de archivos (`MANAGE_EXTERNAL_STORAGE` en Android 11+).
 - **SAF & Carpetas de Apps**: monta árboles de Storage Access Framework y conecta carpetas persistentes de otras apps (como Termux o emuladores) con navegación en pestaña y copia/movimiento entre backends.
-- **Shizuku / ADB**: acceso a `/Android/data` y `/Android/obb` mediante UserService AIDL sin root.
+- **ADB Universal (Shizuku / Sui & ADB Directo Integrado)**: acceso a `/Android/data` y `/Android/obb` mediante UserService AIDL de Shizuku/Sui O mediante el cliente ADB TCP/TLS integrado (descubrimiento mDNS y emparejamiento Depuración inalámbrica TLS 1.3 + SPAKE2, además de `adb tcpip 5555`, LADB, Brevent o Termux ADB sin depender de apps externas).
 - **Root**: shell root persistente (`su --mount-master` con respaldo), editor de permisos `chmod`/`chown`, resolución de enlaces simbólicos y remontaje R/W de particiones.
 
 ### Cola de Tareas, Integridad & Papelera Inteligente
@@ -62,7 +63,7 @@ Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios,
 
 ### Motor de Archivos Comprimidos
 - **Navegación virtual en comprimidos**: abre archivos comprimidos como carpetas dentro de la pestaña activa.
-- **Múltiples formatos**: ZIP (incluido ZIP dividido `.z01` y cifrado **AES-256** con cifrado de nombres), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ y TAR.LZ4.
+- **Múltiples formatos**: ZIP (incluido ZIP dividido `.z01` y cifrado **AES-256**), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ y TAR.LZ4.
 - **Opciones de compresión**: niveles desde Store hasta Ultra, archivo separado por elemento y borrado opcional del origen al finalizar.
 - **Extracción In-Place (estilo HatchZip)** para ZIP/ZIP64: extracción en orden inverso de offsets con `fsync` y truncamiento progresivo para dispositivos con poco espacio.
 - **Planificador de espacio & reanudación**: validación de espacio libre con margen configurable (`keepFreeMb`), aviso del límite de 4 GB en FAT32, verificación previa de CRC y journal para reanudar extracciones interrumpidas.
@@ -82,7 +83,7 @@ Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios,
 
 ## Modos de Acceso
 
-| Capacidad | Local | SAF | Shizuku (ADB) | Root |
+| Capacidad | Local | SAF | Shizuku / ADB Directo | Root |
 |---|---|---|---|---|
 | Almacenamiento interno y operaciones | Sí | Sí (árboles montados) | Sí | Sí |
 | `/Android/data` y `/Android/obb` | Restringido (Android 11+) | Por carpeta (si se permite) | Sí | Sí |
@@ -92,7 +93,7 @@ Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios,
 
 ## Descarga
 
-Descarga el APK firmado más reciente (**v0.2.0-beta**) desde la [página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
+Descarga el APK firmado más reciente (**v0.3.0-beta**) desde la [página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
 Requiere **Android 10+** (API 29).
 
 ## Compilar desde el código fuente
@@ -132,9 +133,8 @@ keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 20
 ### Bibliotecas Open-Source
 - **Shizuku** (`dev.rikka.shizuku:api`, `dev.rikka.shizuku:provider`) por RikkaApps — servicio IPC privilegiado vía ADB/root.
 - **Zip4j** (`net.lingala.zip4j:zip4j`) por Srikanth Reddy Lingala — soporte ZIP/ZIP64 y cifrado AES-256.
-- **Apache Commons Compress** (`org.apache.commons:commons-compress`) — códecs y contenedores 7z, TAR, GZ, BZ2, XZ y LZ4.
+- **Apache Commons Compress** (`org.apache.commons:commons-compress`) — códecs y contenedores 7z, TAR, GZ, BZ2, XZ y LZ4 frame.
 - **XZ for Java** (`org.tukaani:xz`) por Tukaani Project — compresión y descompresión LZMA2/XZ.
-- **LZ4-Java** (`org.lz4:lz4-java`) — soporte de formato LZ4.
 - **Coil 3** (`io.coil-kt.coil3:coil-compose`) — carga asíncrona de imágenes y miniaturas.
 - **Jetpack Compose**, **Material 3**, **AndroidX DocumentFile**, **AndroidX DataStore** y **Kotlin / kotlinx.serialization**.
 

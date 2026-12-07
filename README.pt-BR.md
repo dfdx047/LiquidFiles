@@ -21,7 +21,7 @@
 
 ## Visão geral
 
-O **LiquidFiles** é um gerenciador de arquivos open-source para Android desenvolvido em Kotlin com Jetpack Compose e Material 3. Combina uma interface translúcida em glassmorphism com backends privilegiados (Root, Shizuku/ADB e SAF), motor de compactação multi-formato com extração In-Place estilo HatchZip, fila de tarefas em segundo plano, inspetor/instalador de pacotes APK/XAPK/APKS/APKM e visualizadores embutidos de imagens e texto/código.
+O **LiquidFiles** é um gerenciador de arquivos open-source para Android desenvolvido em Kotlin com Jetpack Compose e Material 3. Combina interface em glassmorphism com backends privilegiados (Root, Shizuku/Sui, ADB Direto embutido TCP/TLS e SAF), motor de compactação multi-formato com extração In-Place estilo HatchZip, fila unificada de tarefas em segundo plano, inspetor/instalador de pacotes APK/XAPK/APKS/APKM, visualizadores de imagens e texto/código e tradução completa automática para Português (Brasil), Inglês e Espanhol.
 
 Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem contas.
 
@@ -38,7 +38,8 @@ Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem con
 
 ### Interface & Temas
 - **Três temas visuais**: **Liquid Glass** (orbes ambiente animados, superfícies foscas, intensidade de desfoque e transparência configuráveis), **Sólido** (cores dinâmicas Material You no Android 12+ ou paleta de 7 cores) e **Synthwave** (superfície escura com acentos magenta/ciano).
-- **Preto Puro (OLED)** mantendo os realces e efeitos de vidro.
+- **Preto Puro (OLED)** mantendo realces e efeitos de vidro em todos os temas.
+- **Detecção automática de idioma**: tradução completa em **Português (Brasil)**, **English** e **Español** com suporte a idioma por app no Android 13+ (`locales_config.xml`) e atualização imediata na interface.
 - **Layout adaptativo**: barra superior recolhível ao rolar, esmaecimento fosco nas bordas das listas, adaptação para modo horizontal/tablet e 3 estilos de menu flutuante (Cápsula Flutuante, Barra Acoplada na Base e Botão Circular Expansível).
 
 ### Multi-Abas & Gerenciamento de Arquivos
@@ -51,7 +52,7 @@ Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem con
 ### Armazenamento & Backends de Acesso
 - **Armazenamento local**: acesso direto ao sistema de arquivos (`MANAGE_EXTERNAL_STORAGE` no Android 11+).
 - **SAF & Pastas de Apps**: monte árvores do Storage Access Framework e conecte pastas persistentes de outros apps (como Termux e emuladores) com navegação em aba e cópia/movimento cross-backend.
-- **Shizuku / ADB**: acesso a `/Android/data` e `/Android/obb` via UserService AIDL sem necessidade de root.
+- **ADB Universal (Shizuku / Sui & ADB Direto Embutido)**: acesso a `/Android/data` e `/Android/obb` via UserService AIDL do Shizuku/Sui OU via cliente ADB TCP/TLS embutido (descoberta mDNS e pareamento Depuração Sem Fio TLS 1.3 + SPAKE2, além de `adb tcpip 5555`, LADB, Brevent ou Termux ADB sem depender de apps externos).
 - **Root**: shell root persistente (`su --mount-master` com fallback), editor de permissões `chmod`/`chown`, resolução de symlinks e remontagem R/W de partições.
 
 ### Fila de Tarefas, Integridade & Lixeira Inteligente
@@ -62,7 +63,7 @@ Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem con
 
 ### Motor de Compactação & Extração
 - **Navegação virtual dentro de compactados**: abra arquivos compactados como pastas na própria aba.
-- **Múltiplos formatos**: ZIP (inclusive dividido `.z01` e criptografia **AES-256** com encriptação de nomes), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ e TAR.LZ4.
+- **Múltiplos formatos**: ZIP (inclusive dividido `.z01` e criptografia **AES-256**), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ e TAR.LZ4.
 - **Opções de compactação**: níveis de Store até Ultra, arquivo separado por item e exclusão opcional da origem após concluir.
 - **Extração In-Place (estilo HatchZip)** para ZIP/ZIP64: extração em ordem reversa de offsets com `fsync` e truncamento progressivo para economia de espaço.
 - **Planejador de espaço & retomada**: checagem de espaço livre com margem configurável (`keepFreeMb`), aviso de limite de 4 GB do FAT32, verificação prévia de CRC e journal para retomar extrações interrompidas.
@@ -82,7 +83,7 @@ Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem con
 
 ## Modos de Acesso
 
-| Recurso | Local | SAF | Shizuku (ADB) | Root |
+| Recurso | Local | SAF | Shizuku / ADB Direto | Root |
 |---|---|---|---|---|
 | Armazenamento interno & operações | Sim | Sim (árvores montadas) | Sim | Sim |
 | `/Android/data` e `/Android/obb` | Restrito (Android 11+) | Por pasta (quando permitido) | Sim | Sim |
@@ -92,7 +93,7 @@ Tudo executa localmente no aparelho — sem anúncios, sem rastreadores, sem con
 
 ## Download
 
-Baixe o APK assinado mais recente (**v0.2.0-beta**) na [página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
+Baixe o APK assinado mais recente (**v0.3.0-beta**) na [página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
 Requer **Android 10+** (API 29).
 
 ## Compilando a partir do código-fonte
@@ -132,9 +133,8 @@ keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 20
 ### Bibliotecas Open-Source
 - **Shizuku** (`dev.rikka.shizuku:api`, `dev.rikka.shizuku:provider`) por RikkaApps — serviço IPC privilegiado via ADB/root.
 - **Zip4j** (`net.lingala.zip4j:zip4j`) por Srikanth Reddy Lingala — suporte a ZIP/ZIP64 e criptografia AES-256.
-- **Apache Commons Compress** (`org.apache.commons:commons-compress`) — codecs e contêineres 7z, TAR, GZ, BZ2, XZ e LZ4.
+- **Apache Commons Compress** (`org.apache.commons:commons-compress`) — codecs e contêineres 7z, TAR, GZ, BZ2, XZ e LZ4 frame.
 - **XZ for Java** (`org.tukaani:xz`) por Tukaani Project — compressão e descompressão LZMA2/XZ.
-- **LZ4-Java** (`org.lz4:lz4-java`) — suporte ao formato LZ4.
 - **Coil 3** (`io.coil-kt.coil3:coil-compose`) — carregamento assíncrono de imagens e miniaturas.
 - **Jetpack Compose**, **Material 3**, **AndroidX DocumentFile**, **AndroidX DataStore** e **Kotlin / kotlinx.serialization**.
 

@@ -4,6 +4,31 @@ Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas 
 
 ---
 
+## v0.3.0-beta — 2026-12-07
+
+### English
+- **Universal ADB & Privilege Hardening**: added built-in Direct ADB TCP/TLS provider (`AdbProtocolClient`, `AdbWirelessPairing` with TLS 1.3 + SPAKE2 + mDNS discovery, `AdbConnectDialog`) supporting Wireless Debugging, `adb tcpip 5555`, LADB, Brevent, and Termux ADB alongside Shizuku/Sui; hardened `RootShell` and `BackendRouter` command escaping, symlink resolution, and file operations.
+- **Unified Task Queue & Package Installer**: consolidated background task management into `TaskQueueManager` + `FileOperationService` (including batch app backup, silent uninstall, and cache clearing via `XapkInstaller`); removed duplicate legacy managers and dead preferences.
+- **Archive, XAPK & Concurrency Fixes**: enforced thread-safe `JvmArchiveEngine` cancellation, Zip Slip canonical path checks, `SpacePlanner` accuracy, unified `SafStore` + `SettingsRepository`, and clean async loading/cancellation across `FileItem`, `AppsViewModel`, and `DetailsDialog`.
+- **OLED & Decluttered Liquid Glass UI**: proper `PureBlack` OLED mode with readable `onPrimary` contrast across themes, single root ambient background renderer, lighter `LiquidGlass`/`FrostedScrollEdge`/`MediaThumbnail` rendering, and single-text line-number gutter in `TextEditorScreen`.
+- **Full Localization (PT-BR / EN / ES)**: added complete automatic Portuguese, English, and Spanish translations across all screens, dialogs, ViewModels, foreground notifications, and storage/ADB providers with `locales_config.xml`.
+
+### Português (Brasil)
+- **ADB Universal & Endurecimento de Privilégios**: provedor embutido ADB Direto TCP/TLS (`AdbProtocolClient`, `AdbWirelessPairing` com TLS 1.3 + SPAKE2 + mDNS, `AdbConnectDialog`) compatível com Depuração Sem Fio, `adb tcpip 5555`, LADB, Brevent e Termux ADB além do Shizuku/Sui; escape seguro e resolução de symlinks em `RootShell` e `BackendRouter`.
+- **Fila de Tarefas & Instalador Unificados**: consolidação da fila em segundo plano no `TaskQueueManager` + `FileOperationService` (incluindo backup em lote, desinstalação silenciosa e limpeza de cache via `XapkInstaller`); remoção de gerenciadores legados e preferências órfãs.
+- **Correções de Arquivos, XAPK & Concorrência**: cancelamento seguro no `JvmArchiveEngine`, validação canônica anti-Zip Slip, `SafStore` unificado com `SettingsRepository`, e carregamento assíncrono seguro em `DetailsDialog`, `FileManagerViewModel` e `AppsViewModel`.
+- **OLED & Interface Liquid Glass Enxuta**: modo `PureBlack` (OLED) real, contraste `onPrimary`, fundo ambiente único na raiz, otimização de `LiquidGlass`/`FrostedScrollEdge`/`MediaThumbnail` e gutter único de linhas no `TextEditorScreen`.
+- **Tradução Completa (PT-BR / EN / ES)**: detecção automática e tradução integral para Português, Inglês e Espanhol em todas as telas, diálogos, ViewModels, notificações e provedores com `locales_config.xml`.
+
+### Español
+- **ADB Universal & Seguridad de Privilegios**: cliente integrado ADB Directo TCP/TLS (`AdbProtocolClient`, `AdbWirelessPairing` TLS 1.3 + SPAKE2 + mDNS, `AdbConnectDialog`) compatible con Depuración inalámbrica, `adb tcpip 5555`, LADB, Brevent y Termux ADB además de Shizuku/Sui; escape seguro en `RootShell` y `BackendRouter`.
+- **Cola de Tareas e Instalador Unificados**: consolidación en `TaskQueueManager` + `FileOperationService` (incluyendo respaldo por lotes, desinstalación silenciosa y limpieza de caché con `XapkInstaller`); eliminación de gestores duplicados y ajustes huérfanos.
+- **Correcciones en Comprimidos, XAPK & Concurrencia**: cancelación segura en `JvmArchiveEngine`, protección canónica anti-Zip Slip, `SafStore` unificado y carga asíncrona segura en `DetailsDialog`, `FileManagerViewModel` y `AppsViewModel`.
+- **OLED e Interfaz Liquid Glass Optimizada**: modo `PureBlack` (OLED) real, contraste `onPrimary`, fondo ambiental único en la raíz, optimización de `LiquidGlass`/`FrostedScrollEdge`/`MediaThumbnail` y numeración eficiente en `TextEditorScreen`.
+- **Traducción Completa (PT-BR / EN / ES)**: detección automática y traducción completa al Portugués, Inglés y Español en todas las pantallas, diálogos, ViewModels, notificaciones y proveedores con `locales_config.xml`.
+
+---
+
 ## v0.2.0-beta — 2026-12-07
 
 ### English

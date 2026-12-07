@@ -21,7 +21,7 @@
 
 ## Overview
 
-**LiquidFiles** is an open-source file manager for Android written in Kotlin with Jetpack Compose and Material 3. It combines a translucent glassmorphism interface with privileged storage backends (Root, Shizuku/ADB, and SAF), a multi-format archive engine with HatchZip-style in-place ZIP extraction, a background task queue, an APK/XAPK/APKS/APKM inspector and installer, and built-in image and text/code viewers.
+**LiquidFiles** is an open-source file manager for Android written in Kotlin with Jetpack Compose and Material 3. It combines a translucent glassmorphism interface with privileged storage backends (Root, Shizuku/ADB, built-in Direct ADB TCP/TLS, and SAF), a multi-format archive engine with HatchZip-style in-place ZIP extraction, a unified foreground task queue, an APK/XAPK/APKS/APKM inspector and installer, built-in image and text/code viewers, and automatic English, Portuguese (BR), and Spanish localization.
 
 All operations run locally on the device — no ads, no telemetry, no accounts.
 
@@ -38,7 +38,8 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 
 ### Interface & Themes
 - **Three visual themes**: **Liquid Glass** (animated ambient orbs, frosted surfaces, configurable blur intensity and glass transparency), **Solid** (Material You dynamic colors on Android 12+ or 7-color accent palette), and **Synthwave** (dark surface with magenta/cyan accents).
-- **Pure Black (OLED)** mode keeping glass highlights intact.
+- **Pure Black (OLED)** mode keeping glass highlights intact across themes.
+- **Automatic multi-language detection**: complete **English**, **Português (Brasil)**, and **Español** translations with Android 13+ per-app language config (`locales_config.xml`) and live locale switching.
 - **Adaptive layout**: collapsible top bar on scroll, frosted scroll-edge fade, landscape/tablet adaptation, and 3 floating action styles (Floating Pill, Docked Bottom Bar, Expandable FAB).
 
 ### Multi-Tab & File Management
@@ -51,7 +52,7 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 ### Storage & Access Backends
 - **Local storage**: direct filesystem access (`MANAGE_EXTERNAL_STORAGE` on Android 11+).
 - **SAF & App Folders**: mount any Storage Access Framework tree and persist app folders (such as Termux or emulator directories) for direct tab navigation and cross-backend copy/move.
-- **Shizuku / ADB**: access `/Android/data` and `/Android/obb` via AIDL UserService without root.
+- **Universal ADB (Shizuku / Sui & Built-in Direct ADB)**: access `/Android/data` and `/Android/obb` via Shizuku/Sui AIDL UserService OR the built-in ADB TCP/TLS client (mDNS Wireless Debugging pairing with TLS 1.3 + SPAKE2, plus `adb tcpip 5555`, LADB, Brevent, or Termux ADB without external apps).
 - **Root**: persistent root shell (`su --mount-master` with fallback), `chmod`/`chown` permissions editor, symlink resolution, and R/W partition remount.
 
 ### Background Task Queue, Integrity & Smart Trash
@@ -62,7 +63,7 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 
 ### Archive Engine
 - **In-tab virtual archive browsing**: open archives like folders, navigate internal directories, and manage encrypted entries.
-- **Multi-format support**: ZIP (including split-ZIP `.z01` and optional **AES-256** encryption with filename encryption), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, and TAR.LZ4.
+- **Multi-format support**: ZIP (including split-ZIP `.z01` and optional **AES-256** encryption), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, and TAR.LZ4.
 - **Compression options**: levels from Store to Ultra, separate archive per selected item, and optional source deletion on success.
 - **In-place extraction (HatchZip style)** for ZIP/ZIP64: reverse-offset extraction with real-time `fsync` and file truncation for low-storage devices.
 - **Space planner & recovery**: free-space validation with configurable safety margin (`keepFreeMb`), FAT32 4 GB limit warning, CRC pre-verification, and resumable extraction journal.
@@ -82,7 +83,7 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 
 ## Access Modes
 
-| Capability | Local | SAF | Shizuku (ADB) | Root |
+| Capability | Local | SAF | Shizuku / Direct ADB | Root |
 |---|---|---|---|---|
 | Internal storage browsing & file ops | Yes | Yes (mounted trees) | Yes | Yes |
 | `/Android/data` and `/Android/obb` | Restricted (Android 11+) | Per-folder (where allowed) | Yes | Yes |
@@ -92,7 +93,7 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 
 ## Download
 
-Download the latest **v0.2.0-beta** signed APK from the [Releases page](https://github.com/dfdx047/LiquidFiles/releases).
+Download the latest **v0.3.0-beta** signed APK from the [Releases page](https://github.com/dfdx047/LiquidFiles/releases).
 Requires **Android 10+** (API 29).
 
 ## Building from Source
@@ -132,9 +133,8 @@ keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 20
 ### Open-Source Libraries
 - **Shizuku** (`dev.rikka.shizuku:api`, `dev.rikka.shizuku:provider`) by RikkaApps — privileged ADB/root IPC service.
 - **Zip4j** (`net.lingala.zip4j:zip4j`) by Srikanth Reddy Lingala — ZIP/ZIP64 and AES-256 archive handling.
-- **Apache Commons Compress** (`org.apache.commons:commons-compress`) — 7z, TAR, GZ, BZ2, XZ, and LZ4 container/stream codecs.
+- **Apache Commons Compress** (`org.apache.commons:commons-compress`) — 7z, TAR, GZ, BZ2, XZ, and LZ4 frame codecs.
 - **XZ for Java** (`org.tukaani:xz`) by Tukaani Project — LZMA2/XZ compression and decompression.
-- **LZ4-Java** (`org.lz4:lz4-java`) — fast LZ4 framing support.
 - **Coil 3** (`io.coil-kt.coil3:coil-compose`) — asynchronous image loading and thumbnails.
 - **Jetpack Compose**, **Material 3**, **AndroidX DocumentFile**, **AndroidX DataStore**, and **Kotlin / kotlinx.serialization**.
 
