@@ -1,5 +1,6 @@
 package com.dfdx047.liquidfiles.data.backend
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -30,7 +31,12 @@ object FileOpener {
             if (backend.mode == BackendMode.LOCAL) {
                 val file = File(entry.path)
                 if (!file.exists()) return@withContext null
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                try {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } catch (_: IllegalArgumentException) {
+                    val cacheFile = cacheCopy(context, file.inputStream(), entry.name)
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+                }
             } else {
                 val stream = backend.openInputStream(entry.path) ?: return@withContext null
                 val cacheFile = cacheCopy(context, stream, entry.name)
@@ -47,7 +53,7 @@ object FileOpener {
         val mime = mimeForName(entry.name)
         return Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mime)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     /** Retorna um chooser de compartilhamento para [entry] (suporta LOCAL/ROOT/SHIZUKU/SAF). */
@@ -57,9 +63,10 @@ object FileOpener {
         val send = Intent(Intent.ACTION_SEND)
             .setType(mime)
             .putExtra(Intent.EXTRA_STREAM, uri)
+            .apply { clipData = ClipData.newRawUri(entry.name, uri) }
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         return Intent.createChooser(send, "Compartilhar ${entry.name}")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     private fun cacheCopy(context: Context, input: java.io.InputStream, name: String): File {

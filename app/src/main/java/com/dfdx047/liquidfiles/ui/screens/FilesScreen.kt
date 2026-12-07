@@ -108,12 +108,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -289,10 +291,12 @@ fun FilesScreen(
     //  - swipe → snapshotFlow(currentPage) → switchTab
     //  - toque na TabStrip / abertura de aba → animateScrollToPage
     val pagerState = rememberPagerState(pageCount = { ui.tabs.size })
+    val currentUi by rememberUpdatedState(ui)
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { page ->
-            val pageTab = ui.tabs.getOrNull(page)
-            if (pageTab != null && pageTab.id != ui.activeTabId) {
+            val snapshot = currentUi
+            val pageTab = snapshot.tabs.getOrNull(page)
+            if (pageTab != null && pageTab.id != snapshot.activeTabId) {
                 viewModel.switchTab(pageTab.id)
             }
         }
@@ -325,7 +329,7 @@ fun FilesScreen(
                 val idx = images.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
                 onOpenImageViewer(images, idx)
             }
-            ArchiveFormat.fromFileName(entry.name) != null ->
+            !entry.isDirectory && ArchiveFormat.fromFileName(entry.name) != null ->
                 viewModel.openArchive(entry.path)
             targetTab.archiveContextPath == null && !entry.isDirectory && isEditableTextName(entry.name) ->
                 onOpenTextEditor(entry)
@@ -1734,6 +1738,8 @@ private fun FileList(
         // itens percorridos, com auto-rolagem perto das bordas da lista
         val dragScope = rememberCoroutineScope()
         val dragDensity = LocalDensity.current
+        val currentItems by rememberUpdatedState(items)
+        val currentSelection by rememberUpdatedState(selection)
         var listHeightPx by remember { mutableStateOf(0) }
         var dragging by remember { mutableStateOf(false) }
         var lastIndex by remember { mutableStateOf(-1) }
@@ -1752,7 +1758,7 @@ private fun FileList(
             val lo = minOf(lastIndex, current)
             val hi = maxOf(lastIndex, current)
             val paths = buildList {
-                for (i in lo..hi) items.getOrNull(i)?.let { add(it.path) }
+                for (i in lo..hi) currentItems.getOrNull(i)?.let { add(it.path) }
             }
             onDragExtend(paths)
             lastIndex = current
@@ -1812,7 +1818,7 @@ private fun FileList(
                 // visibleItemsInfo.offset), eliminando o mapeamento Y→índice por
                 // linha (que produzia coordenadas locais inconsistentes) e o
                 // pointerInput duplicado por row
-                .pointerInput(items) {
+                .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
@@ -1820,25 +1826,32 @@ private fun FileList(
                             .firstOrNull {
                                 lp.position.y >= it.offset && lp.position.y < it.offset + it.size
                             }?.index ?: return@awaitEachGesture
-                        onDragStart(startIdx, items[startIdx])
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val tn = ev.type.toString()
-                            val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
-                            if (tn == "Up" || tn == "Other") break
-                            ch.consume()
-                            selectAtViewportY(ch.position.y)
-                            val h = listHeightPx
-                            val edgePx = with(dragDensity) { 96.dp.toPx() }
-                            if (h > 0) {
-                                when {
-                                    ch.position.y < edgePx -> startAutoScroll(-1)
-                                    ch.position.y > h - edgePx -> startAutoScroll(1)
-                                    else -> stopAutoScroll()
+                        val startEntry = currentItems.getOrNull(startIdx) ?: return@awaitEachGesture
+                        if (startEntry.path in currentSelection) {
+                            onItemLongClick(startEntry)
+                            return@awaitEachGesture
+                        }
+                        onDragStart(startIdx, startEntry)
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                                if (!ch.pressed || ev.type == PointerEventType.Release) break
+                                ch.consume()
+                                selectAtViewportY(ch.position.y)
+                                val h = listHeightPx
+                                val edgePx = with(dragDensity) { 96.dp.toPx() }
+                                if (h > 0) {
+                                    when {
+                                        ch.position.y < edgePx -> startAutoScroll(-1)
+                                        ch.position.y > h - edgePx -> startAutoScroll(1)
+                                        else -> stopAutoScroll()
+                                    }
                                 }
                             }
+                        } finally {
+                            onDragEnd()
                         }
-                        onDragEnd()
                     }
                 }
                 // Esconde/mostra a barra superior conforme a direção da rolagem
@@ -1919,7 +1932,6 @@ private fun FileRow(
             .pointerInput(entry.path) {
                 detectTapGestures(
                     onTap = { onTap() },
-                    onLongPress = { onLongPress() },
                 )
             }
             .padding(horizontal = 12.dp, vertical = 9.dp),

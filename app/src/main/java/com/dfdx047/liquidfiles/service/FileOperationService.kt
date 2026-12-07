@@ -21,6 +21,7 @@ import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileBackend
+import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.tasks.ConflictInfo
 import com.dfdx047.liquidfiles.data.tasks.ConflictResolution
 import com.dfdx047.liquidfiles.data.tasks.FileTask
@@ -237,11 +238,21 @@ class FileOperationService : Service() {
         dstBackend: FileBackend,
         dstDir: String,
         move: Boolean,
-    ) {
+    ): Boolean {
         ensureRunning(task.id, ctx)
         var targetPath = joinPathFor(dstBackend, dstDir, src.name)
 
+        if (src.isDirectory && !src.isSymlink && isDescendantPath(srcBackend, src.path, dstBackend, targetPath)) {
+            error("Não é possível copiar ou mover uma pasta para dentro de si mesma (${src.name})")
+        }
+
+        if (isSamePath(srcBackend, src.path, dstBackend, targetPath)) {
+            if (move) return true
+            targetPath = uniqueDestinationPath(dstBackend, dstDir, src.name)
+        }
+
         // ---- conflito: já existe algo no caminho de destino?
+        var resolution: ConflictResolution? = null
         val existing = dstBackend.stat(targetPath)
         if (existing != null) {
             val info = ConflictInfo(
@@ -258,10 +269,10 @@ class FileOperationService : Service() {
             TaskQueueManager.updateTask(task.id) {
                 it.copy(status = TaskStatus.WAITING_CONFLICT, conflict = info, currentItemName = src.name)
             }
-            val resolution = TaskQueueManager.waitForConflictResolution(task.id, info)
+            resolution = TaskQueueManager.waitForConflictResolution(task.id, info)
             TaskQueueManager.updateTask(task.id) { it.copy(status = TaskStatus.RUNNING, conflict = null) }
             when (resolution) {
-                ConflictResolution.SKIP -> return
+                ConflictResolution.SKIP -> return false
                 ConflictResolution.REPLACE -> runCatching { dstBackend.delete(targetPath) }
                 ConflictResolution.KEEP_BOTH ->
                     targetPath = uniqueDestinationPath(dstBackend, dstDir, src.name)
@@ -275,26 +286,71 @@ class FileOperationService : Service() {
 
         val size = src.size.coerceAtLeast(0L)
 
-        // ---- MOVE no mesmo espaço de nomes: mv nativo (rápido, recursivo)
-        if (move && srcBackend.mode == dstBackend.mode && dstBackend.mode != BackendMode.SAF) {
+        // ---- MOVE no mesmo espaço de nomes: mv nativo (exceto MERGE em pastas existentes)
+        if (move && srcBackend.mode == dstBackend.mode && dstBackend.mode != BackendMode.SAF &&
+            resolution != ConflictResolution.MERGE
+        ) {
             if (!dstBackend.move(src.path, targetPath)) error("Falha ao mover ${src.path}")
             ctx.bytesProcessed += size
             publishProgress(task.id, ctx, src.name, force = true)
-            return
+            return true
         }
 
         if (src.isDirectory) {
             if (dstBackend.stat(targetPath) == null && !dstBackend.mkdir(targetPath)) {
                 error("Falha ao criar a pasta ${targetPath}")
             }
+            var allChildrenProcessed = true
             for (child in srcBackend.list(src.path)) {
-                processItem(task, ctx, srcBackend, child, dstBackend, targetPath, move)
+                if (!processItem(task, ctx, srcBackend, child, dstBackend, targetPath, move)) {
+                    allChildrenProcessed = false
+                }
             }
-            if (move) srcBackend.delete(src.path)
+            if (move && allChildrenProcessed) srcBackend.delete(src.path)
+            return allChildrenProcessed
         } else {
             copyFileWithProgress(task, ctx, srcBackend, src.path, dstBackend, targetPath)
             if (move) srcBackend.delete(src.path)
+            return true
         }
+    }
+
+    private fun sameNamespace(a: FileBackend, b: FileBackend): Boolean {
+        if (a.mode != b.mode) return false
+        if (a.mode == BackendMode.SAF) {
+            val safA = a as? SafFileBackend
+            val safB = b as? SafFileBackend
+            return safA != null && safB != null && safA.treeUri == safB.treeUri
+        }
+        return true
+    }
+
+    private fun normalizePathForCompare(backend: FileBackend, path: String): String =
+        if (backend.mode == BackendMode.SAF) path.trim('/')
+        else path.trimEnd('/').ifEmpty { "/" }
+
+    private fun isSamePath(
+        srcBackend: FileBackend,
+        srcPath: String,
+        dstBackend: FileBackend,
+        dstPath: String,
+    ): Boolean {
+        if (!sameNamespace(srcBackend, dstBackend)) return false
+        return normalizePathForCompare(srcBackend, srcPath) == normalizePathForCompare(dstBackend, dstPath)
+    }
+
+    private fun isDescendantPath(
+        srcBackend: FileBackend,
+        srcPath: String,
+        dstBackend: FileBackend,
+        dstPath: String,
+    ): Boolean {
+        if (!sameNamespace(srcBackend, dstBackend)) return false
+        val normSrc = normalizePathForCompare(srcBackend, srcPath)
+        val normDst = normalizePathForCompare(dstBackend, dstPath)
+        if (normSrc.isEmpty()) return srcBackend.mode == BackendMode.SAF && normDst.isNotEmpty()
+        if (normSrc == "/") return normDst != "/"
+        return normDst.startsWith("$normSrc/")
     }
 
     /** Copia um arquivo em chunks de 64 KB com progresso/velocidade e cancelamento limpo. */
@@ -385,10 +441,20 @@ class FileOperationService : Service() {
 
     private suspend fun deleteSources(task: FileTask, ctx: TaskContext) {
         val created = mutableListOf<FileBackend>()
+        fun ownedBackendFor(path: String): FileBackend? {
+            val backend = backendFor(path) ?: return null
+            created += backend
+            return backend
+        }
+        fun ownedBackendFor(mode: BackendMode, safRootId: String?): FileBackend? {
+            val backend = runCatching { router.backendFor(mode, safRootId) }.getOrNull() ?: return null
+            created += backend
+            return backend
+        }
         try {
+            val explicitBackend = task.sourceMode?.let { ownedBackendFor(it, task.sourceSafRootId) }
             val sources = task.sourcePaths.mapNotNull { path ->
-                val backend = backendFor(path) ?: return@mapNotNull null
-                created += backend
+                val backend = explicitBackend ?: ownedBackendFor(path) ?: return@mapNotNull null
                 backend.stat(path)?.let { backend to it }
             }
             if (sources.isEmpty()) error("Nenhuma fonte existente (${task.sourcePaths.joinToString()})")

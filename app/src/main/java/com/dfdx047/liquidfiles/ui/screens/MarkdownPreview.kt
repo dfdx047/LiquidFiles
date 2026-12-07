@@ -85,31 +85,29 @@ private fun parseMarkdownBlocks(md: String): List<MdBlock> {
             line.isBlank() -> { flushPara(); i++; continue }
             HrRe.matches(line) -> { flushPara(); out.add(MdBlock.Hr); i++; continue }
         }
-        HeadingRe.find(line)?.let { m ->
-            flushPara()
-            out.add(MdBlock.Heading(m.groupValues[1].length, m.groupValues[2].trim()))
-            i++
-            return@let
+        val heading = HeadingRe.find(line)
+        val quote = if (heading == null) QuoteRe.find(line) else null
+        val bullet = if (heading == null && quote == null) BulletRe.find(line) else null
+        val numbered = if (heading == null && quote == null && bullet == null) NumberedRe.find(line) else null
+        when {
+            heading != null -> {
+                flushPara()
+                out.add(MdBlock.Heading(heading.groupValues[1].length, heading.groupValues[2].trim()))
+            }
+            quote != null -> {
+                flushPara()
+                out.add(MdBlock.Quote(quote.groupValues[1].trim()))
+            }
+            bullet != null -> {
+                flushPara()
+                out.add(MdBlock.Bullet(bullet.groupValues[2].trim()))
+            }
+            numbered != null -> {
+                flushPara()
+                out.add(MdBlock.Numbered(numbered.groupValues[2], numbered.groupValues[3].trim()))
+            }
+            else -> para.appendLine(line.trim())
         }
-        QuoteRe.find(line)?.let { m ->
-            flushPara()
-            out.add(MdBlock.Quote(m.groupValues[1].trim()))
-            i++
-            return@let
-        }
-        BulletRe.find(line)?.let { m ->
-            flushPara()
-            out.add(MdBlock.Bullet(m.groupValues[2].trim()))
-            i++
-            return@let
-        }
-        NumberedRe.find(line)?.let { m ->
-            flushPara()
-            out.add(MdBlock.Numbered(m.groupValues[2], m.groupValues[3].trim()))
-            i++
-            return@let
-        }
-        para.appendLine(line.trim())
         i++
     }
     flushPara()
@@ -135,11 +133,25 @@ private fun inlineMd(text: String, base: androidx.compose.ui.text.TextStyle): An
                         continue
                     }
                 }
-                (text.startsWith("*", i) || text.startsWith("_", i)) &&
+                text.startsWith("*", i) &&
                     i + 1 < text.length && text[i + 1] != ' ' -> {
-                    val marker = text[i]
-                    val end = text.indexOf(marker, i + 1)
+                    val end = text.indexOf('*', i + 1)
                     if (end > i + 1) {
+                        pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+                        append(text.substring(i + 1, end))
+                        pop()
+                        i = end + 1
+                        continue
+                    }
+                }
+                text.startsWith("_", i) &&
+                    (i == 0 || !text[i - 1].isLetterOrDigit()) &&
+                    i + 1 < text.length && text[i + 1] != ' ' -> {
+                    var end = text.indexOf('_', i + 1)
+                    while (end > i + 1 && end + 1 < text.length && text[end + 1].isLetterOrDigit()) {
+                        end = text.indexOf('_', end + 1)
+                    }
+                    if (end > i + 1 && (end + 1 == text.length || !text[end + 1].isLetterOrDigit())) {
                         pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
                         append(text.substring(i + 1, end))
                         pop()
@@ -197,6 +209,8 @@ fun MarkdownPreview(text: String, modifier: Modifier = Modifier) {
                     Text(
                         text = inlineMd(block.text, bodyStyle().copy(fontSize = size)),
                         color = if (block.level <= 2) palette.accent else TextPrimary,
+                        fontSize = size,
+                        lineHeight = (size.value * 1.3f).sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = if (block.level == 1) 4.dp else 10.dp, bottom = 2.dp),
                     )

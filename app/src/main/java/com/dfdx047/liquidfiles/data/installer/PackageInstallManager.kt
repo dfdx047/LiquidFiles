@@ -59,6 +59,10 @@ object PackageInstallManager {
 
     private val idSeq = AtomicInteger(1)
     private const val BUF = 1 shl 16
+    private val VALID_PACKAGE_NAME = Regex("^[a-zA-Z0-9._]+$")
+
+    private fun isValidPackageName(pkg: String): Boolean =
+        pkg.isNotBlank() && !pkg.contains("..") && VALID_PACKAGE_NAME.matches(pkg)
 
     // ------------------------------------------------------------ API pública
 
@@ -97,15 +101,19 @@ object PackageInstallManager {
 
     /** Desinstala silenciosamente via Root/Shizuku; null se nenhum privilégio ativo. */
     suspend fun uninstallSilent(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPackageName(packageName)) return@withContext false
         val priv = privilegedShell() ?: return@withContext false
-        val res = priv.exec("pm uninstall ${packageName}") ?: return@withContext false
+        val res = priv.exec("pm uninstall ${shellQuote(packageName)}") ?: return@withContext false
         res.isSuccess && res.outText.contains("Success", ignoreCase = true)
     }
 
     /** Limpa o cache de um app via Root/Shizuku (rm nas pastas cache). */
     suspend fun clearCacheSilent(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPackageName(packageName)) return@withContext false
         val priv = privilegedShell() ?: return@withContext false
-        val cmd = "rm -rf /data/user/0/$packageName/cache/* /data/user_de/0/$packageName/cache/* 2>/dev/null; echo CACHE_DONE"
+        val cacheA = "/data/user/0/$packageName/cache"
+        val cacheB = "/data/user_de/0/$packageName/cache"
+        val cmd = "rm -rf ${shellQuote(cacheA)}/* ${shellQuote(cacheB)}/* 2>/dev/null; echo CACHE_DONE"
         val res = priv.exec(cmd) ?: return@withContext false
         res.outText.contains("CACHE_DONE")
     }
@@ -350,11 +358,26 @@ object PackageInstallManager {
 
                 var session: PackageInstaller.Session? = null
                 val receiver = object : BroadcastReceiver() {
-                    @Suppress("ControlFlowWithEmptyBody")
                     override fun onReceive(ctx: Context?, intent: Intent?) {
+                        val status = intent?.getIntExtra(
+                            PackageInstaller.EXTRA_STATUS,
+                            PackageInstaller.STATUS_FAILURE,
+                        ) ?: PackageInstaller.STATUS_FAILURE
+                        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                            val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                intent?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                intent?.getParcelableExtra(Intent.EXTRA_INTENT)
+                            }
+                            if (confirm != null) {
+                                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                val started = runCatching { context.startActivity(confirm) }.isSuccess
+                                if (started) return
+                            }
+                        }
                         runCatching { context.unregisterReceiver(this) }
-                        val status = intent?.extras?.getInt(PackageInstaller.EXTRA_STATUS)
-                        val msg = intent?.extras?.getString(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                        val msg = intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                         if (cont.isActive) {
                             cont.resume(
                                 if (status == PackageInstaller.STATUS_SUCCESS) {
@@ -383,8 +406,8 @@ object PackageInstallManager {
                     val total = apks.sumOf { it.length() }
                     var written = 0L
                     for (apk in apks) {
-                        // openWrite(name, length, offset): grava cada split na sessão
-                        val os = s.openWrite(apk.name, apk.length(), 0)
+                        val writeSize = apk.length().takeIf { it > 0L } ?: -1L
+                        val os = s.openWrite(apk.name, 0L, writeSize)
                         try {
                             FileInputStream(apk).use { i ->
                                 val buf = ByteArray(BUF)
@@ -402,12 +425,15 @@ object PackageInstallManager {
                             runCatching { os.close() }
                         }
                     }
+                    val piFlags = PendingIntentCompat.FLAG_UPDATE_CURRENT or
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.app.PendingIntent.FLAG_MUTABLE else 0
                     val pi = PendingIntentCompat.getBroadcast(
                         context, id,
                         Intent(action).setPackage(context.packageName).putExtra("pkg", null as String?),
-                        PendingIntentCompat.FLAG_UPDATE_CURRENT or PendingIntentCompat.FLAG_IMMUTABLE,
+                        piFlags,
                     )
                     s.commit(pi.intentSender)
+                    runCatching { s.close() }
                 } catch (t: Throwable) {
                     runCatching { session?.abandon() }
                     runCatching { context.unregisterReceiver(receiver) }

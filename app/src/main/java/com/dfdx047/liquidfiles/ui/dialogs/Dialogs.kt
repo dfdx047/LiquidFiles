@@ -271,7 +271,7 @@ fun FileActionsSheet(
                 onAction(FileAction.COMPRESS)
                 onDismiss()
             }
-            if (ArchiveFormat.fromFileName(entry.name) != null || isPackage) {
+            if (!entry.isDirectory && (ArchiveFormat.fromFileName(entry.name) != null || isPackage)) {
                 ActionRow(Icons.Rounded.Unarchive, "Extrair", "Extrair para uma pasta (senha, verificação e journal)") {
                     onAction(FileAction.EXTRACT)
                     onDismiss()
@@ -833,7 +833,7 @@ fun DetailsDialog(
                 GlassTextField(
                     value = octal,
                     onValueChange = { raw ->
-                        val digits = raw.filter { it.isDigit() }.takeLast(4)
+                        val digits = raw.filter { it in '0'..'7' }.takeLast(4)
                         octal = digits
                     },
                     placeholder = "Octal (ex: 755)",
@@ -888,7 +888,9 @@ fun DetailsDialog(
 /** Grade 3×3: Dono/Grupo/Outros × Leitura/Escrita/Execução. */
 @Composable
 private fun ChmodGrid(octal: String, onOctalChange: (String) -> Unit) {
-    val normalized = octal.padStart(3, '0').takeLast(3)
+    val clean = octal.filter { it in '0'..'7' }
+    val prefix = if (clean.length == 4) clean.take(1) else ""
+    val normalized = clean.padStart(3, '0').takeLast(3)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.padding(start = 74.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("R", "W", "X").forEach { label ->
@@ -909,8 +911,8 @@ private fun ChmodGrid(octal: String, onOctalChange: (String) -> Unit) {
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                     modifier = Modifier.width(66.dp),
                 )
-                listOf(4, 2, 1).forEachIndexed { colIndex, bit ->
-                    val pos = rowIndex * 3 + colIndex
+                listOf(4, 2, 1).forEach { bit ->
+                    val pos = rowIndex
                     val digit = normalized.getOrNull(pos)?.digitToIntOrNull() ?: 0
                     val checked = digit and bit != 0
                     GlassCheck(
@@ -919,7 +921,7 @@ private fun ChmodGrid(octal: String, onOctalChange: (String) -> Unit) {
                             val chars = normalized.toCharArray()
                             val current = chars[pos].digitToIntOrNull() ?: 0
                             chars[pos] = (if (checked) current and bit.inv() else current or bit).toString()[0]
-                            onOctalChange(String(chars))
+                            onOctalChange(prefix + String(chars))
                         },
                     )
                 }

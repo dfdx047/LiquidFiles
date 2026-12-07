@@ -3,6 +3,7 @@ package com.dfdx047.liquidfiles.data.backend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
@@ -24,7 +25,7 @@ class LocalFileBackend : FileBackend {
                 name = it.name,
                 path = it.absolutePath,
                 isDirectory = it.isDirectory,
-                isSymlink = false,
+                isSymlink = Files.isSymbolicLink(it.toPath()),
                 size = if (it.isDirectory) -1 else it.length(),
                 lastModified = it.lastModified(),
                 createdAt = createdAtOf(it),
@@ -39,6 +40,7 @@ class LocalFileBackend : FileBackend {
             name = f.name,
             path = f.absolutePath,
             isDirectory = f.isDirectory,
+            isSymlink = Files.isSymbolicLink(f.toPath()),
             size = if (f.isDirectory) -1 else f.length(),
             lastModified = f.lastModified(),
             createdAt = createdAtOf(f),
@@ -77,27 +79,50 @@ class LocalFileBackend : FileBackend {
     }
 
     override suspend fun copy(src: String, dst: String): Boolean = withContext(Dispatchers.IO) {
+        copyInternal(src, dst)
+    }
+
+    private fun copyInternal(src: String, dst: String): Boolean {
         val s = File(src)
         val d = File(dst)
-        if (!s.exists()) return@withContext false
-        runCatching {
-            if (s.isDirectory) {
-                d.mkdirs()
-                s.listFiles()?.forEach { copy(it.absolutePath, File(d, it.name).absolutePath) }
+        if (!s.exists() && !Files.isSymbolicLink(s.toPath())) return false
+        return runCatching {
+            val sCanon = s.canonicalFile
+            val dCanon = d.canonicalFile
+            if (sCanon == dCanon) return false
+            if (s.isDirectory && !Files.isSymbolicLink(s.toPath())) {
+                val prefix = sCanon.path + File.separator
+                if (dCanon.path.startsWith(prefix)) return false
+                if (!d.mkdirs() && !d.isDirectory) return false
+                val children = s.listFiles() ?: return false
+                children.all { child ->
+                    copyInternal(child.absolutePath, File(d, child.name).absolutePath)
+                }
             } else {
+                d.parentFile?.let { parent ->
+                    if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) return false
+                }
                 s.copyTo(d, overwrite = true)
+                true
             }
-            true
         }.getOrDefault(false)
     }
 
     override suspend fun move(src: String, dst: String): Boolean = withContext(Dispatchers.IO) {
         val s = File(src)
         val d = File(dst)
-        if (!s.exists()) return@withContext false
+        if (!s.exists() && !Files.isSymbolicLink(s.toPath())) return@withContext false
+        val sameTarget = runCatching { s.canonicalFile == d.canonicalFile }.getOrDefault(false)
+        if (sameTarget) return@withContext true
+        if (s.isDirectory && !Files.isSymbolicLink(s.toPath())) {
+            val isSub = runCatching {
+                d.canonicalFile.path.startsWith(s.canonicalFile.path + File.separator)
+            }.getOrDefault(false)
+            if (isSub) return@withContext false
+        }
         if (s.renameTo(d)) return@withContext true
-        // fallback cross-volume: copia e apaga
-        return@withContext copy(src, dst) && s.deleteRecursivelyIo()
+        // fallback cross-volume: copia tudo com sucesso antes de apagar a origem
+        if (copyInternal(src, dst)) s.deleteRecursivelyIo() else false
     }
 
     override suspend fun openInputStream(path: String): InputStream? =
@@ -107,7 +132,20 @@ class LocalFileBackend : FileBackend {
 
     override suspend fun openOutputStream(path: String, append: Boolean): OutputStream? =
         withContext(Dispatchers.IO) {
-            runCatching { File(path).outputStream() }.getOrNull()
+            runCatching {
+                val f = File(path)
+                f.parentFile?.mkdirs()
+                FileOutputStream(f, append)
+            }.getOrNull()
+        }
+
+    override suspend fun createFile(path: String, mime: String): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val f = File(path)
+                f.parentFile?.mkdirs()
+                f.createNewFile()
+            }.getOrDefault(false)
         }
 
     override suspend fun chmod(path: String, octal: String, recursive: Boolean): Boolean =
@@ -136,7 +174,10 @@ class LocalFileBackend : FileBackend {
     override suspend fun remountRw(): Boolean = false
 
     private fun File.deleteRecursivelyIo(): Boolean {
-        if (isDirectory) listFiles()?.forEach { it.deleteRecursivelyIo() }
+        if (!Files.isSymbolicLink(toPath()) && isDirectory) {
+            val children = listFiles() ?: return false
+            if (!children.all { it.deleteRecursivelyIo() }) return false
+        }
         return delete()
     }
 }

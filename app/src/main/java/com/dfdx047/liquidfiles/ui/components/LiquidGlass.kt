@@ -67,7 +67,7 @@ fun Modifier.liquidGlass(
     val fill = when (palette.mode) {
         AppThemeMode.LIQUID_GLASS -> {
             // Transparência: quanto maior, mais "vidro" (menos base escura)
-            val baseAlpha = (1f - transparency) * 1.22f * opacity
+            val baseAlpha = ((1f - transparency) * 1.22f * opacity).coerceIn(0f, 1f)
             // Desfoque: intensidade espalha/suaviza o brilho especular do vidro
             // (≈1.05 no padrão 0.65 — visual equivalente ao anterior)
             val sheen = 0.4f + blur
@@ -77,13 +77,13 @@ fun Modifier.liquidGlass(
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.White.copy(
-                            alpha = (0.15f * sheen).coerceAtMost(0.30f) * opacity,
+                            alpha = ((0.15f * sheen).coerceAtMost(0.30f) * opacity).coerceIn(0f, 1f),
                         ),
                         0.22f to Color.White.copy(
-                            alpha = (0.09f * sheen).coerceAtMost(0.20f) * opacity,
+                            alpha = ((0.09f * sheen).coerceAtMost(0.20f) * opacity).coerceIn(0f, 1f),
                         ),
                         1.0f to Color.White.copy(
-                            alpha = (0.05f * sheen).coerceAtMost(0.12f) * opacity,
+                            alpha = ((0.05f * sheen).coerceAtMost(0.12f) * opacity).coerceIn(0f, 1f),
                         ),
                     )
                 )
@@ -91,8 +91,8 @@ fun Modifier.liquidGlass(
         AppThemeMode.SOLID -> Modifier.background(palette.surface)
         AppThemeMode.SYNTHWAVE -> Modifier.background(
             Brush.verticalGradient(
-                0.0f to palette.surface.copy(alpha = 0.94f * opacity),
-                1.0f to palette.surface.copy(alpha = opacity),
+                0.0f to palette.surface.copy(alpha = (0.94f * opacity).coerceIn(0f, 1f)),
+                1.0f to palette.surface.copy(alpha = opacity.coerceIn(0f, 1f)),
             )
         )
     }
@@ -100,10 +100,10 @@ fun Modifier.liquidGlass(
         AppThemeMode.LIQUID_GLASS -> Modifier.border(
             width = borderWidth,
             brush = Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.38f * opacity),
-                0.45f to Color.White.copy(alpha = 0.03f * opacity),
-                0.75f to Color.White.copy(alpha = 0.05f * opacity),
-                1.0f to palette.accent.copy(alpha = 0.22f * opacity),
+                0.0f to Color.White.copy(alpha = (0.38f * opacity).coerceIn(0f, 1f)),
+                0.45f to Color.White.copy(alpha = (0.03f * opacity).coerceIn(0f, 1f)),
+                0.75f to Color.White.copy(alpha = (0.05f * opacity).coerceIn(0f, 1f)),
+                1.0f to palette.accent.copy(alpha = (0.22f * opacity).coerceIn(0f, 1f)),
             ),
             shape = shape,
         )
@@ -115,9 +115,9 @@ fun Modifier.liquidGlass(
         AppThemeMode.SYNTHWAVE -> Modifier.border(
             width = borderWidth,
             brush = Brush.linearGradient(
-                0.0f to SynthMagenta.copy(alpha = 0.50f * opacity),
-                0.5f to Color(0xFF9D4EDD).copy(alpha = 0.30f * opacity),
-                1.0f to SynthNeonCyan.copy(alpha = 0.45f * opacity),
+                0.0f to SynthMagenta.copy(alpha = (0.50f * opacity).coerceIn(0f, 1f)),
+                0.5f to Color(0xFF9D4EDD).copy(alpha = (0.30f * opacity).coerceIn(0f, 1f)),
+                1.0f to SynthNeonCyan.copy(alpha = (0.45f * opacity).coerceIn(0f, 1f)),
             ),
             shape = shape,
         )

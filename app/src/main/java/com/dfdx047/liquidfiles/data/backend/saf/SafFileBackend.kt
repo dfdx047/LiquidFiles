@@ -44,6 +44,12 @@ class SafFileBackend(
     private fun joinPath(base: String, name: String): String =
         if (base.isEmpty()) name else "$base/$name"
 
+    private fun splitParentAndName(path: String): Pair<String, String> {
+        val clean = path.trim('/')
+        val idx = clean.lastIndexOf('/')
+        return if (idx < 0) "" to clean else clean.substring(0, idx) to clean.substring(idx + 1)
+    }
+
     private fun entryOf(doc: DocumentFile, relPath: String): BackendEntry {
         val modified = doc.lastModified()
         return BackendEntry(
@@ -81,23 +87,26 @@ class SafFileBackend(
     }
 
     override suspend fun mkdir(path: String): Boolean = withContext(Dispatchers.IO) {
-        val parentPath = path.substringBeforeLast('/', "")
-        val name = path.substringAfterLast('/', "")
+        val (parentPath, name) = splitParentAndName(path)
         if (name.isEmpty()) return@withContext false
         val parent = documentFor(parentPath) ?: return@withContext false
+        if (parent.findFile(name)?.isDirectory == true) return@withContext true
         parent.createDirectory(name) != null
     }
 
     override suspend fun rename(path: String, newPath: String): Boolean = withContext(Dispatchers.IO) {
-        val doc = documentFor(path) ?: return@withContext false
-        val newParentPath = newPath.substringBeforeLast('/', "")
-        val newName = newPath.substringAfterLast('/', "")
+        val cleanOld = path.trim('/')
+        val cleanNew = newPath.trim('/')
+        if (cleanOld == cleanNew) return@withContext true
+        val doc = documentFor(cleanOld) ?: return@withContext false
+        val (oldParentPath, _) = splitParentAndName(cleanOld)
+        val (newParentPath, newName) = splitParentAndName(cleanNew)
         if (newName.isEmpty()) return@withContext false
-        if (newParentPath == path.substringBeforeLast('/', "")) {
+        if (newParentPath == oldParentPath) {
             doc.renameTo(newName)
         } else {
             // SAF não move entre diretórios: copia e apaga
-            val ok = copy(path, newPath)
+            val ok = copy(cleanOld, cleanNew)
             if (ok) doc.delete() else false
         }
     }
@@ -114,24 +123,43 @@ class SafFileBackend(
     }
 
     override suspend fun move(src: String, dst: String): Boolean = withContext(Dispatchers.IO) {
-        if (copy(src, dst)) documentFor(src)?.delete() == true else false
+        val cleanSrc = src.trim('/')
+        val cleanDst = dst.trim('/')
+        if (cleanSrc == cleanDst) return@withContext true
+        if (cleanSrc.isNotEmpty() && cleanDst.startsWith("$cleanSrc/")) return@withContext false
+        val (srcParent, _) = splitParentAndName(cleanSrc)
+        val (dstParent, dstName) = splitParentAndName(cleanDst)
+        if (srcParent == dstParent && dstName.isNotEmpty()) {
+            val doc = documentFor(cleanSrc) ?: return@withContext false
+            if (doc.renameTo(dstName)) return@withContext true
+        }
+        if (copy(cleanSrc, cleanDst)) documentFor(cleanSrc)?.delete() == true else false
     }
 
     override suspend fun remountRw(): Boolean = false
 
     private fun copyRecursively(src: String, dst: String) {
-        val srcDoc = documentFor(src) ?: error("origem inexistente")
+        val cleanSrc = src.trim('/')
+        val cleanDst = dst.trim('/')
+        if (cleanSrc == cleanDst) error("origem e destino iguais")
+        if (cleanSrc.isNotEmpty() && cleanDst.startsWith("$cleanSrc/")) {
+            error("não é possível copiar uma pasta para dentro de si mesma")
+        }
+        val srcDoc = documentFor(cleanSrc) ?: error("origem inexistente")
+        val (dstParentPath, dstName) = splitParentAndName(cleanDst)
+        if (dstName.isEmpty()) error("nome de destino inválido")
         if (srcDoc.isDirectory) {
-            val dstDir = documentFor(dst)
-                ?: documentFor(dst.substringBeforeLast('/', ""))?.createDirectory(dst.substringAfterLast('/', ""))
+            val dstDir = documentFor(cleanDst)
+                ?: documentFor(dstParentPath)?.createDirectory(dstName)
                 ?: error("destino criável não encontrado")
             srcDoc.listFiles().forEach { child ->
-                copyRecursively(joinPath(src, child.name ?: "?"), joinPath(dst, child.name ?: "?"))
+                val childName = child.name ?: "?"
+                copyRecursively(joinPath(cleanSrc, childName), joinPath(cleanDst, childName))
             }
         } else {
-            val parent = documentFor(dst.substringBeforeLast('/', "")) ?: error("pasta destino ausente")
-            val existing = parent.findFile(dst.substringAfterLast('/'))
-            val target = existing ?: parent.createFile("application/octet-stream", dst.substringAfterLast('/'))
+            val parent = documentFor(dstParentPath) ?: error("pasta destino ausente")
+            val existing = parent.findFile(dstName)
+            val target = existing ?: parent.createFile("application/octet-stream", dstName)
                 ?: error("falha ao criar arquivo")
             resolver.openInputStream(srcDoc.uri)?.use { input ->
                 resolver.openOutputStream(target.uri, "rwt")?.use { output ->
@@ -148,8 +176,7 @@ class SafFileBackend(
     override suspend fun openOutputStream(path: String, append: Boolean): OutputStream? =
         withContext(Dispatchers.IO) {
             val target = documentFor(path) ?: run {
-                val parentPath = path.substringBeforeLast('/', "")
-                val name = path.substringAfterLast('/', "")
+                val (parentPath, name) = splitParentAndName(path)
                 if (name.isEmpty()) return@withContext null
                 val parent = documentFor(parentPath) ?: return@withContext null
                 parent.createFile("application/octet-stream", name) ?: return@withContext null
@@ -158,11 +185,10 @@ class SafFileBackend(
         }
 
     override suspend fun createFile(path: String, mime: String): Boolean = withContext(Dispatchers.IO) {
-        val parentPath = path.substringBeforeLast('/', "")
-        val name = path.substringAfterLast('/', "")
+        val (parentPath, name) = splitParentAndName(path)
         if (name.isEmpty()) return@withContext false
         val parent = documentFor(parentPath) ?: return@withContext false
-        if (parent.findFile(name) != null) return@withContext true
+        if (parent.findFile(name) != null) return@withContext false
         parent.createFile(mime.ifBlank { "application/octet-stream" }, name) != null
     }
 
