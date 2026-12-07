@@ -41,12 +41,17 @@ import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,14 +64,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.BuildConfig
+import com.dfdx047.liquidfiles.data.update.AppUpdater
+import com.dfdx047.liquidfiles.data.update.UpdateCheckResult
+import com.dfdx047.liquidfiles.data.update.UpdateInfo
+import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
+import com.dfdx047.liquidfiles.ui.dialogs.UpdateDialog
 import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 /**
  * Sub-tela "Sobre o LiquidFiles": ícone do app, nome, versão dinâmica
@@ -79,6 +91,7 @@ fun AboutScreen(onBack: () -> Unit) {
     val palette = LocalLiquidPalette.current
     val scrollState = rememberScrollState()
     val tracker = rememberAutoHideTracker()
+    var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     // Botão físico/gesto de voltar fecha a sub-tela e volta para Configurações
     // — nunca sai do aplicativo
     BackHandler { onBack() }
@@ -229,15 +242,55 @@ fun AboutScreen(onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(22.dp))
+            val scope = rememberCoroutineScope()
+            var checkingUpdate by remember { mutableStateOf(false) }
+            var updateMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+            Spacer(Modifier.height(14.dp))
+            GlassButton(
+                text = if (checkingUpdate) {
+                    s("Verificando atualizações…", "Checking for updates…", "Buscando actualizaciones…")
+                } else {
+                    s("Verificar atualizações agora", "Check for updates now", "Buscar actualizaciones ahora")
+                },
+                icon = Icons.Rounded.Refresh,
+                enabled = !checkingUpdate,
+                onClick = {
+                    checkingUpdate = true
+                    updateMessage = null
+                    scope.launch {
+                        when (val res = AppUpdater.checkForUpdates(context, respectIgnored = false)) {
+                            is UpdateCheckResult.Available -> pendingUpdate = res.info
+                            UpdateCheckResult.UpToDate -> updateMessage = true to tr(
+                                "Você já está na versão mais recente (v${BuildConfig.VERSION_NAME})",
+                                "You are already on the latest version (v${BuildConfig.VERSION_NAME})",
+                                "Ya estás en la última versión (v${BuildConfig.VERSION_NAME})",
+                            )
+                            is UpdateCheckResult.Error -> updateMessage = false to res.message
+                        }
+                        checkingUpdate = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            updateMessage?.let { (ok, msg) ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = msg,
+                    color = if (ok) Color(0xFF4ADE80) else Color(0xFFFF8A96),
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(18.dp))
 
             // ------------------------------------------------------------ links
             AboutLinkRow(
                 icon = Icons.Rounded.Code,
                 tint = Color(0xFFC9D1D9),
-                title = "GitHub",
-                subtitle = "github.com/dfdx047",
-                url = "https://github.com/dfdx047",
+                title = "GitHub · LiquidFiles",
+                subtitle = "github.com/${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME}",
+                url = AppUpdater.REPO_URL,
             )
             AboutLinkRow(
                 icon = Icons.Rounded.PlayArrow,
@@ -266,6 +319,13 @@ fun AboutScreen(onBack: () -> Unit) {
             )
             }
         }
+    }
+
+    pendingUpdate?.let { info ->
+        UpdateDialog(
+            info = info,
+            onDismiss = { pendingUpdate = null },
+        )
     }
 }
 

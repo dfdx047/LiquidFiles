@@ -902,7 +902,7 @@ private fun AddNetworkServerDialog(
                 GlassTextField(
                     value = portText,
                     onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5); testResult = null },
-                    placeholder = "Porta",
+                    placeholder = s("Porta", "Port", "Puerto"),
                     modifier = Modifier.width(86.dp),
                 )
             }

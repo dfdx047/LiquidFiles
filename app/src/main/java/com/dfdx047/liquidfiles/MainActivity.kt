@@ -48,11 +48,15 @@ import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
+import com.dfdx047.liquidfiles.data.update.AppUpdater
+import com.dfdx047.liquidfiles.data.update.UpdateCheckResult
+import com.dfdx047.liquidfiles.data.update.UpdateInfo
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
 import com.dfdx047.liquidfiles.ui.dialogs.ConflictDialog
+import com.dfdx047.liquidfiles.ui.dialogs.UpdateDialog
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
 import com.dfdx047.liquidfiles.ui.screens.ImageViewerScreen
@@ -120,6 +124,7 @@ private fun LiquidRoot() {
     // Etapa 6: visualizador de imagens em tela cheia + editor de texto/código
     var imageViewerState by remember { mutableStateOf<ImageViewerState?>(null) }
     var textEditorEntry by remember { mutableStateOf<TextEditorRequest?>(null) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var lastImageViewer by remember { mutableStateOf<ImageViewerState?>(null) }
     var lastTextEditor by remember { mutableStateOf<TextEditorRequest?>(null) }
     SideEffect {
@@ -134,6 +139,20 @@ private fun LiquidRoot() {
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* recusa é tolerada: a fila continua no painel in-app */ }
+    LaunchedEffect(Unit) {
+        val currentSettings = SettingsRepository.settings.value
+        val now = System.currentTimeMillis()
+        if (currentSettings.autoCheckUpdates &&
+            now - currentSettings.lastUpdateCheckAt >= AppUpdater.AUTO_CHECK_COOLDOWN_MS
+        ) {
+            SettingsRepository.setLastUpdateCheckAt(now)
+            val res = AppUpdater.checkForUpdates(context.applicationContext, respectIgnored = true)
+            if (res is UpdateCheckResult.Available) {
+                availableUpdate = res.info
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -424,6 +443,13 @@ private fun LiquidRoot() {
                     TaskQueueManager.resolveConflict(conflict.taskId, resolution, applyToAll)
                 },
                 onCancelTask = { TaskQueueManager.cancelTask(conflict.taskId) },
+            )
+        }
+
+        availableUpdate?.let { info ->
+            UpdateDialog(
+                info = info,
+                onDismiss = { availableUpdate = null },
             )
         }
     }

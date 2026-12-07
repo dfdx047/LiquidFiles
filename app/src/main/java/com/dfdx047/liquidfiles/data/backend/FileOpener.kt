@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.dfdx047.liquidfiles.data.mimeForName
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -65,7 +66,7 @@ object FileOpener {
             .putExtra(Intent.EXTRA_STREAM, uri)
             .apply { clipData = ClipData.newRawUri(entry.name, uri) }
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return Intent.createChooser(send, "Compartilhar ${entry.name}")
+        return Intent.createChooser(send, tr("Compartilhar ${entry.name}", "Share ${entry.name}", "Compartir ${entry.name}"))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 

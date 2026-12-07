@@ -1,5 +1,6 @@
 package com.dfdx047.liquidfiles.ui.i18n
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.dfdx047.liquidfiles.data.apps.AppFilter
@@ -17,12 +18,40 @@ import java.util.Locale
 
 enum class AppLang { PT, EN, ES }
 
-fun currentAppLang(locale: Locale = Locale.getDefault()): AppLang =
-    when (locale.language.lowercase(Locale.ROOT)) {
+/** Identificação centralizada de idioma com fallback global garantido para Inglês (`en`). */
+object AppLanguage {
+    fun resolve(context: Context? = null): String {
+        val locale = context?.resources?.configuration?.locales?.takeIf { !it.isEmpty }?.get(0)
+            ?: Locale.getDefault()
+        val lang = locale.language.lowercase(Locale.ROOT)
+        return when {
+            lang.startsWith("pt") -> "pt"
+            lang.startsWith("es") -> "es"
+            else -> "en"
+        }
+    }
+
+    fun resolveLang(context: Context? = null): AppLang = when (resolve(context)) {
         "pt" -> AppLang.PT
         "es" -> AppLang.ES
         else -> AppLang.EN
     }
+}
+
+fun AppLang.code(): String = when (this) {
+    AppLang.PT -> "pt"
+    AppLang.ES -> "es"
+    AppLang.EN -> "en"
+}
+
+fun currentAppLang(locale: Locale = Locale.getDefault()): AppLang {
+    val lang = locale.language.lowercase(Locale.ROOT)
+    return when {
+        lang.startsWith("pt") -> AppLang.PT
+        lang.startsWith("es") -> AppLang.ES
+        else -> AppLang.EN
+    }
+}
 
 val LocalAppLang = staticCompositionLocalOf { AppLang.EN }
 

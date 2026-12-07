@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,6 +105,13 @@ data class AppSettings(
     val showCategoryShortcutsTop: Boolean = false,
     /** Nível de detalhes exibido na listagem de arquivos. */
     val detailLevel: DetailLevel = DetailLevel.STANDARD,
+    // ------------------------------------------------------------ Auto-Update
+    /** Verificar atualizações automaticamente ao abrir o app (cooldown de 24h). */
+    val autoCheckUpdates: Boolean = true,
+    /** Versão ignorada explicitamente pelo usuário (não reabrir aviso automático). */
+    val ignoredUpdateVersion: String? = null,
+    /** Timestamp da última verificação automática de atualização. */
+    val lastUpdateCheckAt: Long = 0L,
 )
 
 /**
@@ -136,6 +144,9 @@ object SettingsRepository {
     private const val KEY_SHOW_STORAGE_CARD_TOP = "show_storage_card_top"
     private const val KEY_SHOW_CATEGORY_SHORTCUTS_TOP = "show_category_shortcuts_top"
     private const val KEY_DETAIL_LEVEL = "detail_level"
+    private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+    private const val KEY_IGNORED_UPDATE_VERSION = "ignored_update_version"
+    private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -189,6 +200,9 @@ object SettingsRepository {
             detailLevel = enumOr(DetailLevel.STANDARD) {
                 DetailLevel.valueOf(p.getString(KEY_DETAIL_LEVEL, null) ?: "")
             },
+            autoCheckUpdates = p.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
+            ignoredUpdateVersion = p.getString(KEY_IGNORED_UPDATE_VERSION, null)?.takeIf { it.isNotBlank() },
+            lastUpdateCheckAt = p.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L),
         )
         migrateLegacySafStore(appCtx, p)
     }
@@ -208,7 +222,7 @@ object SettingsRepository {
                 existingUris += uriStr
                 val label = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
                     ?: runCatching { DocumentFile.fromTreeUri(context, Uri.parse(uriStr))?.name }.getOrNull()
-                    ?: "Pasta SAF"
+                    ?: tr("Pasta SAF", "SAF Folder", "Carpeta SAF")
                 migrated += SavedSafFolder(
                     uri = uriStr,
                     label = label,
@@ -266,6 +280,14 @@ object SettingsRepository {
         update { copy(showCategoryShortcutsTop = enabled) }
 
     fun setDetailLevel(level: DetailLevel) = update { copy(detailLevel = level) }
+
+    fun setAutoCheckUpdates(enabled: Boolean) = update { copy(autoCheckUpdates = enabled) }
+
+    fun setIgnoredUpdateVersion(version: String?) = update {
+        copy(ignoredUpdateVersion = version?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    fun setLastUpdateCheckAt(timestampMs: Long) = update { copy(lastUpdateCheckAt = timestampMs) }
 
     /** Salva ou atualiza uma pasta SAF conectada (ex.: Termux / Emuladores). */
     fun addSafFolder(uri: String, label: String) {
@@ -329,6 +351,9 @@ object SettingsRepository {
             ?.putBoolean(KEY_SHOW_STORAGE_CARD_TOP, next.showStorageCardTop)
             ?.putBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, next.showCategoryShortcutsTop)
             ?.putString(KEY_DETAIL_LEVEL, next.detailLevel.name)
+            ?.putBoolean(KEY_AUTO_CHECK_UPDATES, next.autoCheckUpdates)
+            ?.putString(KEY_IGNORED_UPDATE_VERSION, next.ignoredUpdateVersion)
+            ?.putLong(KEY_LAST_UPDATE_CHECK_AT, next.lastUpdateCheckAt)
             ?.apply()
     }
 

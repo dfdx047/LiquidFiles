@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LiquidFiles</string>
+    <string name="update_available">Actualización disponible</string>
+    <string name="update_up_to_date">Ya estás en la última versión</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
+    <string name="update_download">Actualizar</string>
+    <string name="update_later">Después</string>
+    <string name="update_ignore">Ignorar esta versión</string>
 </resources>

@@ -80,7 +80,13 @@ class SmbFileBackend(val server: NetworkServer) : FileBackend {
             }
             val sess = conn.authenticate(auth)
             val share = sess.connectShare(shareName) as? DiskShare
-                ?: error("Compartilhamento \"$shareName\" não é um diretório SMB válido")
+                ?: error(
+                    tr(
+                        "Compartilhamento \"$shareName\" não é um diretório SMB válido",
+                        "Share \"$shareName\" is not a valid SMB directory",
+                        "El recurso compartido \"$shareName\" no es un directorio SMB válido",
+                    ),
+                )
             client = c
             connection = conn
             session = sess

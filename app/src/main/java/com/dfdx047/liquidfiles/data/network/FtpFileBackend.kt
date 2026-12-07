@@ -3,6 +3,7 @@ package com.dfdx047.liquidfiles.data.network
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.FileBackend
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.apache.commons.net.ftp.FTP
@@ -64,12 +65,24 @@ class FtpFileBackend(val server: NetworkServer) : FileBackend {
         try {
             client.connect(server.host.trim(), server.port)
             if (!FTPReply.isPositiveCompletion(client.replyCode)) {
-                throw IOException("FTP recusou conexão (código ${client.replyCode})")
+                throw IOException(
+                    tr(
+                        "FTP recusou conexão (código ${client.replyCode})",
+                        "FTP refused connection (code ${client.replyCode})",
+                        "FTP rechazó la conexión (código ${client.replyCode})",
+                    ),
+                )
             }
             val user = if (server.anonymous || server.username.isBlank()) "anonymous" else server.username
             val pass = if (server.anonymous || server.username.isBlank()) "anonymous@liquidfiles" else server.password
             if (!client.login(user, pass)) {
-                throw IOException("Falha na autenticação FTP para $user")
+                throw IOException(
+                    tr(
+                        "Falha na autenticação FTP para $user",
+                        "FTP authentication failed for $user",
+                        "Error de autenticación FTP para $user",
+                    ),
+                )
             }
             if (client is FTPSClient) {
                 runCatching {

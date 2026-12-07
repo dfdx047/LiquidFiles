@@ -49,7 +49,9 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewHeadline
 import androidx.compose.material.icons.rounded.ViewStream
@@ -79,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import com.dfdx047.liquidfiles.BuildConfig
 import com.dfdx047.liquidfiles.data.settings.AccentColor
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
@@ -86,7 +89,13 @@ import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
+import com.dfdx047.liquidfiles.data.update.AppUpdater
+import com.dfdx047.liquidfiles.data.update.UpdateCheckResult
+import com.dfdx047.liquidfiles.data.update.UpdateInfo
+import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
+import com.dfdx047.liquidfiles.ui.dialogs.UpdateDialog
+import kotlinx.coroutines.launch
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
@@ -96,6 +105,7 @@ import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
 import com.dfdx047.liquidfiles.ui.i18n.localizedDescription
 import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.DeepSurface
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
@@ -892,6 +902,101 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                             )
                         }
                     }
+                }
+
+                // ------------------------------------------------ Atualizações
+                SectionLabel(s("ATUALIZAÇÕES", "UPDATES", "ACTUALIZACIONES"))
+
+                val updateContext = LocalContext.current
+                val updateScope = rememberCoroutineScope()
+                var checkingUpdates by remember { mutableStateOf(false) }
+                var updateFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+                var pendingUpdateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+
+                SwitchRow(
+                    title = s(
+                        "Verificar atualizações automaticamente",
+                        "Check for updates automatically",
+                        "Buscar actualizaciones automáticamente",
+                    ),
+                    subtitle = s(
+                        "Verifica silenciosamente no GitHub a cada 24 horas ao abrir o aplicativo.",
+                        "Silently checks GitHub Releases every 24 hours on startup.",
+                        "Comprueba silenciosamente en GitHub Releases cada 24 horas al iniciar.",
+                    ),
+                    checked = settings.autoCheckUpdates,
+                    onCheckedChange = { SettingsRepository.setAutoCheckUpdates(it) },
+                )
+
+                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = s(
+                                        "Versão instalada: v${BuildConfig.VERSION_NAME}",
+                                        "Installed version: v${BuildConfig.VERSION_NAME}",
+                                        "Versión instalada: v${BuildConfig.VERSION_NAME}",
+                                    ),
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                        }
+                        GlassButton(
+                            text = if (checkingUpdates) {
+                                s("Verificando…", "Checking…", "Buscando…")
+                            } else {
+                                s("Verificar atualizações agora", "Check for updates now", "Buscar actualizaciones ahora")
+                            },
+                            icon = Icons.Rounded.Refresh,
+                            enabled = !checkingUpdates,
+                            onClick = {
+                                checkingUpdates = true
+                                updateFeedback = null
+                                updateScope.launch {
+                                    when (val res = AppUpdater.checkForUpdates(updateContext, respectIgnored = false)) {
+                                        is UpdateCheckResult.Available -> {
+                                            pendingUpdateInfo = res.info
+                                        }
+                                        UpdateCheckResult.UpToDate -> {
+                                            updateFeedback = true to tr(
+                                                "Você já está na versão mais recente (v${BuildConfig.VERSION_NAME})",
+                                                "You are already on the latest version (v${BuildConfig.VERSION_NAME})",
+                                                "Ya estás en la última versión (v${BuildConfig.VERSION_NAME})",
+                                            )
+                                        }
+                                        is UpdateCheckResult.Error -> {
+                                            updateFeedback = false to res.message
+                                        }
+                                    }
+                                    checkingUpdates = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        updateFeedback?.let { (ok, msg) ->
+                            Text(
+                                text = msg,
+                                color = if (ok) Color(0xFF4ADE80) else Color(0xFFFF8A96),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+
+                pendingUpdateInfo?.let { info ->
+                    UpdateDialog(
+                        info = info,
+                        onDismiss = { pendingUpdateInfo = null },
+                    )
                 }
 
                 // ------------------------------------------------ Sobre (card clicável)
