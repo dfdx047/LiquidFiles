@@ -147,7 +147,6 @@ import com.dfdx047.liquidfiles.data.settings.SavedSafFolder
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
-import com.dfdx047.liquidfiles.ui.EditorUi
 import com.dfdx047.liquidfiles.ui.GlobalClipboardState
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.SortBy
@@ -158,11 +157,12 @@ import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
-import com.dfdx047.liquidfiles.ui.components.LiquidAmbientBackground
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
+import com.dfdx047.liquidfiles.ui.components.MediaThumbnail
 import com.dfdx047.liquidfiles.ui.components.frostedItemEdge
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
+import com.dfdx047.liquidfiles.ui.components.isViewableImageName
 import com.dfdx047.liquidfiles.ui.components.isWideLayout
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
@@ -202,6 +202,8 @@ fun FilesScreen(
     onOpenTasks: () -> Unit,
     onPickSafFolder: () -> Unit = {},
     onOpenSafFolder: (String) -> Unit = {},
+    onOpenImageViewer: (images: List<BackendEntry>, index: Int) -> Unit = { _, _ -> },
+    onOpenTextEditor: (entry: BackendEntry) -> Unit = {},
 ) {
     val context = LocalContext.current
     val ui = viewModel.uiState
@@ -211,15 +213,9 @@ fun FilesScreen(
     var compressDialogOpen by remember { mutableStateOf(false) }
     var extractDialogEntry by remember { mutableStateOf<BackendEntry?>(null) }
 
-    // v0.1-beta: menu de contexto + compactação de item único + editor embutido
+    // v0.1-beta: menu de contexto + compactação de item único
     var contextMenuEntry by remember { mutableStateOf<BackendEntry?>(null) }
     var compressSingleEntry by remember { mutableStateOf<BackendEntry?>(null) }
-    // Último editor aberto: mantém o conteúdo visível durante a animação de saída
-    var lastEditor by remember { mutableStateOf<EditorUi?>(null) }
-    val editorState = ui.editor
-    LaunchedEffect(editorState) {
-        if (editorState != null) lastEditor = editorState
-    }
 
     // Revogação de permissão detectada ao voltar do sistema
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -324,10 +320,15 @@ fun FilesScreen(
             targetTab.selectionActive -> viewModel.toggleSelection(entry.path)
             targetTab.archiveContextPath == null && !entry.isDirectory && isPackageName(entry.name) ->
                 viewModel.inspectPackage(entry)
+            targetTab.archiveContextPath == null && !entry.isDirectory && isViewableImageName(entry.name) -> {
+                val images = targetTab.items.filter { !it.isDirectory && isViewableImageName(it.name) }
+                val idx = images.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
+                onOpenImageViewer(images, idx)
+            }
             ArchiveFormat.fromFileName(entry.name) != null ->
                 viewModel.openArchive(entry.path)
-            !entry.isDirectory && isEditableTextName(entry.name) ->
-                viewModel.openTextEditor(entry)
+            targetTab.archiveContextPath == null && !entry.isDirectory && isEditableTextName(entry.name) ->
+                onOpenTextEditor(entry)
             else -> viewModel.openEntry(entry)
         }
     }
@@ -335,10 +336,8 @@ fun FilesScreen(
     // Botão físico/gesto de voltar — respeita a pilha da aba ATIVA (a página
     // corrente do HorizontalPager é sincronizada com activeTabId): limpa a
     // seleção, cancela o clipboard global ou sobe um diretório da aba atual.
-    // Com o editor embutido aberto, o BackHandler do editor tem prioridade.
     BackHandler(
-        enabled = ui.editor == null &&
-            ((tab?.selectionActive == true) || ui.clipboard != null || (tab?.canGoBack == true))
+        enabled = (tab?.selectionActive == true) || ui.clipboard != null || (tab?.canGoBack == true)
     ) {
         when {
             tab?.selectionActive == true -> viewModel.clearSelection()
@@ -780,29 +779,6 @@ fun FilesScreen(
             onOpenSettings = onOpenSettings,
         )
 
-        // v0.1-beta: editor embutido de Texto/XML/Markdown/código (overlay em
-        // tela cheia com o tema ativo por trás; fechar volta para os arquivos)
-        AnimatedVisibility(
-            visible = editorState != null,
-            enter = fadeIn(tween(220)) +
-                slideInVertically(tween(300)) { it / 10 } +
-                scaleIn(tween(240), initialScale = 0.98f),
-            exit = fadeOut(tween(180)) +
-                slideOutVertically(tween(260)) { it / 10 } +
-                scaleOut(tween(200), targetScale = 0.98f),
-        ) {
-            lastEditor?.let { ed ->
-                Box(Modifier.fillMaxSize()) {
-                    LiquidAmbientBackground()
-                    TextEditorScreen(
-                        editor = ed,
-                        onSave = { content -> viewModel.saveTextEditor(content) },
-                        onClose = { viewModel.closeTextEditor() },
-                    )
-                }
-            }
-        }
-
         if (ui.busyMessage != null) {
             BusyOverlay(ui.busyMessage!!)
         }
@@ -877,7 +853,7 @@ fun FilesScreen(
             onAction = { action ->
                 when (action) {
                     FileAction.OPEN -> viewModel.openEntry(entry)
-                    FileAction.OPEN_AS_TEXT -> viewModel.openTextEditor(entry)
+                    FileAction.OPEN_AS_TEXT -> onOpenTextEditor(entry)
                     FileAction.COMPRESS -> compressSingleEntry = entry
                     FileAction.EXTRACT -> extractDialogEntry = entry
                     FileAction.RENAME -> dialog = FilesDialog.Rename(entry)
@@ -917,7 +893,9 @@ fun FilesScreen(
             onDismiss = { dialog = null },
             onCreate = { name, openInEditor ->
                 dialog = null
-                viewModel.createFile(name, openInEditor)
+                viewModel.createFile(name, openInEditor) { created ->
+                    onOpenTextEditor(created)
+                }
             },
         )
         is FilesDialog.Rename -> RenameDialog(
@@ -1947,28 +1925,38 @@ private fun FileRow(
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .background(iconColor.copy(alpha = 0.13f), CircleShape)
-                .border(1.dp, iconColor.copy(alpha = 0.3f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (apkIcon != null) {
-                androidx.compose.foundation.Image(
-                    bitmap = apkIcon!!.toImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(7.dp)),
-                )
-            } else {
-                Icon(
-                    imageVector = kindIcon(entry.kind),
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier.size(21.dp),
-                )
+        if (!entry.isDirectory && isViewableImageName(entry.name)) {
+            MediaThumbnail(
+                entry = entry,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .background(iconColor.copy(alpha = 0.13f), CircleShape)
+                    .border(1.dp, iconColor.copy(alpha = 0.3f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (apkIcon != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = apkIcon!!.toImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp)),
+                    )
+                } else {
+                    Icon(
+                        imageVector = kindIcon(entry.kind),
+                        contentDescription = null,
+                        tint = iconColor,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
         }
         Column(

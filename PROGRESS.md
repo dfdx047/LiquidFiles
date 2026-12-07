@@ -1,5 +1,12 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-07 — ETAPA 6 CONCLUÍDA: Miniaturas Coil 3, Visualizador de Imagens e Editor de Texto/Código
+
+- **6A — Miniaturas e Visualizador de Imagens**: `MediaThumbnail.kt` (`AsyncImage` Coil 3 128 px com `crossfade` e fallback para ícone de imagem); `ImageViewerScreen.kt` (overlay preto puro, `HorizontalPager`, pinch-to-zoom 1x–5x com pan sem conflitar com o pager, duplo toque 1x/2.5x, toque simples para ocultar/exibir barras `liquidGlass` superior/inferior e compartilhamento via `FileOpener.shareIntentFor`).
+- **6B — Editor de Texto/Código**: `TextEditorScreen.kt` evoluído com leitura/gravação direta em `Dispatchers.IO` via `BackendRouter` (Local/SAF/Root/Shizuku), proteção de arquivos > 2 MB (somente leitura com os primeiros 512 KB), indicador `•` de modificação, `BackHandler` com confirmação, Word Wrap, busca com contagem de ocorrências, fonte monoespaçada `-`/`+`, numeração de linhas, barra de status (`linhas · caracteres · UTF-8`) e feedback `"Salvo"` + `onSaved`.
+- **6C — Wiring**: `FilesScreen.kt` usa `MediaThumbnail` na lista e abre `ImageViewerScreen`/`TextEditorScreen` ao tocar em imagens ou arquivos de texto/código (`.yaml`/`.yml`/`.toml`/`.csv` adicionados em `FileItem.kt`); `MainActivity.kt` gerencia `imageViewerState` e `textEditorEntry` com `BackHandler` prioritário e `viewModel.reloadAllTabs()`.
+- Build JDK 17 (`--no-daemon`) `:app:assembleDebug` → **BUILD SUCCESSFUL** (`APK/debug/LiquidFiles-stage6-debug.apk`).
+
 ## 2026-12-07 — ETAPA 5 CONCLUÍDA: Inspetor/Instalador XAPK+APKS+APKM, XapkPacker e Pastas SAF de Apps
 
 - **5A — Pacotes**: `PackageModels.kt`, `PackageInspector.kt` (metadados APK + `manifest.json`/`info.json` + classificação de splits BASE/ABI/DPI/LANG/OTHER + conflito de ABI + OBBs), `XapkInstaller.kt` (`PackageInstaller.Session` + `PackageInstallReceiver` + OBB best-effort), `XapkPacker.kt` (`manifest.json` v2 + `icon.png` + APKs/OBBs) e `PackageInspectorSheet.kt` (Liquid Glass).

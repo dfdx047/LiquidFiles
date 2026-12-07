@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,12 +19,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
@@ -44,18 +48,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
@@ -63,13 +68,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dfdx047.liquidfiles.ui.EditorUi
+import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.ui.components.GlassButton
-import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
@@ -77,45 +84,70 @@ import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.text.DecimalFormat
 
-/** Aviso de arquivo grande: acima disso a edição pode ficar lenta. */
-const val BIG_FILE_WARN_BYTES = 5L * 1024 * 1024
+/** Limite acima do qual o arquivo abre em modo Somente Leitura (512 KB iniciais). */
+const val LARGE_FILE_THRESHOLD_BYTES = 2L * 1024 * 1024
+
+/** Trecho máximo carregado para visualização em arquivos > 2 MB. */
+const val LARGE_FILE_PREVIEW_BYTES = 512 * 1024
+
+private data class EditorLoadResult(
+    val content: String,
+    val isReadOnlyLargeFile: Boolean,
+)
 
 /**
- * Leitor/editor embutido do LiquidFiles para Texto, XML, Markdown e código.
+ * Leitor/editor embutido em Liquid Glass para Texto, XML, Markdown e código.
  *
- * Funciona sobre qualquer backend (Local, Root, Shizuku, SAF) via
- * openInputStream/openOutputStream. Abre em MODO LEITURA (sem teclado);
- * o botão "Editar" ativa a edição. Recursos: pré-visualização de Markdown,
- * fonte monoespaçada, numeração de linhas, quebra de linha e busca no
- * arquivo. Indicador de modificado (*) com confirmação ao sair sem salvar.
+ * Lê e grava diretamente via [BackendRouter] em [Dispatchers.IO] (suportando
+ * armazenamento local, pastas SAF de outros apps, Root e Shizuku). Arquivos
+ * maiores que 2 MB abrem automaticamente em modo Somente Leitura (primeiros
+ * 512 KB) para proteger a memória.
  */
 @Composable
 fun TextEditorScreen(
-    editor: EditorUi,
-    onSave: (String) -> Unit,
+    entry: BackendEntry,
+    backendMode: BackendMode = BackendMode.LOCAL,
+    safRootId: String? = null,
+    startInEditMode: Boolean = false,
+    onSaved: () -> Unit = {},
     onClose: () -> Unit,
 ) {
+    val context = LocalContext.current
     val compact = isCompactHeight()
     val palette = LocalLiquidPalette.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
-    val isMd = editor.entry.name.lowercase().endsWith(".md")
-    val largeFile = editor.entry.size > BIG_FILE_WARN_BYTES || editor.truncated
+    val isMd = entry.name.lowercase().endsWith(".md")
+    val numberFmt = remember { DecimalFormat("#,##0") }
 
-    // ------------------------------------------------------------- estado
-    var textFieldValue by remember(editor.entry.path) { mutableStateOf(TextFieldValue()) }
-    var contentLoaded by remember(editor.entry.path) { mutableStateOf(false) }
-    // v0.1.1: arquivo recém-criado (ou vazio) abre direto em Modo Edição
-    var isEditing by remember(editor.entry.path) { mutableStateOf(editor.startInEditMode) }
-    var showPreview by remember(editor.entry.path) { mutableStateOf(false) }
+    // ------------------------------------------------------------- estado de IO
+    var isLoading by remember(entry.path, backendMode, safRootId) { mutableStateOf(true) }
+    var loadError by remember(entry.path, backendMode, safRootId) { mutableStateOf<String?>(null) }
+    var originalContent by remember(entry.path, backendMode, safRootId) { mutableStateOf("") }
+    var textFieldValue by remember(entry.path, backendMode, safRootId) { mutableStateOf(TextFieldValue()) }
+    var isReadOnlyLargeFile by remember(entry.path, backendMode, safRootId) { mutableStateOf(false) }
+
+    var isSaving by remember(entry.path, backendMode, safRootId) { mutableStateOf(false) }
+    var saveFeedback by remember(entry.path, backendMode, safRootId) { mutableStateOf<String?>(null) }
+    var saveError by remember(entry.path, backendMode, safRootId) { mutableStateOf<String?>(null) }
+
+    // ------------------------------------------------------------- estado de edição/UI
+    var isEditing by remember(entry.path, backendMode, safRootId) { mutableStateOf(startInEditMode) }
+    var showPreview by remember(entry.path, backendMode, safRootId) { mutableStateOf(false) }
     var showLineNumbers by remember { mutableStateOf(true) }
     var wrapText by remember { mutableStateOf(false) }
-    var fontSizeSp by remember { mutableStateOf(14) }
+    var fontSizeSp by remember { mutableIntStateOf(14) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var matchIndex by remember { mutableStateOf(0) }
+    var matchIndex by remember { mutableIntStateOf(0) }
     var showExitDialog by remember { mutableStateOf(false) }
 
     val focusRequester = remember { FocusRequester() }
@@ -123,28 +155,133 @@ fun TextEditorScreen(
     val hScroll = rememberScrollState()
     val density = LocalDensity.current
 
-    val dirty = !editor.loading && editor.error == null && textFieldValue.text != editor.content
+    val isDirty = !isLoading &&
+        loadError == null &&
+        !isReadOnlyLargeFile &&
+        textFieldValue.text != originalContent
 
-    // Carrega o conteúdo quando a leitura terminar
-    LaunchedEffect(editor.loading, editor.content) {
-        if (!editor.loading && !contentLoaded) {
-            textFieldValue = TextFieldValue(editor.content)
-            contentLoaded = true
+    // Leitura assíncrona via BackendRouter em Dispatchers.IO
+    LaunchedEffect(entry.path, backendMode, safRootId) {
+        isLoading = true
+        loadError = null
+        saveError = null
+        saveFeedback = null
+        val outcome = withContext(Dispatchers.IO) {
+            runCatching {
+                val router = BackendRouter(context.applicationContext)
+                val backend = router.backendFor(backendMode, safRootId)
+                    ?: throw IOException("Backend indisponível para ${entry.name}")
+                try {
+                    val knownSize = entry.size.takeIf { it >= 0L }
+                        ?: backend.stat(entry.path)?.size
+                        ?: -1L
+                    val input = backend.openInputStream(entry.path)
+                        ?: throw IOException("Não foi possível abrir o arquivo")
+
+                    input.use { stream ->
+                        if (knownSize > LARGE_FILE_THRESHOLD_BYTES) {
+                            val bytes = readAtMost(stream, LARGE_FILE_PREVIEW_BYTES)
+                            EditorLoadResult(
+                                content = String(bytes, Charsets.UTF_8),
+                                isReadOnlyLargeFile = true,
+                            )
+                        } else {
+                            val limit = LARGE_FILE_THRESHOLD_BYTES.toInt() + 1
+                            val bytes = readAtMost(stream, limit)
+                            if (bytes.size > LARGE_FILE_THRESHOLD_BYTES) {
+                                EditorLoadResult(
+                                    content = String(bytes, 0, LARGE_FILE_PREVIEW_BYTES, Charsets.UTF_8),
+                                    isReadOnlyLargeFile = true,
+                                )
+                            } else {
+                                EditorLoadResult(
+                                    content = String(bytes, Charsets.UTF_8),
+                                    isReadOnlyLargeFile = false,
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    backend.close()
+                }
+            }
         }
+        outcome
+            .onSuccess { loaded ->
+                originalContent = loaded.content
+                textFieldValue = TextFieldValue(loaded.content)
+                isReadOnlyLargeFile = loaded.isReadOnlyLargeFile
+                if (loaded.isReadOnlyLargeFile) {
+                    isEditing = false
+                } else if (startInEditMode) {
+                    isEditing = true
+                }
+                isLoading = false
+            }
+            .onFailure { err ->
+                loadError = err.message ?: "Não foi possível ler o arquivo"
+                isLoading = false
+            }
     }
 
-    // v0.1.1: ao entrar em Modo Edição (novo arquivo ou botão "Editar"),
-    // foca o campo e sobe o teclado automaticamente — nunca fica sem digitar
-    LaunchedEffect(isEditing, contentLoaded, editor.loading) {
-        if (isEditing && contentLoaded && !editor.loading) {
+    // Foca e exibe teclado ao entrar em Modo Edição
+    LaunchedEffect(isEditing, isLoading, isReadOnlyLargeFile) {
+        if (isEditing && !isLoading && !isReadOnlyLargeFile && loadError == null) {
             runCatching { focusRequester.requestFocus() }
             keyboard?.show()
         }
     }
 
-    // ------------------------------------------------------------- busca
+    // Limpa o feedback "Salvo" automaticamente
+    LaunchedEffect(saveFeedback) {
+        if (saveFeedback != null) {
+            delay(1800)
+            saveFeedback = null
+        }
+    }
+
+    fun saveFile() {
+        if (!isDirty || isSaving || isReadOnlyLargeFile) return
+        val contentToSave = textFieldValue.text
+        keyboard?.hide()
+        scope.launch {
+            isSaving = true
+            saveError = null
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val router = BackendRouter(context.applicationContext)
+                    val backend = router.backendFor(backendMode, safRootId)
+                        ?: throw IOException("Backend indisponível")
+                    try {
+                        val output = backend.openOutputStream(entry.path, append = false)
+                            ?: throw IOException("Não foi possível abrir o arquivo para escrita")
+                        output.use { stream ->
+                            stream.write(contentToSave.toByteArray(Charsets.UTF_8))
+                            stream.flush()
+                        }
+                    } finally {
+                        backend.close()
+                    }
+                }
+            }
+            isSaving = false
+            res
+                .onSuccess {
+                    originalContent = contentToSave
+                    saveFeedback = "Salvo"
+                    onSaved()
+                }
+                .onFailure { err ->
+                    saveError = err.message ?: "Falha ao salvar o arquivo"
+                }
+        }
+    }
+
+    // ------------------------------------------------------------- busca no texto
     val matches = remember(textFieldValue.text, searchQuery) {
-        if (searchQuery.isBlank()) emptyList() else {
+        if (searchQuery.isBlank()) {
+            emptyList()
+        } else {
             val hay = textFieldValue.text.lowercase()
             val needle = searchQuery.lowercase()
             buildList {
@@ -166,7 +303,6 @@ fun TextEditorScreen(
         textFieldValue = textFieldValue.copy(
             selection = TextRange(start, start + searchQuery.length)
         )
-        // Rola aproximadamente até a linha/coluna da ocorrência
         val upTo = textFieldValue.text.take(start)
         val line = upTo.count { it == '\n' }
         val col = upTo.length - upTo.lastIndexOf('\n') - 1
@@ -184,7 +320,7 @@ fun TextEditorScreen(
         }
     }
 
-    // Segue o cursor na horizontal quando a quebra está desligada
+    // Segue o cursor na horizontal quando a quebra de linha está desligada
     LaunchedEffect(textFieldValue.selection.start, isEditing, wrapText) {
         if (isEditing && !wrapText && textFieldValue.selection.collapsed) {
             val upTo = textFieldValue.text.take(textFieldValue.selection.start)
@@ -197,13 +333,12 @@ fun TextEditorScreen(
         }
     }
 
-    // Voltar fecha o editor (nunca sai do app); pede confirmação se sujo
-    BackHandler(enabled = true) {
-        if (dirty) showExitDialog = true else onClose()
+    fun requestClose() {
+        if (isDirty) showExitDialog = true else onClose()
     }
 
-    fun requestClose() {
-        if (dirty) showExitDialog = true else onClose()
+    BackHandler(enabled = true) {
+        requestClose()
     }
 
     val monoStyle = TextStyle(
@@ -213,27 +348,32 @@ fun TextEditorScreen(
         color = TextPrimary,
     )
 
+    val lineCount = remember(textFieldValue.text) {
+        if (textFieldValue.text.isEmpty()) 0 else textFieldValue.text.count { it == '\n' } + 1
+    }
+    val charCount = textFieldValue.text.length
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            // v0.1.1: barra superior nunca atrás da câmera/notch; teclado
-            // nunca cobre o texto digitado
             .statusBarsPadding()
             .displayCutoutPadding()
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        // ------------------------------------------------------ barra superior
-        val btnSize = if (compact) 36.dp else 42.dp
+        // ------------------------------------------------------ barra superior liquidGlass
+        val btnSize = if (compact) 34.dp else 38.dp
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
                     horizontal = if (compact) 10.dp else 14.dp,
                     vertical = if (compact) 4.dp else 8.dp,
-                ),
+                )
+                .liquidGlass(RoundedCornerShape(22.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             GlassIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -243,52 +383,50 @@ fun TextEditorScreen(
             )
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = editor.entry.name + if (dirty) " *" else "",
+                    text = if (isDirty) "${entry.name} •" else entry.name,
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = editor.entry.path,
-                    color = TextSecondary,
+                    text = saveFeedback ?: if (isReadOnlyLargeFile) "Somente leitura" else entry.path,
+                    color = when {
+                        saveFeedback != null -> Color(0xFF4ADE80)
+                        isReadOnlyLargeFile -> Color(0xFFFBBF24)
+                        else -> TextSecondary
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!isEditing) {
-                GlassButton(
-                    text = "Editar",
-                    icon = Icons.Rounded.Edit,
-                    // v0.1.1: o LaunchedEffect(isEditing) foca o campo e sobe o teclado
-                    onClick = { isEditing = true },
-                )
-            } else {
-                GlassButton(
-                    text = "Concluir",
-                    icon = Icons.Rounded.Check,
-                    onClick = {
-                        isEditing = false
-                        keyboard?.hide()
-                    },
-                )
-            }
+            GlassIconButton(
+                icon = Icons.Rounded.WrapText,
+                contentDescription = "Quebra de linha",
+                onClick = { wrapText = !wrapText },
+                size = btnSize,
+                tint = if (wrapText) palette.accent else TextPrimary,
+            )
+            GlassIconButton(
+                icon = Icons.Rounded.Search,
+                contentDescription = "Buscar no texto",
+                onClick = { searchVisible = !searchVisible },
+                size = btnSize,
+                tint = if (searchVisible) palette.accent else TextPrimary,
+            )
             GlassButton(
-                text = "Salvar",
+                text = if (isSaving) "…" else "Salvar",
                 icon = Icons.Rounded.Save,
-                enabled = dirty && !editor.loading,
-                fill = dirty,
-                contentColor = if (dirty) Color(0xFF04222B) else TextPrimary,
-                onClick = {
-                    keyboard?.hide()
-                    onSave(textFieldValue.text)
-                },
+                enabled = isDirty && !isLoading && !isSaving && !isReadOnlyLargeFile,
+                fill = isDirty && !isSaving,
+                contentColor = if (isDirty && !isSaving) Color(0xFF04222B) else TextPrimary,
+                onClick = { saveFile() },
             )
         }
 
-        // ------------------------------------------------------ ferramentas
+        // ------------------------------------------------------ barra secundária de ferramentas
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -297,12 +435,29 @@ fun TextEditorScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ToolChip(
-                icon = Icons.Rounded.Search,
-                label = "Buscar",
-                selected = searchVisible,
-                onClick = { searchVisible = !searchVisible },
-            )
+            if (!isReadOnlyLargeFile) {
+                ToolChip(
+                    icon = if (isEditing) Icons.Rounded.Check else Icons.Rounded.Edit,
+                    label = if (isEditing) "Concluir" else "Editar",
+                    selected = isEditing,
+                    onClick = {
+                        if (isEditing) {
+                            isEditing = false
+                            keyboard?.hide()
+                        } else {
+                            isEditing = true
+                        }
+                    },
+                )
+            } else {
+                ToolChip(
+                    icon = Icons.Rounded.Lock,
+                    label = "Somente leitura",
+                    selected = true,
+                    enabled = false,
+                    onClick = {},
+                )
+            }
             if (isMd) {
                 ToolChip(
                     icon = Icons.Rounded.Preview,
@@ -319,37 +474,29 @@ fun TextEditorScreen(
                 onClick = { showLineNumbers = !showLineNumbers },
             )
             ToolChip(
-                icon = Icons.Rounded.WrapText,
-                label = "Quebra",
-                selected = wrapText,
-                onClick = { wrapText = !wrapText },
-            )
-            ToolChip(
                 icon = null,
-                label = "A−",
+                label = "−",
                 selected = false,
-                enabled = fontSizeSp > 11,
+                enabled = fontSizeSp > 10,
                 onClick = { fontSizeSp -= 1 },
             )
+            Text(
+                text = "${fontSizeSp}sp",
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
             ToolChip(
                 icon = null,
-                label = "A+",
+                label = "+",
                 selected = false,
-                enabled = fontSizeSp < 22,
+                enabled = fontSizeSp < 24,
                 onClick = { fontSizeSp += 1 },
             )
-            if (wrapText && showLineNumbers) {
-                Text(
-                    text = "nº de linhas exige quebra desligada",
-                    color = TextSecondary.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
         }
 
         // ------------------------------------------------------ barra de busca
-        if (searchVisible) {
+        AnimatedVisibility(visible = searchVisible) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -371,10 +518,8 @@ fun TextEditorScreen(
                         singleLine = true,
                         cursorBrush = SolidColor(palette.accent),
                         textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            imeAction = androidx.compose.ui.text.input.ImeAction.Search
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
                             onSearch = { if (matches.isNotEmpty()) goToMatch(matchIndex + 1) }
                         ),
                         modifier = Modifier.fillMaxWidth(),
@@ -394,8 +539,11 @@ fun TextEditorScreen(
                 }
                 Text(
                     text = if (matches.isEmpty()) "0/0" else "${matchIndex + 1}/${matches.size}",
-                    color = if (matches.isEmpty() && searchQuery.isNotEmpty())
-                        Color(0xFFFF8A96) else TextSecondary,
+                    color = if (matches.isEmpty() && searchQuery.isNotEmpty()) {
+                        Color(0xFFFF8A96)
+                    } else {
+                        TextSecondary
+                    },
                     style = MaterialTheme.typography.labelMedium,
                 )
                 GlassIconButton(
@@ -421,41 +569,56 @@ fun TextEditorScreen(
             }
         }
 
-        // ------------------------------------------------------ aviso de tamanho
-        if (largeFile && !editor.loading && editor.error == null) {
+        // ------------------------------------------------------ avisos (arquivo > 2 MB / erro ao salvar)
+        if (isReadOnlyLargeFile && !isLoading && loadError == null) {
             Text(
-                text = if (editor.truncated) {
-                    "⚠ Arquivo maior que 5 MB — conteúdo truncado em 10 MB para proteger a memória. " +
-                        "O salvar grava apenas o trecho carregado."
-                } else {
-                    "⚠ Arquivo maior que 5 MB — a leitura e a gravação podem ser lentas."
-                },
+                text = "Arquivo maior que 2 MB — aberto em modo Somente Leitura (exibindo os primeiros 512 KB para proteger a memória).",
                 color = Color(0xFFFBBF24),
                 style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 4.dp)
+                    .background(Color(0xFFFBBF24).copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
 
-        // ------------------------------------------------------ corpo
+        saveError?.let { err ->
+            Text(
+                text = err,
+                color = Color(0xFFFF8A96),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
+            )
+        }
+
+        // ------------------------------------------------------ corpo do editor
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
         ) {
             when {
-                editor.loading -> {
+                isLoading -> {
                     Column(
                         Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         CircularProgressIndicator(color = palette.accent)
                         Spacer(Modifier.height(10.dp))
-                        Text("Lendo arquivo…", color = TextSecondary, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "Lendo arquivo…",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
-                editor.error != null -> {
+                loadError != null -> {
                     Column(
-                        Modifier.align(Alignment.Center).padding(24.dp),
+                        Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
@@ -465,7 +628,7 @@ fun TextEditorScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = editor.error ?: "",
+                            text = loadError.orEmpty(),
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -482,7 +645,7 @@ fun TextEditorScreen(
                     )
                 }
                 else -> {
-                    // Corpo do editor (fonte monoespaçada)
+                    val effectiveReadOnly = !isEditing || isReadOnlyLargeFile
                     if (wrapText) {
                         Box(
                             Modifier
@@ -491,13 +654,12 @@ fun TextEditorScreen(
                         ) {
                             BasicTextField(
                                 value = textFieldValue,
-                                onValueChange = { textFieldValue = it },
-                                readOnly = !isEditing,
+                                onValueChange = { if (!isReadOnlyLargeFile) textFieldValue = it },
+                                readOnly = effectiveReadOnly,
                                 textStyle = monoStyle,
                                 cursorBrush = SolidColor(palette.accent),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    // v0.1.1: área clicável mínima generosa p/ tocar e digitar
                                     .defaultMinSize(minHeight = 300.dp)
                                     .focusRequester(focusRequester)
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -510,21 +672,21 @@ fun TextEditorScreen(
                                 .verticalScroll(vScroll),
                         ) {
                             if (showLineNumbers) {
-                                val lineCount = textFieldValue.text.count { it == '\n' } + 1
-                                val gutterWidth = 10.dp + (lineCount.toString().length * 9).dp
+                                val visualLines = lineCount.coerceAtLeast(1)
+                                val gutterWidth = 14.dp + (visualLines.toString().length * 9).dp
                                 Column(
                                     modifier = Modifier
                                         .width(gutterWidth)
                                         .padding(top = 10.dp, end = 8.dp),
                                     horizontalAlignment = Alignment.End,
                                 ) {
-                                    for (n in 1..lineCount) {
+                                    for (n in 1..visualLines) {
                                         Text(
                                             text = "$n",
                                             color = TextSecondary.copy(alpha = 0.55f),
                                             style = monoStyle.copy(color = TextSecondary.copy(alpha = 0.55f)),
                                             modifier = Modifier.fillMaxWidth(),
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                            textAlign = TextAlign.End,
                                         )
                                     }
                                 }
@@ -532,12 +694,11 @@ fun TextEditorScreen(
                             Box(Modifier.horizontalScroll(hScroll)) {
                                 BasicTextField(
                                     value = textFieldValue,
-                                    onValueChange = { textFieldValue = it },
-                                    readOnly = !isEditing,
+                                    onValueChange = { if (!isReadOnlyLargeFile) textFieldValue = it },
+                                    readOnly = effectiveReadOnly,
                                     textStyle = monoStyle,
                                     cursorBrush = SolidColor(palette.accent),
                                     modifier = Modifier
-                                        // v0.1.1: área clicável mínima generosa p/ tocar e digitar
                                         .defaultMinSize(minHeight = 300.dp)
                                         .focusRequester(focusRequester)
                                         .padding(
@@ -552,6 +713,32 @@ fun TextEditorScreen(
                     }
                 }
             }
+        }
+
+        // ------------------------------------------------------ barra de status inferior
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (compact) 10.dp else 14.dp,
+                    vertical = if (compact) 4.dp else 8.dp,
+                )
+                .liquidGlass(RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${numberFmt.format(lineCount)} linhas · ${numberFmt.format(charCount)} caracteres",
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Text(
+                text = if (isReadOnlyLargeFile) "UTF-8 · Somente leitura" else "UTF-8",
+                color = if (isReadOnlyLargeFile) Color(0xFFFBBF24) else MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 
@@ -568,7 +755,7 @@ fun TextEditorScreen(
             },
         ) {
             Text(
-                text = "\"${editor.entry.name}\" tem alterações não salvas. " +
+                text = "\"${entry.name}\" tem alterações não salvas. " +
                     "Se sair agora, elas serão perdidas.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
@@ -581,6 +768,19 @@ fun TextEditorScreen(
             )
         }
     }
+}
+
+private fun readAtMost(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+    val buffer = ByteArray(32 * 1024)
+    val out = ByteArrayOutputStream()
+    var remaining = maxBytes
+    while (remaining > 0) {
+        val read = stream.read(buffer, 0, minOf(buffer.size, remaining))
+        if (read <= 0) break
+        out.write(buffer, 0, read)
+        remaining -= read
+    }
+    return out.toByteArray()
 }
 
 /** Chip compacto das ferramentas do editor. */
@@ -607,7 +807,7 @@ private fun ToolChip(
                 }
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {

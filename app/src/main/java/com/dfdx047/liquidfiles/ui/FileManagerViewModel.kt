@@ -696,7 +696,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
      * Cria um arquivo real vazio na pasta atual (Local, Root, Shizuku ou SAF)
      * e, se [openInEditor], abre o editor embutido logo após a criação.
      */
-    fun createFile(name: String, openInEditor: Boolean) {
+    fun createFile(
+        name: String,
+        openInEditor: Boolean,
+        onOpenCreated: ((BackendEntry) -> Unit)? = null,
+    ) {
         val tab = activeTab ?: return
         val clean = name.trim()
         if (clean.isEmpty()) return
@@ -714,16 +718,18 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             loadDirectory(tab.id)
             refreshStorage()
             if (ok && openInEditor) {
-                openTextEditor(
-                    BackendEntry(
-                        name = clean,
-                        path = target,
-                        isDirectory = false,
-                        size = 0,
-                        lastModified = System.currentTimeMillis(),
-                    ),
-                    startInEditMode = true,
+                val created = BackendEntry(
+                    name = clean,
+                    path = target,
+                    isDirectory = false,
+                    size = 0,
+                    lastModified = System.currentTimeMillis(),
                 )
+                if (onOpenCreated != null) {
+                    onOpenCreated(created)
+                } else {
+                    openTextEditor(created, startInEditMode = true)
+                }
             }
         }
     }

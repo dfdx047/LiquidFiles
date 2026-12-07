@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,9 @@ import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dfdx047.liquidfiles.data.StoragePermission
+import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
@@ -48,11 +52,14 @@ import com.dfdx047.liquidfiles.ui.components.TaskPanel
 import com.dfdx047.liquidfiles.ui.dialogs.ConflictDialog
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
+import com.dfdx047.liquidfiles.ui.screens.ImageViewerScreen
 import com.dfdx047.liquidfiles.ui.screens.SettingsScreen
 import com.dfdx047.liquidfiles.ui.screens.TasksScreen
+import com.dfdx047.liquidfiles.ui.screens.TextEditorScreen
 import com.dfdx047.liquidfiles.ui.screens.TrashScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,9 +77,24 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class ImageViewerState(
+    val images: List<BackendEntry>,
+    val initialIndex: Int,
+    val backendMode: BackendMode,
+    val safRootId: String?,
+)
+
+private data class TextEditorRequest(
+    val entry: BackendEntry,
+    val backendMode: BackendMode,
+    val safRootId: String?,
+    val startInEditMode: Boolean,
+)
+
 @Composable
 private fun LiquidRoot() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var granted by remember { mutableStateOf(StoragePermission.hasAccess(context)) }
     // Fase 2: gerenciador de apps (overlay) + painel flutuante de tarefas
     var showApps by remember { mutableStateOf(false) }
@@ -81,6 +103,17 @@ private fun LiquidRoot() {
     var showTrash by remember { mutableStateOf(false) }
     // Etapa 3: fila de tarefas em overlay de tela cheia
     var showTasks by remember { mutableStateOf(false) }
+    // Etapa 6: visualizador de imagens em tela cheia + editor de texto/código
+    var imageViewerState by remember { mutableStateOf<ImageViewerState?>(null) }
+    var textEditorEntry by remember { mutableStateOf<TextEditorRequest?>(null) }
+    var lastImageViewer by remember { mutableStateOf<ImageViewerState?>(null) }
+    var lastTextEditor by remember { mutableStateOf<TextEditorRequest?>(null) }
+    LaunchedEffect(imageViewerState) {
+        if (imageViewerState != null) lastImageViewer = imageViewerState
+    }
+    LaunchedEffect(textEditorEntry) {
+        if (textEditorEntry != null) lastTextEditor = textEditorEntry
+    }
     val appsViewModel: AppsViewModel = viewModel()
 
     // Pede POST_NOTIFICATIONS na primeira tarefa (Android 13+) para a fila em segundo plano
@@ -106,12 +139,21 @@ private fun LiquidRoot() {
         // Orbes de luz ambiente por trás de todo o conteúdo
         LiquidAmbientBackground()
 
-        // Rede de segurança da pilha de voltar: com Tarefas, Lixeira,
-        // Configurações ou Apps abertos, voltar fecha a camada do topo — nunca
-        // sai do aplicativo. (As telas filhas registram handlers mais
+        // Rede de segurança da pilha de voltar: com visualizadores, Tarefas,
+        // Lixeira, Configurações ou Apps abertos, voltar fecha a camada do topo —
+        // nunca sai do aplicativo. (As telas filhas registram handlers mais
         // específicos e têm prioridade.)
-        BackHandler(enabled = showTasks || showTrash || showApps || showSettings) {
+        BackHandler(
+            enabled = imageViewerState != null ||
+                textEditorEntry != null ||
+                showTasks ||
+                showTrash ||
+                showApps ||
+                showSettings
+        ) {
             when {
+                imageViewerState != null -> imageViewerState = null
+                textEditorEntry != null -> textEditorEntry = null
                 showTasks -> showTasks = false
                 showTrash -> showTrash = false
                 showApps -> showApps = false
@@ -168,6 +210,24 @@ private fun LiquidRoot() {
                 onOpenTasks = { showTasks = true },
                 onPickSafFolder = { safFolderLauncher.launch(null) },
                 onOpenSafFolder = { treeUri -> viewModel.openSafFolder(treeUri) },
+                onOpenImageViewer = { images, index ->
+                    val tab = viewModel.activeTab
+                    imageViewerState = ImageViewerState(
+                        images = images,
+                        initialIndex = index,
+                        backendMode = tab?.mode ?: BackendMode.LOCAL,
+                        safRootId = tab?.safRootId,
+                    )
+                },
+                onOpenTextEditor = { entry ->
+                    val tab = viewModel.activeTab
+                    textEditorEntry = TextEditorRequest(
+                        entry = entry,
+                        backendMode = tab?.mode ?: BackendMode.LOCAL,
+                        safRootId = tab?.safRootId,
+                        startInEditMode = entry.size == 0L,
+                    )
+                },
             )
 
             // Lixeira Inteligente em overlay de tela cheia: restaurar um item
@@ -196,6 +256,64 @@ private fun LiquidRoot() {
                 Box(Modifier.fillMaxSize()) {
                     LiquidAmbientBackground()
                     TasksScreen(onClose = { showTasks = false })
+                }
+            }
+
+            // Etapa 6B: editor embutido de Texto/XML/Markdown/código
+            AnimatedVisibility(
+                visible = textEditorEntry != null,
+                enter = overlayEnter,
+                exit = overlayExit,
+            ) {
+                lastTextEditor?.let { req ->
+                    Box(Modifier.fillMaxSize()) {
+                        LiquidAmbientBackground()
+                        TextEditorScreen(
+                            entry = req.entry,
+                            backendMode = req.backendMode,
+                            safRootId = req.safRootId,
+                            startInEditMode = req.startInEditMode,
+                            onSaved = { viewModel.reloadAllTabs() },
+                            onClose = { textEditorEntry = null },
+                        )
+                    }
+                }
+            }
+
+            // Etapa 6A: visualizador de imagens em tela cheia com Coil 3
+            AnimatedVisibility(
+                visible = imageViewerState != null,
+                enter = overlayEnter,
+                exit = overlayExit,
+            ) {
+                lastImageViewer?.let { viewer ->
+                    ImageViewerScreen(
+                        images = viewer.images,
+                        initialIndex = viewer.initialIndex,
+                        backendMode = viewer.backendMode,
+                        safRootId = viewer.safRootId,
+                        onClose = { imageViewerState = null },
+                        onShare = { entry ->
+                            scope.launch {
+                                val backend = BackendRouter(context.applicationContext)
+                                    .backendFor(viewer.backendMode, viewer.safRootId)
+                                if (backend != null) {
+                                    val shareIntent = try {
+                                        FileOpener.shareIntentFor(context, backend, entry)
+                                    } finally {
+                                        backend.close()
+                                    }
+                                    if (shareIntent != null) {
+                                        runCatching { context.startActivity(shareIntent) }
+                                    } else {
+                                        viewModel.showMessage("Não foi possível compartilhar ${entry.name}")
+                                    }
+                                } else {
+                                    viewModel.showMessage("Backend indisponível para compartilhar")
+                                }
+                            }
+                        },
+                    )
                 }
             }
         } else {

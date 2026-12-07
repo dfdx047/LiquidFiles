@@ -27,6 +27,7 @@ private val TEXT_EXT = setOf("txt", "md", "log", "csv", "rtf", "ini", "cfg", "di
 private val EDITOR_EXT = setOf(
     "txt", "md", "xml", "json", "ini", "cfg", "conf", "prop",
     "sh", "log", "kt", "java", "py", "html", "css", "js",
+    "yaml", "yml", "toml", "csv",
 )
 
 /** true quando o nome deve abrir no editor embutido de texto/código. */
