@@ -18,6 +18,8 @@ import com.dfdx047.liquidfiles.data.archive.JvmArchiveEngine
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
+import com.dfdx047.liquidfiles.data.backend.ExternalStorage
+import com.dfdx047.liquidfiles.data.backend.ExternalVolume
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
 import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
@@ -44,6 +46,9 @@ import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -126,6 +131,7 @@ data class RootUiState(
     val rootStatus: RootStatus = RootStatus.UNKNOWN,
     val shizukuState: ShizukuState = ShizukuState(ShizukuStatus.NOT_INSTALLED),
     val safRoots: List<SafRoot> = emptyList(),
+    val externalVolumes: List<ExternalVolume> = emptyList(),
     val sheetOpen: Boolean = false,
     val busyMessage: String? = null,
     val message: String? = null,
@@ -162,18 +168,21 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             refreshShizuku()
         }
         FileOpener.cleanOldCache(app)
-        // Etapa 2: o navegador abre SEMPRE com 2 abas laterais padrão
-        // (pasta inicial configurada + a outra entre Interno/Downloads).
-        // Abas extras podem ser abertas com "+" e fechadas pelo "×" da TabStrip.
+        val initialSettings = SettingsRepository.settings.value
         val primary = startupPath()
-        val secondary = if (primary == downloadsPath()) "/storage/emulated/0" else downloadsPath()
         addTab(BackendMode.LOCAL, null, primary)
-        addTab(BackendMode.LOCAL, null, secondary)
-        uiState = uiState.copy(activeTabId = uiState.tabs.first().id)
+        if (initialSettings.multiTabEnabled || initialSettings.dualPanelEnabled) {
+            val secondary = if (primary == downloadsPath()) "/storage/emulated/0" else downloadsPath()
+            addTab(BackendMode.LOCAL, null, secondary)
+        }
+        val firstTabId = uiState.tabs.first().id
+        uiState = uiState.copy(activeTabId = firstTabId)
         refreshStorage()
+        refreshExternalVolumes()
         refreshSafRoots()
         refreshShizuku()
         refreshRootStatus()
+        observeMultiTabSetting()
         // Etapa 3: ao concluir qualquer tarefa da fila, recarrega as abas
         observeTaskQueue()
         // Etapa 2: limpeza automática da lixeira na inicialização
@@ -188,6 +197,45 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 trashBackend.close()
             }
+        }
+    }
+
+    /** Observa alterações em multi-abas/painel duplo e sincroniza as abas sem perder a aba ativa. */
+    private fun observeMultiTabSetting() {
+        viewModelScope.launch {
+            SettingsRepository.settings
+                .map { it.multiTabEnabled to it.dualPanelEnabled }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { (multi, dual) ->
+                    if (multi || dual) {
+                        if (uiState.tabs.size < 2) {
+                            val currentActiveId = uiState.activeTabId
+                            val curPath = activeTab?.currentPath ?: startupPath()
+                            val secondary = if (curPath == downloadsPath()) {
+                                "/storage/emulated/0"
+                            } else {
+                                downloadsPath()
+                            }
+                            addTab(BackendMode.LOCAL, null, secondary)
+                            if (currentActiveId > 0) {
+                                uiState = uiState.copy(activeTabId = currentActiveId)
+                            }
+                        }
+                    } else if (uiState.tabs.size > 1) {
+                        val keepTab = activeTab ?: uiState.tabs.first()
+                        val removed = uiState.tabs.filter { it.id != keepTab.id }
+                        removed.forEach { t ->
+                            loadJobs.remove(t.id)?.cancel()
+                            loadVersions.remove(t.id)
+                            archivePasswords.remove(t.id)
+                            synchronized(openArchiveCopies) {
+                                openArchiveCopies.remove(t.id)?.let { copy -> runCatching { copy.delete() } }
+                            }
+                        }
+                        uiState = uiState.copy(tabs = listOf(keepTab), activeTabId = keepTab.id)
+                    }
+                }
         }
     }
 
@@ -1099,6 +1147,67 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         uiState = uiState.copy(safRoots = SafStore.roots(context))
     }
 
+    /** Lista volumes removíveis (SD Card / USB OTG) via StorageManager. */
+    fun refreshExternalVolumes() {
+        viewModelScope.launch {
+            val vols = withContext(Dispatchers.IO) {
+                ExternalStorage.listRemovableVolumes(context)
+            }
+            uiState = uiState.copy(externalVolumes = vols)
+        }
+    }
+
+    /**
+     * Abre um volume externo (SD / OTG) na aba ativa: usa pasta SAF vinculada
+     * caso exista e não haja escrita direta; senão abre pelo caminho local quando
+     * legível, ou aciona o seletor SAF de fallback.
+     */
+    fun openExternalVolume(
+        volume: ExternalVolume,
+        onRequestSafFallback: (ExternalVolume) -> Unit,
+    ) {
+        val existingSaf = ExternalStorage.findMatchingSafUri(volume.uuid)
+        if (existingSaf != null && !volume.canWriteDirect) {
+            openSafFolder(existingSaf)
+            return
+        }
+        val path = volume.path
+        if (path != null && volume.canReadDirect) {
+            val tab = activeTab
+            if (tab == null) {
+                addTab(BackendMode.LOCAL, null, path)
+            } else {
+                detachArchiveContext(tab)
+                updateTab(tab.id) {
+                    it.copy(
+                        mode = BackendMode.LOCAL,
+                        safRootId = null,
+                        pathStack = listOf(path),
+                        items = emptyList(),
+                        selectedPaths = emptySet(),
+                        scrollIndex = 0,
+                        scrollOffset = 0,
+                        error = null,
+                        archiveContextPath = null,
+                        archiveInternalDir = "",
+                    )
+                }
+                loadDirectory(tab.id)
+            }
+            if (!volume.canWriteDirect) {
+                showMessage(
+                    tr(
+                        "Aberto em modo leitura — conecte via SAF para gravar",
+                        "Opened read-only — connect via SAF to write",
+                        "Abierto en solo lectura — conecta vía SAF para escribir",
+                    ),
+                )
+            }
+            return
+        }
+        onRequestSafFallback(volume)
+    }
+
     /** Etapa 5: abre uma pasta SAF (treeUri) diretamente na aba ativa do HorizontalPager. */
     fun openSafFolder(treeUri: String) {
         val cleanUri = treeUri.trim()
@@ -1145,6 +1254,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun reloadAllTabs() {
         uiState.tabs.forEach { loadDirectory(it.id) }
         refreshStorage()
+        refreshExternalVolumes()
     }
 
     fun showMessage(text: String) {
@@ -1709,7 +1819,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
  *  - Raiz "/" vira ["/"]
  *  - /storage/emulated/0 vira "Interno"
  */
-fun crumbsFor(tab: BrowserTabState, safRootName: String?): List<Pair<String, String>> {
+fun crumbsFor(
+    tab: BrowserTabState,
+    safRootName: String?,
+    externalVolumes: List<ExternalVolume> = emptyList(),
+): List<Pair<String, String>> {
     if (tab.mode == BackendMode.SAF) {
         val rootLabel = safRootName ?: "SAF"
         val cur = tab.currentPath
@@ -1721,6 +1835,19 @@ fun crumbsFor(tab: BrowserTabState, safRootName: String?): List<Pair<String, Str
     }
     val path = tab.currentPath
     if (path == "/") return listOf("/" to "/")
+    val matchedVolume = externalVolumes.firstOrNull { vol ->
+        val vp = vol.path?.trimEnd('/') ?: return@firstOrNull false
+        path == vp || path.startsWith("$vp/")
+    }
+    if (matchedVolume != null) {
+        val vp = matchedVolume.path!!.trimEnd('/')
+        val suffix = path.removePrefix(vp).trim('/')
+        val restSegs = if (suffix.isEmpty()) emptyList() else suffix.split('/').filter { it.isNotBlank() }
+        val rest = restSegs.mapIndexed { i, seg ->
+            seg to (vp + "/" + restSegs.take(i + 1).joinToString("/"))
+        }
+        return listOf(matchedVolume.label to vp) + rest
+    }
     val segments = path.split("/").filter { it.isNotBlank() }
     if (segments.size >= 3 && segments.take(3) == listOf("storage", "emulated", "0")) {
         val rootPath = "/" + segments.take(3).joinToString("/")

@@ -3,6 +3,7 @@ package com.dfdx047.liquidfiles.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -48,6 +49,24 @@ val FrostedEdgeBottomDefault: Dp = 88.dp
 @Composable
 fun Modifier.frostedScrollEdge(
     scrollState: LazyListState,
+    topHeight: Dp = FrostedEdgeTopDefault,
+    bottomHeight: Dp = FrostedEdgeBottomDefault,
+): Modifier {
+    val topVisible by remember(scrollState) {
+        derivedStateOf {
+            scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0
+        }
+    }
+    val bottomVisible by remember(scrollState) {
+        derivedStateOf { scrollState.canScrollForward }
+    }
+    return frostedScrollEdges(topVisible, bottomVisible, topHeight, bottomHeight)
+}
+
+/** Versão para grades [LazyGridState]. */
+@Composable
+fun Modifier.frostedScrollEdge(
+    scrollState: LazyGridState,
     topHeight: Dp = FrostedEdgeTopDefault,
     bottomHeight: Dp = FrostedEdgeBottomDefault,
 ): Modifier {

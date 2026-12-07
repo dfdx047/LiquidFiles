@@ -38,9 +38,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +53,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -77,6 +85,7 @@ import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.InsertDriveFile
@@ -90,16 +99,16 @@ import androidx.compose.material.icons.rounded.North
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Task
 import androidx.compose.material.icons.rounded.South
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -132,8 +141,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Job
@@ -143,6 +156,7 @@ import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.ExternalVolume
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.isEditableTextName
@@ -259,8 +273,16 @@ fun FilesScreen(
     val compact = isCompactHeight()
     val tracker = rememberAutoHideTracker()
     val searchFocus = remember { FocusRequester() }
+    var searchExpanded by remember { mutableStateOf(false) }
     val downloadsPath = remember {
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+    }
+
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) {
+            delay(60)
+            runCatching { searchFocus.requestFocus() }
+        }
     }
 
     // Painel duplo: slots esquerdo/direito fixos para evitar teleporte ao tocar no secundário
@@ -353,9 +375,13 @@ fun FilesScreen(
     // corrente do HorizontalPager é sincronizada com activeTabId): limpa a
     // seleção, cancela o clipboard global ou sobe um diretório da aba atual.
     BackHandler(
-        enabled = (tab?.selectionActive == true) || ui.clipboard != null || (tab?.canGoBack == true)
+        enabled = searchExpanded || (tab?.selectionActive == true) || ui.clipboard != null || (tab?.canGoBack == true)
     ) {
         when {
+            searchExpanded -> {
+                searchExpanded = false
+                viewModel.setQuery("")
+            }
             tab?.selectionActive == true -> viewModel.clearSelection()
             ui.clipboard != null -> viewModel.cancelPending()
             else -> viewModel.goBack()
@@ -396,10 +422,25 @@ fun FilesScreen(
                 TopBar(
                     tab = tab,
                     safRootName = safRootName,
+                    externalVolumes = ui.externalVolumes,
                     compact = compact || settings.topBarCompact,
+                    searchExpanded = searchExpanded || (tab?.query?.isNotEmpty() == true),
+                    isGridView = settings.isGridView,
                     onBack = { viewModel.goBack() },
                     onJump = { viewModel.jumpTo(it) },
-                    onFocusSearch = { runCatching { searchFocus.requestFocus() } },
+                    onToggleSearch = {
+                        if (searchExpanded) {
+                            searchExpanded = false
+                            viewModel.setQuery("")
+                        } else {
+                            searchExpanded = true
+                        }
+                    },
+                    onToggleGrid = { SettingsRepository.setGridView(!settings.isGridView) },
+                    onSetSortBy = { viewModel.setSortBy(it) },
+                    onToggleDirection = { viewModel.toggleAscending() },
+                    onToggleHidden = { viewModel.toggleHidden() },
+                    onSelectAll = { viewModel.selectAllFiles() },
                     onOpenSheet = { viewModel.showSheet() },
                     onOpenSettings = onOpenSettings,
                     activeTaskCount = activeTaskCount,
@@ -409,28 +450,51 @@ fun FilesScreen(
                 )
             }
 
-            TabStrip(
-                tabs = ui.tabs,
-                activeId = ui.activeTabId,
-                safRoots = ui.safRoots,
-                safFolders = settings.safFolders,
-                compact = compact,
-                onSelect = { viewModel.switchTab(it) },
-                onClose = { viewModel.closeTab(it) },
-                onAdd = { viewModel.addTabSameModeAsActive() },
-            )
+            AnimatedVisibility(
+                visible = searchExpanded || (tab?.query?.isNotEmpty() == true),
+                enter = expandVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ) + fadeIn(tween(180)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ) + fadeOut(tween(150)),
+            ) {
+                ExpandableSearchBar(
+                    query = tab?.query ?: "",
+                    compact = compact,
+                    focusRequester = searchFocus,
+                    onQueryChange = { viewModel.setQuery(it) },
+                    onClose = {
+                        searchExpanded = false
+                        viewModel.setQuery("")
+                    },
+                )
+            }
 
-            StorageCard(ui, compact = compact)
+            AnimatedVisibility(
+                visible = settings.multiTabEnabled || ui.tabs.size >= 2,
+                enter = expandVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ) + fadeIn(tween(180)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ) + fadeOut(tween(150)),
+            ) {
+                TabStrip(
+                    tabs = ui.tabs,
+                    activeId = ui.activeTabId,
+                    safRoots = ui.safRoots,
+                    safFolders = settings.safFolders,
+                    compact = compact,
+                    onSelect = { viewModel.switchTab(it) },
+                    onClose = { viewModel.closeTab(it) },
+                    onAdd = { viewModel.addTabSameModeAsActive() },
+                )
+            }
 
-            SearchRow(
-                tab = tab,
-                compact = compact,
-                focusRequester = searchFocus,
-                onQueryChange = { viewModel.setQuery(it) },
-                onCycleSort = { cycleSort() },
-                onToggleDirection = { viewModel.toggleAscending() },
-                onToggleHidden = { viewModel.toggleHidden() },
-            )
+            if (settings.showStorageCardTop) {
+                StorageCard(ui, compact = compact)
+            }
 
             // Fase 2: seleção turbinada (tudo / inverter / intervalo)
             if (tab?.selectionActive == true) {
@@ -457,7 +521,7 @@ fun FilesScreen(
                 }
             }
 
-            if (tab != null && tab.mode != BackendMode.SAF) {
+            if (settings.showCategoryShortcutsTop && tab != null && tab.mode != BackendMode.SAF) {
                 ShortcutRow(
                     currentPath = tab.currentPath,
                     onClick = { viewModel.openAbsolute(it) },
@@ -490,6 +554,7 @@ fun FilesScreen(
                             query = panelTab.query,
                             currentPath = "${panelTab.currentPath}|${panelTab.archiveContextPath.orEmpty()}|${panelTab.archiveInternalDir}",
                             loading = panelTab.isLoading,
+                            isGridView = settings.isGridView,
                             tabError = panelTab.error,
                             onRequestArchivePassword = panelTab.archiveContextPath?.let { path ->
                                 {
@@ -564,6 +629,7 @@ fun FilesScreen(
                             query = pageTab.query,
                             currentPath = "${pageTab.currentPath}|${pageTab.archiveContextPath.orEmpty()}|${pageTab.archiveInternalDir}",
                             loading = pageTab.isLoading,
+                            isGridView = settings.isGridView,
                             tabError = pageTab.error,
                             onRequestArchivePassword = pageTab.archiveContextPath?.let { path ->
                                 {
@@ -944,10 +1010,18 @@ fun FilesScreen(
 private fun TopBar(
     tab: BrowserTabState?,
     safRootName: String?,
+    externalVolumes: List<ExternalVolume>,
     compact: Boolean,
+    searchExpanded: Boolean,
+    isGridView: Boolean,
     onBack: () -> Unit,
     onJump: (String) -> Unit,
-    onFocusSearch: () -> Unit,
+    onToggleSearch: () -> Unit,
+    onToggleGrid: () -> Unit,
+    onSetSortBy: (SortBy) -> Unit,
+    onToggleDirection: () -> Unit,
+    onToggleHidden: () -> Unit,
+    onSelectAll: () -> Unit,
     onOpenSheet: () -> Unit,
     onOpenSettings: () -> Unit,
     activeTaskCount: Int = 0,
@@ -956,10 +1030,11 @@ private fun TopBar(
     onOpenTasks: () -> Unit = {},
 ) {
     val palette = LocalLiquidPalette.current
+    val density = LocalDensity.current
     val hPad = if (compact) 10.dp else 14.dp
-    val vPad = if (compact) 3.dp else 8.dp
+    val vPad = if (compact) 4.dp else 8.dp
     val btnSize = if (compact) 36.dp else 40.dp
-    val gap = if (compact) 6.dp else 8.dp
+    val gap = if (compact) 5.dp else 7.dp
     val crumbScroll = rememberScrollState()
     var overflowOpen by remember { mutableStateOf(false) }
 
@@ -999,7 +1074,7 @@ private fun TopBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (tab != null) {
-                    val crumbs = crumbsFor(tab, safRootName)
+                    val crumbs = crumbsFor(tab, safRootName, externalVolumes)
                     crumbs.forEachIndexed { index, (label, path) ->
                         if (index > 0) {
                             Icon(
@@ -1067,50 +1142,237 @@ private fun TopBar(
             }
         }
 
+        GlassIconButton(
+            icon = Icons.Rounded.Search,
+            contentDescription = s("Buscar nesta pasta", "Search this folder", "Buscar en esta carpeta"),
+            onClick = onToggleSearch,
+            size = btnSize,
+            tint = if (searchExpanded) palette.accent else TextPrimary,
+        )
+
+        GlassIconButton(
+            icon = if (isGridView) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+            contentDescription = if (isGridView) {
+                s("Modo Lista", "List View", "Vista de lista")
+            } else {
+                s("Modo Grade", "Grid View", "Vista de cuadrícula")
+            },
+            onClick = onToggleGrid,
+            size = btnSize,
+            tint = if (isGridView) palette.accent else TextPrimary,
+        )
+
         Box {
             GlassIconButton(
                 icon = Icons.Rounded.MoreVert,
                 contentDescription = s("Mais opções", "More options", "Más opciones"),
                 onClick = { overflowOpen = true },
                 size = btnSize,
+                tint = if (overflowOpen) palette.accent else TextPrimary,
             )
-            DropdownMenu(
-                expanded = overflowOpen,
-                onDismissRequest = { overflowOpen = false },
-                modifier = Modifier.background(palette.surface.copy(alpha = 0.98f)),
+            if (overflowOpen) {
+                val popupOffsetY = with(density) { (btnSize + 8.dp).roundToPx() }
+                Popup(
+                    alignment = Alignment.TopEnd,
+                    offset = IntOffset(0, popupOffsetY),
+                    onDismissRequest = { overflowOpen = false },
+                    properties = PopupProperties(focusable = true),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(256.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(palette.surface.copy(alpha = if (palette.pureBlack) 0.96f else 0.92f))
+                            .liquidGlass(RoundedCornerShape(22.dp))
+                            .padding(vertical = 10.dp),
+                    ) {
+                        // ---- Ordenar por + direção
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sort,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = s("ORDENAR POR", "SORT BY", "ORDENAR POR"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                SortBy.NAME to s("Nome", "Name", "Nombre"),
+                                SortBy.DATE to s("Data", "Date", "Fecha"),
+                                SortBy.SIZE to s("Tam.", "Size", "Tam."),
+                            ).forEach { (sort, label) ->
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    GlassChip(
+                                        text = label,
+                                        selected = tab?.sortBy == sort,
+                                        onClick = { onSetSortBy(sort) },
+                                    )
+                                }
+                            }
+                        }
+                        val asc = tab?.ascending != false
+                        LiquidPopupMenuItem(
+                            icon = if (asc) Icons.Rounded.North else Icons.Rounded.South,
+                            tint = palette.accent,
+                            label = if (asc) {
+                                s("Ordem: Crescente", "Order: Ascending", "Orden: Ascendente")
+                            } else {
+                                s("Ordem: Decrescente", "Order: Descending", "Orden: Descendente")
+                            },
+                            onClick = { onToggleDirection() },
+                        )
+
+                        LiquidPopupDivider()
+
+                        val showHidden = tab?.showHidden == true
+                        LiquidPopupMenuItem(
+                            icon = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            tint = if (showHidden) palette.accent else TextSecondary,
+                            label = s("Mostrar arquivos ocultos", "Show hidden files", "Mostrar archivos ocultos"),
+                            checked = showHidden,
+                            onClick = { onToggleHidden() },
+                        )
+
+                        LiquidPopupMenuItem(
+                            icon = if (isGridView) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                            tint = palette.accent,
+                            label = if (isGridView) {
+                                s("Visualização: Lista", "View: List", "Vista: Lista")
+                            } else {
+                                s("Visualização: Grade", "View: Grid", "Vista: Cuadrícula")
+                            },
+                            onClick = {
+                                overflowOpen = false
+                                onToggleGrid()
+                            },
+                        )
+
+                        LiquidPopupMenuItem(
+                            icon = Icons.Rounded.SelectAll,
+                            tint = palette.accent,
+                            label = s("Selecionar tudo", "Select all", "Seleccionar todo"),
+                            onClick = {
+                                overflowOpen = false
+                                onSelectAll()
+                            },
+                        )
+
+                        LiquidPopupDivider()
+
+                        LiquidPopupMenuItem(
+                            icon = Icons.Rounded.Layers,
+                            tint = palette.accent,
+                            label = s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos"),
+                            onClick = {
+                                overflowOpen = false
+                                onOpenSheet()
+                            },
+                        )
+                        LiquidPopupMenuItem(
+                            icon = Icons.Rounded.Task,
+                            tint = palette.accent,
+                            label = s("Tarefas", "Tasks", "Tareas"),
+                            onClick = {
+                                overflowOpen = false
+                                onOpenTasks()
+                            },
+                        )
+                        LiquidPopupMenuItem(
+                            icon = Icons.Rounded.Settings,
+                            tint = palette.accent,
+                            label = s("Configurações", "Settings", "Ajustes"),
+                            onClick = {
+                                overflowOpen = false
+                                onOpenSettings()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiquidPopupDivider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .height(1.dp)
+            .background(Color.White.copy(alpha = 0.09f)),
+    )
+}
+
+@Composable
+private fun LiquidPopupMenuItem(
+    icon: ImageVector,
+    tint: Color,
+    label: String,
+    checked: Boolean? = null,
+    onClick: () -> Unit,
+) {
+    val palette = LocalLiquidPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(19.dp),
+        )
+        Text(
+            text = label,
+            color = TextPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (checked != null) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .background(
+                        if (checked) palette.accent else Color.White.copy(alpha = 0.08f),
+                        CircleShape,
+                    )
+                    .border(
+                        1.dp,
+                        if (checked) palette.accent else Color.White.copy(alpha = 0.22f),
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                DropdownMenuItem(
-                    text = { Text(s("Buscar nesta pasta", "Search this folder", "Buscar en esta carpeta"), color = TextPrimary) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = palette.accent) },
-                    onClick = {
-                        overflowOpen = false
-                        onFocusSearch()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos"), color = TextPrimary) },
-                    leadingIcon = { Icon(Icons.Rounded.Layers, null, tint = palette.accent) },
-                    onClick = {
-                        overflowOpen = false
-                        onOpenSheet()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(s("Tarefas", "Tasks", "Tareas"), color = TextPrimary) },
-                    leadingIcon = { Icon(Icons.Rounded.Task, null, tint = palette.accent) },
-                    onClick = {
-                        overflowOpen = false
-                        onOpenTasks()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(s("Configurações", "Settings", "Ajustes"), color = TextPrimary) },
-                    leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = palette.accent) },
-                    onClick = {
-                        overflowOpen = false
-                        onOpenSettings()
-                    },
-                )
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
             }
         }
     }
@@ -1644,17 +1906,15 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
     }
 }
 
-// ---------------------------------------------------------------------- busca
+// ---------------------------------------------------------------------- busca expansível
 
 @Composable
-private fun SearchRow(
-    tab: BrowserTabState?,
+private fun ExpandableSearchBar(
+    query: String,
     compact: Boolean,
     focusRequester: FocusRequester,
     onQueryChange: (String) -> Unit,
-    onCycleSort: () -> Unit,
-    onToggleDirection: () -> Unit,
-    onToggleHidden: () -> Unit,
+    onClose: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -1664,37 +1924,17 @@ private fun SearchRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         GlassTextField(
-            value = tab?.query ?: "",
+            value = query,
             onValueChange = onQueryChange,
             placeholder = s("Buscar nesta pasta…", "Search this folder…", "Buscar en esta carpeta…"),
             focusRequester = focusRequester,
             modifier = Modifier.weight(1f),
         )
-        GlassChip(
-            text = when (tab?.sortBy) {
-                SortBy.NAME -> s("Nome", "Name", "Nombre")
-                SortBy.DATE -> s("Data", "Date", "Fecha")
-                else -> s("Tamanho", "Size", "Tamaño")
-            },
-            onClick = onCycleSort,
-            icon = Icons.Rounded.Sort,
-        )
         GlassIconButton(
-            icon = if (tab?.ascending == true) Icons.Rounded.North else Icons.Rounded.South,
-            contentDescription = s("Inverter ordem", "Reverse order", "Invertir orden"),
-            onClick = onToggleDirection,
-            size = 44.dp,
-        )
-        GlassIconButton(
-            icon = if (tab?.showHidden == true) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-            contentDescription = s(
-                "Mostrar/ocultar arquivos ocultos",
-                "Show/hide hidden files",
-                "Mostrar/ocultar archivos ocultos",
-            ),
-            onClick = onToggleHidden,
-            size = 44.dp,
-            tint = if (tab?.showHidden == true) MaterialTheme.colorScheme.primary else TextPrimary,
+            icon = Icons.Rounded.Close,
+            contentDescription = s("Fechar busca", "Close search", "Cerrar búsqueda"),
+            onClick = onClose,
+            size = if (compact) 38.dp else 42.dp,
         )
     }
 }
@@ -1746,6 +1986,7 @@ private fun FileList(
     query: String,
     currentPath: String = "",
     loading: Boolean,
+    isGridView: Boolean = false,
     tabError: String? = null,
     onRequestArchivePassword: (() -> Unit)? = null,
     scrollTracker: AutoHideTracker,
@@ -1819,156 +2060,360 @@ private fun FileList(
             }
         }
 
-        val listState = rememberLazyListState()
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val bottomListPadding = 196.dp + navBottom
 
-        // Reseta rolagem ao navegar para outro diretório dentro da mesma aba
-        var initializedPath by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(currentPath) {
-            if (initializedPath == null) {
-                initializedPath = currentPath
-            } else if (initializedPath != currentPath) {
-                initializedPath = currentPath
-                runCatching { listState.scrollToItem(0, 0) }
-            }
-        }
-
-        // Etapa 2: restaura a posição de rolagem salva quando a página é
-        // recomposta e publica a posição atual ao rolar (persistida no
-        // BrowserTabState via saveTabScroll).
-        LaunchedEffect(listState) {
-            if (restoreIndex > 0) runCatching { listState.scrollToItem(restoreIndex, restoreOffset) }
-            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                .collect { (i, o) -> onScrollPosition?.invoke(i, o) }
-        }
-
-        // ------------------------------------------------- seleção contínua por arraste
-        // v0.1.1: segurar + deslizar (estilo Solid Explorer) seleciona todos os
-        // itens percorridos, com auto-rolagem perto das bordas da lista
-        val dragScope = rememberCoroutineScope()
-        val dragDensity = LocalDensity.current
-        val currentItems by rememberUpdatedState(items)
-        val currentSelection by rememberUpdatedState(selection)
-        var listHeightPx by remember { mutableStateOf(0) }
-        var dragging by remember { mutableStateOf(false) }
-        var lastIndex by remember { mutableStateOf(-1) }
-        var autoScrollJob by remember { mutableStateOf<Job?>(null) }
-
-        fun stopAutoScroll() {
-            autoScrollJob?.cancel()
-            autoScrollJob = null
-        }
-
-        /** Seleciona a faixa entre o último índice tocado e o item em [y]. */
-        fun selectAtViewportY(y: Float) {
-            val current = listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { y >= it.offset && y < it.offset + it.size }?.index ?: return
-            if (current == lastIndex) return
-            val lo = minOf(lastIndex, current)
-            val hi = maxOf(lastIndex, current)
-            val paths = buildList {
-                for (i in lo..hi) currentItems.getOrNull(i)?.let { add(it.path) }
-            }
-            onDragExtend(paths)
-            lastIndex = current
-        }
-
-        /** Rolagem automática suave quando o dedo chega perto das bordas. */
-        fun startAutoScroll(direction: Int) {
-            if (autoScrollJob?.isActive == true) return
-            val edgePx = with(dragDensity) { 96.dp.toPx() }
-            autoScrollJob = dragScope.launch {
-                while (dragging) {
-                    // rolagem suave em pixels via ScrollScope (API pública)
-                    listState.scroll(MutatePriority.UserInput) { scrollBy(direction * 26f) }
-                    // dedo parado na borda: a seleção continua avançando
-                    selectAtViewportY(
-                        if (direction < 0) edgePx * 0.6f
-                        else listHeightPx - edgePx * 0.6f
-                    )
-                    delay(16)
+        if (isGridView) {
+            val gridState = rememberLazyGridState()
+            var gridInitPath by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(currentPath) {
+                if (gridInitPath == null) {
+                    gridInitPath = currentPath
+                } else if (gridInitPath != currentPath) {
+                    gridInitPath = currentPath
+                    runCatching { gridState.scrollToItem(0, 0) }
                 }
             }
-        }
+            LaunchedEffect(gridState) {
+                if (restoreIndex > 0) runCatching { gridState.scrollToItem(restoreIndex, restoreOffset) }
+                snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                    .collect { (i, o) -> onScrollPosition?.invoke(i, o) }
+            }
 
-        fun onDragStart(index: Int, entry: BackendEntry) {
-            dragging = true
-            lastIndex = index
-            onDragBegin(entry)
-        }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 104.dp),
+                state = gridState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollTracker)
+                    .frostedScrollEdge(gridState),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 6.dp,
+                    bottom = bottomListPadding,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                gridItemsIndexed(items, key = { _, entry -> entry.path }) { _, entry ->
+                    FileGridItem(
+                        entry = entry,
+                        selected = entry.path in selection,
+                        iconLoader = iconLoader,
+                        onMoreClick = { onItemMoreClick(entry) },
+                        onTap = { onItemClick(entry) },
+                        onLongPress = { onItemLongClick(entry) },
+                    )
+                }
+            }
+        } else {
+            val listState = rememberLazyListState()
 
-        fun onDragEnd() {
-            dragging = false
-            lastIndex = -1
-            stopAutoScroll()
-        }
+            // Reseta rolagem ao navegar para outro diretório dentro da mesma aba
+            var initializedPath by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(currentPath) {
+                if (initializedPath == null) {
+                    initializedPath = currentPath
+                } else if (initializedPath != currentPath) {
+                    initializedPath = currentPath
+                    runCatching { listState.scrollToItem(0, 0) }
+                }
+            }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                // v0.1.1.2: seleção por arraste em nível da LISTA — a posição do
-                // ponteiro aqui é o espaço do viewport da lista (mesmo espaço de
-                // visibleItemsInfo.offset), eliminando o mapeamento Y→índice por
-                // linha (que produzia coordenadas locais inconsistentes) e o
-                // pointerInput duplicado por row
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                        val startIdx = listState.layoutInfo.visibleItemsInfo
-                            .firstOrNull {
-                                lp.position.y >= it.offset && lp.position.y < it.offset + it.size
-                            }?.index ?: return@awaitEachGesture
-                        val startEntry = currentItems.getOrNull(startIdx) ?: return@awaitEachGesture
-                        if (startEntry.path in currentSelection) {
-                            onItemLongClick(startEntry)
-                            return@awaitEachGesture
-                        }
-                        onDragStart(startIdx, startEntry)
-                        try {
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
-                                if (!ch.pressed || ev.type == PointerEventType.Release) break
-                                ch.consume()
-                                selectAtViewportY(ch.position.y)
-                                val h = listHeightPx
-                                val edgePx = with(dragDensity) { 96.dp.toPx() }
-                                if (h > 0) {
-                                    when {
-                                        ch.position.y < edgePx -> startAutoScroll(-1)
-                                        ch.position.y > h - edgePx -> startAutoScroll(1)
-                                        else -> stopAutoScroll()
-                                    }
-                                }
-                            }
-                        } finally {
-                            onDragEnd()
-                        }
+            // Etapa 2: restaura a posição de rolagem salva quando a página é
+            // recomposta e publica a posição atual ao rolar (persistida no
+            // BrowserTabState via saveTabScroll).
+            LaunchedEffect(listState) {
+                if (restoreIndex > 0) runCatching { listState.scrollToItem(restoreIndex, restoreOffset) }
+                snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                    .collect { (i, o) -> onScrollPosition?.invoke(i, o) }
+            }
+
+            // ------------------------------------------------- seleção contínua por arraste
+            // v0.1.1: segurar + deslizar (estilo Solid Explorer) seleciona todos os
+            // itens percorridos, com auto-rolagem perto das bordas da lista
+            val dragScope = rememberCoroutineScope()
+            val dragDensity = LocalDensity.current
+            val currentItems by rememberUpdatedState(items)
+            val currentSelection by rememberUpdatedState(selection)
+            var listHeightPx by remember { mutableStateOf(0) }
+            var dragging by remember { mutableStateOf(false) }
+            var lastIndex by remember { mutableStateOf(-1) }
+            var autoScrollJob by remember { mutableStateOf<Job?>(null) }
+
+            fun stopAutoScroll() {
+                autoScrollJob?.cancel()
+                autoScrollJob = null
+            }
+
+            /** Seleciona a faixa entre o último índice tocado e o item em [y]. */
+            fun selectAtViewportY(y: Float) {
+                val current = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { y >= it.offset && y < it.offset + it.size }?.index ?: return
+                if (current == lastIndex) return
+                val lo = minOf(lastIndex, current)
+                val hi = maxOf(lastIndex, current)
+                val paths = buildList {
+                    for (i in lo..hi) currentItems.getOrNull(i)?.let { add(it.path) }
+                }
+                onDragExtend(paths)
+                lastIndex = current
+            }
+
+            /** Rolagem automática suave quando o dedo chega perto das bordas. */
+            fun startAutoScroll(direction: Int) {
+                if (autoScrollJob?.isActive == true) return
+                val edgePx = with(dragDensity) { 96.dp.toPx() }
+                autoScrollJob = dragScope.launch {
+                    while (dragging) {
+                        // rolagem suave em pixels via ScrollScope (API pública)
+                        listState.scroll(MutatePriority.UserInput) { scrollBy(direction * 26f) }
+                        // dedo parado na borda: a seleção continua avançando
+                        selectAtViewportY(
+                            if (direction < 0) edgePx * 0.6f
+                            else listHeightPx - edgePx * 0.6f
+                        )
+                        delay(16)
                     }
                 }
-                // Esconde/mostra a barra superior conforme a direção da rolagem
-                .nestedScroll(scrollTracker)
-                // Esmaecimento em vidro fosco nas bordas (tema ativo)
-                .frostedScrollEdge(listState)
-                .onSizeChanged { listHeightPx = it.height },
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 150.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            state = listState,
-            // v0.1.1.2: rolagem manual desligada durante o arraste de seleção
-            userScrollEnabled = !dragging,
-        ) {
-            itemsIndexed(items, key = { _, entry -> entry.path }) { index, entry ->
-                FileRow(
-                    entry = entry,
-                    index = index,
-                    listState = listState,
-                    selected = entry.path in selection,
-                    iconLoader = iconLoader,
-                    onMoreClick = { onItemMoreClick(entry) },
-                    onTap = { onItemClick(entry) },
-                    onLongPress = { onItemLongClick(entry) },
+            }
+
+            fun onDragStart(index: Int, entry: BackendEntry) {
+                dragging = true
+                lastIndex = index
+                onDragBegin(entry)
+            }
+
+            fun onDragEnd() {
+                dragging = false
+                lastIndex = -1
+                stopAutoScroll()
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // v0.1.1.2: seleção por arraste em nível da LISTA — a posição do
+                    // ponteiro aqui é o espaço do viewport da lista (mesmo espaço de
+                    // visibleItemsInfo.offset), eliminando o mapeamento Y→índice por
+                    // linha (que produzia coordenadas locais inconsistentes) e o
+                    // pointerInput duplicado por row
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                            val startIdx = listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull {
+                                    lp.position.y >= it.offset && lp.position.y < it.offset + it.size
+                                }?.index ?: return@awaitEachGesture
+                            val startEntry = currentItems.getOrNull(startIdx) ?: return@awaitEachGesture
+                            if (startEntry.path in currentSelection) {
+                                onItemLongClick(startEntry)
+                                return@awaitEachGesture
+                            }
+                            onDragStart(startIdx, startEntry)
+                            try {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                                    if (!ch.pressed || ev.type == PointerEventType.Release) break
+                                    ch.consume()
+                                    selectAtViewportY(ch.position.y)
+                                    val h = listHeightPx
+                                    val edgePx = with(dragDensity) { 96.dp.toPx() }
+                                    if (h > 0) {
+                                        when {
+                                            ch.position.y < edgePx -> startAutoScroll(-1)
+                                            ch.position.y > h - edgePx -> startAutoScroll(1)
+                                            else -> stopAutoScroll()
+                                        }
+                                    }
+                                }
+                            } finally {
+                                onDragEnd()
+                            }
+                        }
+                    }
+                    // Esconde/mostra a barra superior conforme a direção da rolagem
+                    .nestedScroll(scrollTracker)
+                    // Esmaecimento em vidro fosco nas bordas (tema ativo)
+                    .frostedScrollEdge(listState)
+                    .onSizeChanged { listHeightPx = it.height },
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = bottomListPadding),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                state = listState,
+                // v0.1.1.2: rolagem manual desligada durante o arraste de seleção
+                userScrollEnabled = !dragging,
+            ) {
+                itemsIndexed(items, key = { _, entry -> entry.path }) { index, entry ->
+                    FileRow(
+                        entry = entry,
+                        index = index,
+                        listState = listState,
+                        selected = entry.path in selection,
+                        iconLoader = iconLoader,
+                        onMoreClick = { onItemMoreClick(entry) },
+                        onTap = { onItemClick(entry) },
+                        onLongPress = { onItemLongClick(entry) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileGridItem(
+    entry: BackendEntry,
+    selected: Boolean,
+    iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
+    onMoreClick: () -> Unit,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val iconColor = kindColor(entry.kind)
+    val apkIcon by androidx.compose.runtime.produceState<android.graphics.drawable.Drawable?>(
+        initialValue = null,
+        entry.path,
+    ) {
+        value = if (entry.kind == com.dfdx047.liquidfiles.data.FileKind.APK) {
+            runCatching { iconLoader(entry) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                } else {
+                    Modifier.liquidGlass(RoundedCornerShape(20.dp))
+                },
+            )
+            .pointerInput(entry.path) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onLongPress = { onLongPress() },
                 )
             }
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.18f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (!entry.isDirectory && isViewableImageName(entry.name)) {
+                        Color.Transparent
+                    } else {
+                        iconColor.copy(alpha = 0.10f)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!entry.isDirectory && isViewableImageName(entry.name)) {
+                MediaThumbnail(
+                    entry = entry,
+                    thumbnailSizePx = 256,
+                    fallbackIconSize = 32.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                val apkBitmap = remember(apkIcon) { apkIcon?.toImageBitmap() }
+                if (apkBitmap != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = apkBitmap,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(11.dp)),
+                    )
+                } else {
+                    Icon(
+                        imageVector = kindIcon(entry.kind),
+                        contentDescription = null,
+                        tint = iconColor,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            }
+
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                        .size(20.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = s(
+                        "Opções de ${entry.name}",
+                        "Options for ${entry.name}",
+                        "Opciones de ${entry.name}",
+                    ),
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(7.dp))
+
+        Text(
+            text = entry.name,
+            color = TextPrimary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp),
+        )
+
+        val metaText = when {
+            entry.isDirectory -> s("Pasta", "Folder", "Carpeta")
+            entry.size >= 0 -> formatSize(entry.size)
+            else -> ""
+        }
+        if (metaText.isNotEmpty()) {
+            Text(
+                text = metaText,
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -2129,15 +2574,6 @@ private fun FileRow(
                     modifier = Modifier.size(16.dp),
                 )
             }
-        } else if (entry.isDirectory) {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier
-                    .padding(start = 2.dp)
-                    .size(18.dp),
-            )
         }
     }
 }

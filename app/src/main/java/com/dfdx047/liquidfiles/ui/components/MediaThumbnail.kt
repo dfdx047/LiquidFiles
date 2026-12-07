@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -43,6 +44,8 @@ fun isViewableImageName(name: String): Boolean {
 fun MediaThumbnail(
     entry: BackendEntry,
     modifier: Modifier = Modifier,
+    thumbnailSizePx: Int = 128,
+    fallbackIconSize: Dp = 21.dp,
 ) {
     val context = LocalContext.current
     val localFile = remember(entry.path, entry.lastModified) {
@@ -55,10 +58,10 @@ fun MediaThumbnail(
     var loadFailed by remember(entry.path, entry.lastModified) { mutableStateOf(false) }
 
     if (localFile != null && !loadFailed) {
-        val request = remember(localFile, entry.lastModified) {
+        val request = remember(localFile, entry.lastModified, thumbnailSizePx) {
             ImageRequest.Builder(context)
                 .data(localFile)
-                .size(128)
+                .size(thumbnailSizePx)
                 .crossfade(true)
                 .build()
         }
@@ -78,7 +81,7 @@ fun MediaThumbnail(
                 imageVector = Icons.Rounded.Image,
                 contentDescription = null,
                 tint = Color(0xFF22D3EE),
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(fallbackIconSize),
             )
         }
     }

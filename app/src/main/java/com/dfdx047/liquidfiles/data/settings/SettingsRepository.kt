@@ -86,6 +86,15 @@ data class AppSettings(
     // ------------------------------------------------------------ Pastas SAF de outros apps (Etapa 5B)
     /** Pastas SAF conectadas pelo usuário (ex.: Termux, emuladores). */
     val safFolders: List<SavedSafFolder> = emptyList(),
+    // ------------------------------------------------------------ Topo enxuto, Grade & Multi-abas
+    /** Exibição em grade (Grid View) na listagem de arquivos. */
+    val isGridView: Boolean = false,
+    /** Modo multi-abas (inicia com 2 abas e exibe faixa de abas). */
+    val multiTabEnabled: Boolean = false,
+    /** Mostrar card resumo de armazenamento interno no topo. */
+    val showStorageCardTop: Boolean = false,
+    /** Mostrar barra de atalhos de categoria (Downloads/Documentos/Imagens/Músicas) no topo. */
+    val showCategoryShortcutsTop: Boolean = false,
 )
 
 /**
@@ -113,6 +122,10 @@ object SettingsRepository {
     private const val KEY_KEEP_FREE_MB = "keep_free_mb"
     private const val KEY_TRASH_RETENTION_DAYS = "trash_retention_days"
     private const val KEY_SAF_FOLDERS = "saf_folders_json"
+    private const val KEY_IS_GRID_VIEW = "is_grid_view"
+    private const val KEY_MULTI_TAB = "multi_tab_enabled"
+    private const val KEY_SHOW_STORAGE_CARD_TOP = "show_storage_card_top"
+    private const val KEY_SHOW_CATEGORY_SHORTCUTS_TOP = "show_category_shortcuts_top"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -159,6 +172,10 @@ object SettingsRepository {
             keepFreeMb = p.getInt(KEY_KEEP_FREE_MB, 512).coerceIn(64, 8192),
             trashRetentionDays = p.getInt(KEY_TRASH_RETENTION_DAYS, 30).coerceIn(1, 365),
             safFolders = decodeSafFolders(p.getString(KEY_SAF_FOLDERS, null)),
+            isGridView = p.getBoolean(KEY_IS_GRID_VIEW, false),
+            multiTabEnabled = p.getBoolean(KEY_MULTI_TAB, false),
+            showStorageCardTop = p.getBoolean(KEY_SHOW_STORAGE_CARD_TOP, false),
+            showCategoryShortcutsTop = p.getBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, false),
         )
         migrateLegacySafStore(appCtx, p)
     }
@@ -226,6 +243,15 @@ object SettingsRepository {
     fun setTrashRetentionDays(days: Int) =
         update { copy(trashRetentionDays = days.coerceIn(1, 365)) }
 
+    fun setGridView(enabled: Boolean) = update { copy(isGridView = enabled) }
+
+    fun setMultiTabEnabled(enabled: Boolean) = update { copy(multiTabEnabled = enabled) }
+
+    fun setShowStorageCardTop(enabled: Boolean) = update { copy(showStorageCardTop = enabled) }
+
+    fun setShowCategoryShortcutsTop(enabled: Boolean) =
+        update { copy(showCategoryShortcutsTop = enabled) }
+
     /** Salva ou atualiza uma pasta SAF conectada (ex.: Termux / Emuladores). */
     fun addSafFolder(uri: String, label: String) {
         val cleanUri = uri.trim()
@@ -283,6 +309,10 @@ object SettingsRepository {
             ?.putInt(KEY_KEEP_FREE_MB, next.keepFreeMb)
             ?.putInt(KEY_TRASH_RETENTION_DAYS, next.trashRetentionDays)
             ?.putString(KEY_SAF_FOLDERS, encodeSafFolders(next.safFolders))
+            ?.putBoolean(KEY_IS_GRID_VIEW, next.isGridView)
+            ?.putBoolean(KEY_MULTI_TAB, next.multiTabEnabled)
+            ?.putBoolean(KEY_SHOW_STORAGE_CARD_TOP, next.showStorageCardTop)
+            ?.putBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, next.showCategoryShortcutsTop)
             ?.apply()
     }
 

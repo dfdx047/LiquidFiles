@@ -1,8 +1,11 @@
 package com.dfdx047.liquidfiles.ui.screens
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,21 +33,26 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Task
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,19 +62,28 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.documentfile.provider.DocumentFile
 import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.ExternalStorage
 import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbStatus
 import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
 import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
+import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.components.GlassButton
+import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.AdbConnectDialog
+import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
@@ -94,6 +111,56 @@ fun StorageModeSheet(
     val settings by SettingsRepository.settings.collectAsState()
     val directAdb by DirectAdbTcpProvider.state.collectAsState()
     var showAdbDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshStorage()
+        viewModel.refreshExternalVolumes()
+    }
+
+    val safVolumeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+            val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, rwFlags)
+            }.onFailure {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+            }
+            scope.launch {
+                val label = withContext(Dispatchers.IO) {
+                    runCatching { DocumentFile.fromTreeUri(context, uri)?.name }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                } ?: tr("Armazenamento Externo", "External Storage", "Almacenamiento externo")
+                SettingsRepository.addSafFolder(uri.toString(), label)
+                viewModel.refreshSafRoots()
+                viewModel.openSafFolder(uri.toString())
+                viewModel.hideSheet()
+            }
+        }
+    }
+
+    fun launchVolumeSafAccess(volume: com.dfdx047.liquidfiles.data.backend.ExternalVolume) {
+        val intent = runCatching { volume.storageVolume.createOpenDocumentTreeIntent() }.getOrNull()
+        if (intent != null) {
+            runCatching { safVolumeLauncher.launch(intent) }
+                .onFailure {
+                    viewModel.hideSheet()
+                    onPickSafFolder()
+                }
+        } else {
+            viewModel.hideSheet()
+            onPickSafFolder()
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = { viewModel.hideSheet() },
@@ -127,18 +194,125 @@ fun StorageModeSheet(
             // ---------------------------------------------------- armazenamentos
             SectionLabel(s("ARMAZENAMENTOS", "STORAGE", "ALMACENAMIENTO"))
 
-            StorageRow(
-                icon = Icons.Rounded.PhoneAndroid,
-                tint = MaterialTheme.colorScheme.primary,
-                title = s("Armazenamento Interno", "Internal Storage", "Almacenamiento interno"),
-                subtitle = "/storage/emulated/0",
-                onClick = {
-                    val existing = ui.tabs.firstOrNull { it.mode == BackendMode.LOCAL }
-                    if (existing != null) viewModel.switchTab(existing.id)
-                    else viewModel.addTab(BackendMode.LOCAL, null)
-                    viewModel.hideSheet()
-                },
-            )
+            // Resumo de espaço interno (movido do topo de FilesScreen)
+            LiquidGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clickable {
+                        val existing = ui.tabs.firstOrNull { it.mode == BackendMode.LOCAL }
+                        if (existing != null) viewModel.switchTab(existing.id)
+                        else viewModel.addTab(BackendMode.LOCAL, null)
+                        viewModel.hideSheet()
+                    },
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = s("Armazenamento Interno", "Internal Storage", "Almacenamiento interno"),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        val storage = ui.storage
+                        Text(
+                            text = if (storage != null) {
+                                s(
+                                    "${formatSize(storage.used)} de ${formatSize(storage.total)}",
+                                    "${formatSize(storage.used)} of ${formatSize(storage.total)}",
+                                    "${formatSize(storage.used)} de ${formatSize(storage.total)}",
+                                )
+                            } else {
+                                "…"
+                            },
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    GlassProgressBar(fraction = ui.storage?.fractionUsed ?: 0f)
+                    val storage = ui.storage
+                    if (storage != null) {
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = s(
+                                "${formatSize(storage.available)} livres · /storage/emulated/0",
+                                "${formatSize(storage.available)} free · /storage/emulated/0",
+                                "${formatSize(storage.available)} libres · /storage/emulated/0",
+                            ),
+                            color = TextSecondary.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+
+            // Volumes removíveis detectados (SD Card / USB OTG)
+            ui.externalVolumes.forEach { vol ->
+                val safLinked = ExternalStorage.findMatchingSafUri(vol.uuid) != null
+                val spaceText = if (vol.totalBytes > 0L) {
+                    s(
+                        "${formatSize(vol.availableBytes)} livres de ${formatSize(vol.totalBytes)}",
+                        "${formatSize(vol.availableBytes)} free of ${formatSize(vol.totalBytes)}",
+                        "${formatSize(vol.availableBytes)} libres de ${formatSize(vol.totalBytes)}",
+                    )
+                } else {
+                    vol.path ?: "SAF"
+                }
+                val subtitle = when {
+                    !vol.canReadDirect -> "$spaceText · SAF"
+                    !vol.canWriteDirect && !safLinked -> "$spaceText · " + s("somente leitura", "read-only", "solo lectura")
+                    !vol.canWriteDirect && safLinked -> "$spaceText · SAF"
+                    else -> spaceText
+                }
+                StorageRow(
+                    icon = if (vol.isUsbOtg) Icons.Rounded.Usb else Icons.Rounded.SdStorage,
+                    tint = Color(0xFF38BDF8),
+                    title = vol.label,
+                    subtitle = subtitle,
+                    onClick = {
+                        var launchedSaf = false
+                        viewModel.openExternalVolume(vol) { target ->
+                            launchedSaf = true
+                            launchVolumeSafAccess(target)
+                        }
+                        if (!launchedSaf) viewModel.hideSheet()
+                    },
+                    trailing = if (!vol.canWriteDirect && !safLinked) {
+                        {
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable { launchVolumeSafAccess(vol) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LockOpen,
+                                    contentDescription = s(
+                                        "Conceder escrita via SAF",
+                                        "Grant write via SAF",
+                                        "Conceder escritura vía SAF",
+                                    ),
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
 
             StorageRow(
                 icon = Icons.Rounded.Shield,

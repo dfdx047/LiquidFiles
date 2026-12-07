@@ -500,6 +500,36 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     onCheckedChange = { SettingsRepository.setTopBarCompact(it) },
                 )
 
+                SwitchRow(
+                    title = s(
+                        "Mostrar resumo de armazenamento no topo",
+                        "Show storage summary at top",
+                        "Mostrar resumen de almacenamiento arriba",
+                    ),
+                    subtitle = s(
+                        "Exibe o card com espaço usado/livre acima da lista (também acessível em Armazenamentos & Modos).",
+                        "Shows the used/free space card above the list (also available in Storage & Modes).",
+                        "Muestra la tarjeta con espacio usado/libre sobre la lista (también en Almacenamiento y Modos).",
+                    ),
+                    checked = settings.showStorageCardTop,
+                    onCheckedChange = { SettingsRepository.setShowStorageCardTop(it) },
+                )
+
+                SwitchRow(
+                    title = s(
+                        "Mostrar atalhos de categoria no topo",
+                        "Show category shortcuts at top",
+                        "Mostrar accesos de categoría arriba",
+                    ),
+                    subtitle = s(
+                        "Exibe chips rápidos de Interno, Downloads, Documentos, Imagens e Músicas.",
+                        "Shows quick chips for Internal, Downloads, Documents, Pictures, and Music.",
+                        "Muestra chips rápidos de Interno, Descargas, Documentos, Imágenes y Música.",
+                    ),
+                    checked = settings.showCategoryShortcutsTop,
+                    onCheckedChange = { SettingsRepository.setShowCategoryShortcutsTop(it) },
+                )
+
                 // ------------------------------------------------ Menu flutuante
                 SectionLabel(
                     s(
@@ -554,18 +584,16 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     ),
                 )
 
-                // Etapa 2: abrir com 2 abas é o padrão do navegador — o switch
-                // ficou informativo (desabilitado, sempre ligado).
                 SwitchRow(
-                    title = s("Abrir com 2 abas", "Start with 2 tabs", "Abrir con 2 pestañas"),
+                    title = s("Modo multi-abas (2 abas)", "Multi-tab mode (2 tabs)", "Modo multipestaña (2 pestañas)"),
                     subtitle = s(
-                        "Padrão do navegador: o app inicia com as abas Interno + Downloads.",
-                        "Browser default: the app opens with Internal + Downloads tabs.",
-                        "Predeterminado del navegador: la app inicia con las pestañas Interno + Descargas.",
+                        "Mantém a faixa de abas visível e inicia com 2 abas (Interno + Downloads) para deslizar entre pastas.",
+                        "Keeps the tab strip visible and opens with 2 tabs (Internal + Downloads) to swipe between folders.",
+                        "Mantiene la barra de pestañas visible e inicia con 2 pestañas (Interno + Descargas) para deslizar entre carpetas.",
                     ),
-                    checked = true,
-                    onCheckedChange = {},
-                    enabled = false,
+                    checked = settings.multiTabEnabled,
+                    onCheckedChange = { SettingsRepository.setMultiTabEnabled(it) },
+                    enabled = true,
                 )
 
                 SwitchRow(

@@ -10,6 +10,7 @@ import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafStore
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import java.io.File
 
 /**
  * Escolhe o backend adequado para um caminho/mode. A heurística [routeFor]
@@ -74,6 +75,13 @@ class BackendRouter(private val context: Context) {
             listOf("/data/", "/system/", "/vendor/", "/proc/", "/sys/").any { normalized.startsWith(it) }
         ) {
             return BackendMode.ROOT
+        }
+        if (normalized == "/mnt/media_rw" || normalized.startsWith("/mnt/media_rw/")) {
+            return if (!File(normalized).canRead() && RootShell.isRootActive()) {
+                BackendMode.ROOT
+            } else {
+                BackendMode.LOCAL
+            }
         }
         return BackendMode.LOCAL
     }
