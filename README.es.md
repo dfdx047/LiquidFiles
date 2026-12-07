@@ -1,113 +1,150 @@
+<h1 align="center">LiquidFiles</h1>
+
 <p align="center">
-  <a href="README.md"><img src="https://img.shields.io/badge/English_%F0%9F%87%BA%F0%9F%87%B8-555555?style=for-the-badge" alt="English" /></a>
-  <a href="README.pt-BR.md"><img src="https://img.shields.io/badge/Portugu%C3%AAs_%F0%9F%87%A7%F0%9F%87%B7-009C3B?style=for-the-badge" alt="Português (Brasil)" /></a>
+  Gestor de archivos de código abierto para Android construido con Jetpack Compose.<br>
+  Desarrollado por <b>dfdx047</b>.
 </p>
 
-<h1 align="center">💧 LiquidFiles</h1>
-
-<p align="center"><em>El gestor de archivos que fluye como vidrio.</em></p>
+<p align="center">
+  <a href="./README.md">English</a> · <a href="./README.pt-BR.md">Português (Brasil)</a> · <b>Español</b>
+</p>
 
 <p align="center">
-  <img src="https://img.shields.io/github/v/release/dfdx047/LiquidFiles?include_prereleases&style=for-the-badge&color=00F0FF" alt="Última versión" />
+  <a href="https://github.com/dfdx047/LiquidFiles/releases"><img src="https://img.shields.io/github/v/release/dfdx047/LiquidFiles?include_prereleases&style=for-the-badge&color=00F0FF" alt="Última versión" /></a>
   <img src="https://img.shields.io/github/downloads/dfdx047/LiquidFiles/total?style=for-the-badge&color=9D4EDD" alt="Total de descargas" />
   <img src="https://img.shields.io/github/license/dfdx047/LiquidFiles?style=for-the-badge&color=F59E0B" alt="Licencia" />
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 10+" />
   <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin 2.2" />
 </p>
 
-<p align="center">
-  <a href="https://discord.gg/nXSANX9V6k"><img src="https://img.shields.io/badge/Discord-7289DA?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
-  <a href="https://www.youtube.com/@DFDX47"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="YouTube" /></a>
-  <a href="https://ko-fi.com/dfdx047"><img src="https://img.shields.io/badge/Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi" /></a>
-  <a href="https://github.com/dfdx047"><img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub" /></a>
-</p>
+---
 
-**LiquidFiles** es un gestor de archivos de código abierto para Android construido con
-Jetpack Compose y un diseño glassmorphism de verdad: orbes ambientales animados, blur
-escarchado, profundidad dinámica — y tres temas visuales completos. Va mucho más allá
-de navegar: backends Root, Shizuku/ADB y SAF, extracción In-Place estilo HatchZip,
-archivos multi-formato con AES-256, instalador APK/XAPK integrado, gestor de apps y un
-editor de Markdown/código incorporado. **100% local — tus archivos nunca salen del
-dispositivo.**
+## Descripción general
 
-## 📸 Galería
+**LiquidFiles** es un gestor de archivos de código abierto para Android escrito en Kotlin con Jetpack Compose y Material 3. Combina una interfaz translúcida de tipo glassmorphism con backends privilegiados (Root, Shizuku/ADB y SAF), un motor de archivos multiformato con extracción In-Place estilo HatchZip, cola de tareas en segundo plano, inspector e instalador de paquetes APK/XAPK/APKS/APKM y visores integrados de imágenes y texto/código.
+
+Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios, sin rastreadores y sin cuentas.
+
+## Capturas de pantalla
 
 <p align="center">
-  <img width="220" src="docs/screenshots/01-liquid-glass.png" alt="Tema Liquid Glass" />
-  <img width="220" src="docs/screenshots/02-settings.png" alt="Configuración" />
-  <img width="220" src="docs/screenshots/03-synthwave.png" alt="Tema Synthwave" />
-  <img width="220" src="docs/screenshots/04-editor.png" alt="Editor integrado" />
+  <img width="215" src="docs/screenshots/01-liquid-glass.png" alt="Tema Liquid Glass" />
+  <img width="215" src="docs/screenshots/02-settings.png" alt="Pantalla de Configuración" />
+  <img width="215" src="docs/screenshots/03-synthwave.png" alt="Tema Synthwave" />
+  <img width="215" src="docs/screenshots/04-editor.png" alt="Editor integrado" />
 </p>
 
-## ✨ Características
+## Características
 
-- 🎨 **Tres temas visuales**: **Liquid Glass** (glassmorphism con orbes animados y
-  blur), **Sólido Material You** (colores dinámicos en Android 12+) y **Synthwave**
-  (neón magenta/cian).
-- 🔐 **Múltiples backends de acceso**: almacenamiento local, **Root**, **Shizuku/ADB**
-  y **SAF** (Storage Access Framework) — cambia por pestaña.
-- ⚡ **Extracción In-Place estilo HatchZip** para ZIP: soporte ZIP64, fsync +
-  truncate en tiempo real, comprobación de espacio libre y confirmación.
-- 📦 **Archivos multi-formato**: ZIP (con **AES-256** opcional), 7z, TAR, TAR.GZ,
-  TAR.BZ2, TAR.XZ — listar, extraer, probar CRC y comprimir en un solo archivo o
-  selección múltiple.
-- 📱 **Instalador de paquetes**: `.apk`, `.apks`, `.xapk`, `.apkm` — splits en sesión
-  única + OBB integrado, instalación silenciosa vía Root/Shizuku con respaldo nativo.
-- 🧩 **Gestor de apps**: apps instaladas con filtro/búsqueda, selección múltiple,
-  respaldo `.apk`/`.apks`, desinstalar, limpiar caché (Root/Shizuku) e info de la app.
-- 🪟 **Panel Doble** (lado a lado en horizontal/tablet, apilado en vertical) y
-  múltiples pestañas.
-- 📝 **Editor integrado** para TXT / XML / Markdown / JSON / código: vista previa
-  Markdown, búsqueda con navegación, nº de líneas, ajuste de línea y aviso para
-  archivos >5 MB.
-- 🌊 Animaciones fluidas: barra superior expandible, cambio de pestañas animado,
-  desvanecido de desplazamiento escarchado e intensidad de blur / transparencia del
-  vidrio configurables.
-- 🔒 **Privacidad primero**: sin anuncios, sin rastreadores, sin cuentas — todo se
-  ejecuta en el dispositivo.
+### Interfaz & Temas
+- **Tres temas visuales**: **Liquid Glass** (orbes ambientales animados, superficies escarchadas, intensidad de desenfoque y transparencia configurables), **Sólido** (colores dinámicos Material You en Android 12+ o paleta de 7 colores) y **Synthwave** (superficie oscura con acentos magenta/cian).
+- **Negro Puro (OLED)** conservando los brillos de vidrio.
+- **Diseño adaptativo**: barra superior colapsable al desplazar, desvanecido escarchado en bordes de lista, adaptación horizontal/tablet y 3 estilos de menú flotante (Cápsula Flotante, Barra Acoplada Inferior y Botón Circular Expandible).
 
-## 📥 Descarga
+### Multipestaña & Gestión de Archivos
+- **Navegador multipestaña deslizable** (`HorizontalPager`) con posición de desplazamiento independiente por pestaña; inicia con Almacenamiento Interno y Descargas listos.
+- **Panel Doble**: lado a lado en horizontal/tablet o apilado en vertical, con indicador de panel activo.
+- **Portapapeles Global & Transferencia Directa**: copia o mueve elementos entre pestañas y entre distintos backends (incluido Local y SAF), o envía directo a la otra pestaña con un toque.
+- **Selección continua por arrastre**: mantén pulsado y desliza por las filas con auto-desplazamiento en bordes, además de seleccionar todo, invertir selección y seleccionar rango.
+- **Metadatos en lista**: opciones para mostrar cantidad de elementos en carpetas, fecha de carpetas y fecha de creación de archivos.
 
-Descarga la release **v0.1-beta** (APK adjunto) en la
-[página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
+### Almacenamiento & Backends de Acceso
+- **Almacenamiento local**: acceso directo al sistema de archivos (`MANAGE_EXTERNAL_STORAGE` en Android 11+).
+- **SAF & Carpetas de Apps**: monta árboles de Storage Access Framework y conecta carpetas persistentes de otras apps (como Termux o emuladores) con navegación en pestaña y copia/movimiento entre backends.
+- **Shizuku / ADB**: acceso a `/Android/data` y `/Android/obb` mediante UserService AIDL sin root.
+- **Root**: shell root persistente (`su --mount-master` con respaldo), editor de permisos `chmod`/`chown`, resolución de enlaces simbólicos y remontaje R/W de particiones.
+
+### Cola de Tareas, Integridad & Papelera Inteligente
+- **Cola en segundo plano** (`FileOperationService`): servicio `dataSync` con notificación persistente, velocidad en tiempo real (B/s, KB/s, MB/s), pausa/reanudación, cancelación limpia (elimina archivos parciales) y gestor de tareas integrado.
+- **Resolución interactiva de conflictos**: comparación Origen vs. Destino (nombre, tamaño y fecha) con Reemplazar, Omitir, Mantener ambos y Fusionar (carpetas), más "Aplicar a todos los conflictos de esta tarea".
+- **Detalles & Integridad**: cálculo recursivo de tamaño/archivos/subcarpetas y cálculo de hash SHA-256 en streaming (bloques de 64 KB con progreso y copia al portapapeles).
+- **Papelera Inteligente** (`.LiquidTrash`): borrado reversible con índice JSON, restauración a la ruta original sin colisiones, borrado permanente y limpieza automática por retención configurable (1–365 días, 30 por defecto).
+
+### Motor de Archivos Comprimidos
+- **Navegación virtual en comprimidos**: abre archivos comprimidos como carpetas dentro de la pestaña activa.
+- **Múltiples formatos**: ZIP (incluido ZIP dividido `.z01` y cifrado **AES-256** con cifrado de nombres), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ y TAR.LZ4.
+- **Opciones de compresión**: niveles desde Store hasta Ultra, archivo separado por elemento y borrado opcional del origen al finalizar.
+- **Extracción In-Place (estilo HatchZip)** para ZIP/ZIP64: extracción en orden inverso de offsets con `fsync` y truncamiento progresivo para dispositivos con poco espacio.
+- **Planificador de espacio & reanudación**: validación de espacio libre con margen configurable (`keepFreeMb`), aviso del límite de 4 GB en FAT32, verificación previa de CRC y journal para reanudar extracciones interrumpidas.
+
+### Inspector de Paquetes, Instalador & Empaquetador XAPK
+- **Inspector de Paquetes**: toca `.apk`, `.xapk`, `.apks` o `.apkm` para inspeccionar icono, nombre de paquete, versión, `minSdk`/`targetSdk`, splits clasificados en `BASE`, `ABI`, `DPI`, `LANG` y `OTHER`, alertas de conflicto de ABI y archivos `.obb`.
+- **Instalador unificado**: instalación multi-split mediante `PackageInstaller.Session` con receptor de estado en tiempo real, copia de `.obb` de mejor esfuerzo y soporte de instalación silenciosa vía Root/Shizuku.
+- **Empaquetador XAPK**: genera paquetes `.xapk` v2 (`manifest.json` + `icon.png` + APKs/OBBs en STORE) a partir de archivos `.apk` y `.obb` desde el menú contextual o la barra de selección múltiple.
+
+### Visores Integrados de Multimedia y Texto/Código
+- **Miniaturas con Coil 3**: carga asíncrona de miniaturas recortadas en la lista para imágenes locales con respaldo automático de icono.
+- **Visor de imágenes a pantalla completa**: fondo negro puro, deslizamiento entre imágenes de la carpeta (`HorizontalPager`), pinch-to-zoom (1x–5x), pan, doble toque (1x / 2.5x), toque simple para ocultar/mostrar barras `liquidGlass` y compartir entre backends.
+- **Editor de Texto y Código**: editor monoespaciado para `.txt`, `.md`, `.xml`, `.json`, `.yaml`, `.yml`, `.toml`, `.csv`, `.ini`, `.cfg`, `.conf`, `.prop`, `.sh`, `.log`, `.kt`, `.java`, `.py`, `.html`, `.css`, `.js` sobre Local, SAF, Root y Shizuku; protección > 2 MB en modo Solo Lectura (primeros 512 KB), ajuste de línea, búsqueda con conteo de coincidencias, numeración de líneas, tamaño de fuente, vista previa Markdown, confirmación de cambios sin guardar y barra de estado UTF-8.
+
+### Gestor de Apps Instaladas
+- Explora apps de usuario y sistema con búsqueda/filtros, respaldo por lotes `.apk`/`.apks` en `LiquidFiles/Backups/`, desinstalación, limpieza de caché (Root/Shizuku) y acceso a información de la app.
+
+## Modos de Acceso
+
+| Capacidad | Local | SAF | Shizuku (ADB) | Root |
+|---|---|---|---|---|
+| Almacenamiento interno y operaciones | Sí | Sí (árboles montados) | Sí | Sí |
+| `/Android/data` y `/Android/obb` | Restringido (Android 11+) | Por carpeta (si se permite) | Sí | Sí |
+| Raíz del sistema `/` y particiones protegidas | No | No | Solo lectura donde se permita | Sí (con remontaje R/W) |
+| Edición de metadatos `chmod` / `chown` | No | No | Sí (alcance ADB) | Sí |
+| Limpiar caché e instalación silenciosa | No | No | Sí | Sí |
+
+## Descarga
+
+Descarga el APK firmado más reciente (**v0.2.0-beta**) desde la [página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
 Requiere **Android 10+** (API 29).
 
-## 🛠️ Compilar desde el código fuente
+## Compilar desde el código fuente
 
-Requisitos: **JDK 17** y el Android SDK (compileSdk 35). Gradle 8.14.x no admite
-Java 27, así que apunta siempre `JAVA_HOME` al JDK 17:
+Requisitos: **JDK 17** y Android SDK (`compileSdk 35`). Gradle 8.14.x no admite Java 27, por lo que debes apuntar `JAVA_HOME` a JDK 17:
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 ./gradlew --no-daemon assembleRelease
 ```
 
-El APK release se genera en `app/build/outputs/apk/release/` (minificado con R8 +
-reducción de recursos). Los bloqueos de memoria y el JDK 17 están en
-`gradle.properties` — consérvalos.
+El APK release se genera en `app/build/outputs/apk/release/` (minificado con R8 y reducción de recursos).
 
 ### Builds release firmados (opcional)
 
-Crea un `keystore.properties` en la raíz del proyecto (nunca lo hagas commit —
-está en `.gitignore`):
+Crea un archivo `keystore.properties` en la raíz del repositorio (ignorado por Git — nunca subas claves ni contraseñas):
 
 ```properties
 storeFile=/ruta/a/liquidfiles-release.jks
-storePassword=tu-clave-de-almacén
+storePassword=tu-clave-de-almacen
 keyAlias=liquidfiles
 keyPassword=tu-clave-de-llave
 ```
 
-Genera la keystore con `keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias liquidfiles`.
+Genera una keystore si es necesario:
 
-## 🌐 Comunidad
+```bash
+keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias liquidfiles
+```
 
-- 💬 [Discord](https://discord.gg/nXSANX9V6k) — comentarios y soporte
-- ▶️ [YouTube @DFDX47](https://www.youtube.com/@DFDX47) — videos y demos
-- ☕ [Ko-fi](https://ko-fi.com/dfdx047) — apoya el proyecto
-- 🐙 [GitHub @dfdx047](https://github.com/dfdx047) — más proyectos
+## Referencias & Créditos
 
-## 📄 Licencia
+### Referencias de Arquitectura y UX
+- **HatchZip** — inspiración para la extracción In-Place de ZIP en orden inverso de offsets (`fsync` + truncamiento progresivo).
+- **Solid Explorer** & **ZArchiver** — inspiración de flujo para panel doble, selección continua por arrastre y gestión de archivos comprimidos/paquetes.
 
-Distribuido bajo la [Licencia MIT](LICENSE). Notas de versión en
-[CHANGELOG.md](CHANGELOG.md).
+### Bibliotecas Open-Source
+- **Shizuku** (`dev.rikka.shizuku:api`, `dev.rikka.shizuku:provider`) por RikkaApps — servicio IPC privilegiado vía ADB/root.
+- **Zip4j** (`net.lingala.zip4j:zip4j`) por Srikanth Reddy Lingala — soporte ZIP/ZIP64 y cifrado AES-256.
+- **Apache Commons Compress** (`org.apache.commons:commons-compress`) — códecs y contenedores 7z, TAR, GZ, BZ2, XZ y LZ4.
+- **XZ for Java** (`org.tukaani:xz`) por Tukaani Project — compresión y descompresión LZMA2/XZ.
+- **LZ4-Java** (`org.lz4:lz4-java`) — soporte de formato LZ4.
+- **Coil 3** (`io.coil-kt.coil3:coil-compose`) — carga asíncrona de imágenes y miniaturas.
+- **Jetpack Compose**, **Material 3**, **AndroidX DocumentFile**, **AndroidX DataStore** y **Kotlin / kotlinx.serialization**.
+
+## Enlaces
+
+- GitHub: https://github.com/dfdx047
+- YouTube: https://www.youtube.com/@DFDX47
+- Discord: https://discord.gg/nXSANX9V6k
+- Ko-fi: https://ko-fi.com/dfdx047
+
+## Licencia
+
+Distribuido bajo la [Licencia MIT](LICENSE). Consulta [CHANGELOG.md](CHANGELOG.md) para ver las notas de versión.

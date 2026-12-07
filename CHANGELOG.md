@@ -1,12 +1,46 @@
 # Changelog
 
-Notas de versão do **LiquidFiles** / Release notes for **LiquidFiles** / Notas de la versión de **LiquidFiles**.
+Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas de la versión de **LiquidFiles**.
+
+---
+
+## v0.2.0-beta — 2026-12-07
+
+### English
+- **Smart Trash (`.LiquidTrash`)**: JSON-indexed soft delete, collision-safe restore to original path, permanent deletion, and automatic expiration cleanup (1–365 days).
+- **Multi-Tab & Global Clipboard**: `HorizontalPager` tabs preserving per-tab scroll state, internal + downloads startup tabs, cross-backend copy/move clipboard, and one-tap transfer to the other tab.
+- **Background Task Queue (`FileOperationService`)**: foreground `dataSync` queue with persistent notification, speed readout, pause/resume/cancel, interactive conflict dialog (Replace/Skip/Keep Both/Merge + apply to all), recursive folder stats, and streaming SHA-256 checksums.
+- **Advanced Archive Engine**: virtual in-tab archive browsing, `.tar.lz4` support, compression levels (Store–Ultra), AES-256 with filename encryption, space planner (safety margin + FAT32 4 GB warning), CRC pre-verification, resumable extraction journal, and HatchZip-style in-place ZIP/ZIP64 extraction.
+- **Package Inspector, Installer & XAPK Packer**: `.apk`/`.xapk`/`.apks`/`.apkm` inspector (`BASE`/`ABI`/`DPI`/`LANG`/`OTHER` splits, ABI conflict detection, OBBs), unified `PackageInstaller.Session` installer, and **XAPK Packer** generating XAPK v2 containers.
+- **App SAF Folders**: persistent `OpenDocumentTree` folder mounting for Termux/emulators with cross-backend copy/move support.
+- **Built-in Media & Text/Code Viewers**: Coil 3 local image thumbnails in lists, full-screen pinch-to-zoom image viewer with pager and share, and evolved monospace text/code editor with direct Local/SAF/Root/Shizuku IO, >2 MB read-only protection (512 KB preview), word wrap, live search, font sizing, and UTF-8 status bar.
+- **Fixes & Improvements**: continuous drag-to-select moved to list viewport (`LazyColumn`), `su --mount-master` + toybox stat fallback for Root, Pure Black (OLED) mode, and updated R8 release rules.
+
+### Português (Brasil)
+- **Lixeira Inteligente (`.LiquidTrash`)**: exclusão reversível com índice JSON, restauração ao caminho original sem colisões, exclusão permanente e limpeza automática por retenção (1–365 dias).
+- **Multi-Abas & Clipboard Global**: abas no `HorizontalPager` com rolagem preservada por aba, abertura com Interno + Downloads, copiar/mover entre backends e transferência direta para a outra aba.
+- **Fila de Tarefas (`FileOperationService`)**: serviço foreground `dataSync` com notificação, velocidade, pausar/retomar/cancelar, diálogo de conflito (Substituir/Pular/Manter ambos/Mesclar + aplicar a todos), estatísticas recursivas de pastas e SHA-256 em streaming.
+- **Motor Avançado de Compactados**: navegação virtual dentro de compactados, suporte a `.tar.lz4`, níveis Store–Ultra, AES-256 com encriptação de nomes, planejador de espaço (margem + aviso FAT32 4 GB), verificação CRC, journal retomável e extração In-Place estilo HatchZip.
+- **Inspetor de Pacotes, Instalador & Empacotador XAPK**: inspetor para `.apk`/`.xapk`/`.apks`/`.apkm` (splits `BASE`/`ABI`/`DPI`/`LANG`/`OTHER`, conflito de ABI, OBBs), instalador via `PackageInstaller.Session` e **XapkPacker** gerando contêineres XAPK v2.
+- **Pastas SAF de Apps**: conexão persistente via `OpenDocumentTree` para Termux/emuladores com cópia/movimento cross-backend.
+- **Visualizadores Embutidos**: miniaturas Coil 3 na lista, visualizador de imagens em tela cheia com pinch-to-zoom/pager/compartilhar e editor de texto/código com leitura/gravação via `BackendRouter`, proteção > 2 MB (somente leitura 512 KB), quebra de linha, busca, ajuste de fonte e barra UTF-8.
+- **Correções & Melhorias**: seleção contínua por arraste na `LazyColumn`, `su --mount-master` + fallback toybox no Root, modo Preto Puro (OLED) e regras R8 atualizadas para release.
+
+### Español
+- **Papelera Inteligente (`.LiquidTrash`)**: borrado reversible con índice JSON, restauración sin colisiones, borrado permanente y limpieza automática por retención (1–365 días).
+- **Multipestaña & Portapapeles Global**: pestañas en `HorizontalPager` con desplazamiento independiente, inicio con Interno + Descargas, copia/movimiento entre backends y transferencia directa a la otra pestaña.
+- **Cola de Tareas (`FileOperationService`)**: servicio `dataSync` en primer plano con notificación, velocidad, pausa/reanudación/cancelación, diálogo de conflictos (Reemplazar/Omitir/Mantener ambos/Fusionar + aplicar a todos), estadísticas recursivas y SHA-256 en streaming.
+- **Motor Avanzado de Comprimidos**: navegación virtual dentro de comprimidos, soporte `.tar.lz4`, niveles Store–Ultra, AES-256 con cifrado de nombres, planificador de espacio (margen + aviso FAT32 4 GB), verificación CRC, journal reanudable y extracción In-Place estilo HatchZip.
+- **Inspector de Paquetes, Instalador & Empaquetador XAPK**: inspector para `.apk`/`.xapk`/`.apks`/`.apkm` (splits `BASE`/`ABI`/`DPI`/`LANG`/`OTHER`, conflicto ABI, OBBs), instalador mediante `PackageInstaller.Session` y **XapkPacker** para generar contenedores XAPK v2.
+- **Carpetas SAF de Apps**: conexión persistente mediante `OpenDocumentTree` para Termux/emuladores con copia/movimiento entre backends.
+- **Visores Integrados**: miniaturas Coil 3 en listas, visor de imágenes a pantalla completa con pinch-to-zoom/pager/compartir y editor de texto/código con lectura/escritura vía `BackendRouter`, protección > 2 MB (solo lectura 512 KB), ajuste de línea, búsqueda, tamaño de fuente y barra UTF-8.
+- **Correcciones y Mejoras**: selección continua por arrastre en `LazyColumn`, `su --mount-master` + respaldo toybox en Root, modo Negro Puro (OLED) y reglas R8 actualizadas.
 
 ---
 
 ## v0.1-beta — 2026-12-06
 
-### 🇧🇷 Português (Brasil)
+### Português (Brasil)
 
 Primeira beta pública do LiquidFiles — o gerenciador de arquivos em "vidro líquido" para Android.
 
@@ -14,14 +48,14 @@ Primeira beta pública do LiquidFiles — o gerenciador de arquivos em "vidro l�
 - **Backends de acesso**: armazenamento local, Root, Shizuku/ADB e SAF, com selo de privilégio ativo e abas independentes.
 - **Compactação/extração multi-formato**: ZIP (AES-256 opcional), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ — listar, extrair, testar CRC e compactar (níveis de compressão + senha).
 - **Extração In-Place estilo HatchZip** (ZIP/ZIP64): fsync + truncate em tempo real, checagem de espaço e confirmação.
-- **Instalador de pacotes**: APK, APKS, XAPK, APKKM (splits + OBB) com instalação silenciosa via Root/Shizuku e fallback nativo.
-- **Gerenciador de apps**: filtros/busca, seleção múltipla, backup .apk/.apks, desinstalar, limpar cache e info.
+- **Instalador de pacotes**: APK, APKS, XAPK, APKM (splits + OBB) com instalação silenciosa via Root/Shizuku e fallback nativo.
+- **Gerenciador de apps**: filtros/busca, seleção múltipla, backup `.apk`/`.apks`, desinstalar, limpar cache e info.
 - **Painel Duplo** e múltiplas abas; fila de tarefas em segundo plano com notificação e painel de progresso (MB/s, cancelar).
 - **Editor embutido** (TXT/XML/Markdown/JSON/código): preview Markdown, busca, nº de linhas, quebra e aviso >5 MB; criação de arquivos novos com pré-visualização.
 - **UI/UX**: barra superior expansível, troca de abas animada, esmaecimento fosco de rolagem, modo horizontal adaptativo e sliders de blur/transparência do vidro.
 - **Build Release otimizado**: R8 minify + shrink de recursos (APK ~4,4 MB), assinado com keystore local fora do git.
 
-### 🇺🇸 English
+### English
 
 First public beta of LiquidFiles — the "liquid glass" file manager for Android.
 
@@ -30,13 +64,13 @@ First public beta of LiquidFiles — the "liquid glass" file manager for Android
 - **Multi-format compression/extraction**: ZIP (optional AES-256), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ — list, extract, CRC test and compress (levels + password).
 - **HatchZip-style In-Place extraction** (ZIP/ZIP64): real-time fsync + truncate, free-space check and confirmation.
 - **Package installer**: APK, APKS, XAPK, APKM (splits + OBB) with silent install via Root/Shizuku and native fallback.
-- **App manager**: filters/search, multi-select, .apk/.apks backup, uninstall, clear cache and app info.
+- **App manager**: filters/search, multi-select, `.apk`/`.apks` backup, uninstall, clear cache and app info.
 - **Dual Panel** and multiple tabs; background task queue with notification and progress pill (MB/s, cancel).
 - **Built-in editor** (TXT/XML/Markdown/JSON/code): Markdown preview, search, line numbers, word wrap and >5 MB warning; new-file creation with preview.
 - **UI/UX**: expanding top bar, animated tab switching, frosted scroll-edge fade, adaptive landscape mode and glass blur/transparency sliders.
 - **Optimized Release build**: R8 minify + resource shrinking (~4.4 MB APK), signed with a local keystore kept out of git.
 
-### 🇪🇸 Español
+### Español
 
 Primera beta pública de LiquidFiles — el gestor de archivos de "vidrio líquido" para Android.
 
@@ -45,7 +79,7 @@ Primera beta pública de LiquidFiles — el gestor de archivos de "vidrio líqui
 - **Compresión/extracción multi-formato**: ZIP (AES-256 opcional), 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ — listar, extraer, probar CRC y comprimir (niveles + contraseña).
 - **Extracción In-Place estilo HatchZip** (ZIP/ZIP64): fsync + truncate en tiempo real, comprobación de espacio y confirmación.
 - **Instalador de paquetes**: APK, APKS, XAPK, APKM (splits + OBB) con instalación silenciosa vía Root/Shizuku y respaldo nativo.
-- **Gestor de apps**: filtros/búsqueda, selección múltiple, respaldo .apk/.apks, desinstalar, limpiar caché e info.
+- **Gestor de apps**: filtros/búsqueda, selección múltiple, respaldo `.apk`/`.apks`, desinstalar, limpiar caché e info.
 - **Panel Doble** y múltiples pestañas; cola de tareas en segundo plano con notificación y píldora de progreso (MB/s, cancelar).
 - **Editor integrado** (TXT/XML/Markdown/JSON/código): vista previa Markdown, búsqueda, nº de líneas, ajuste y aviso >5 MB; creación de archivos nuevos con previsualización.
 - **UI/UX**: barra superior expandible, cambio de pestañas animado, desvanecido escarchado de desplazamiento, modo horizontal adaptativo y sliders de blur/transparencia del vidrio.

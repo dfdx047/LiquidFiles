@@ -23,8 +23,8 @@ android {
         applicationId = "com.dfdx047.liquidfiles"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1-beta"
+        versionCode = 3
+        versionName = "0.2.0-beta"
     }
 
     signingConfigs {

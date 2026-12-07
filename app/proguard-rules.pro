@@ -46,3 +46,24 @@
 # Mensagens de stack trace legíveis em crash (release)
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# ---------- kotlinx.serialization (SavedSafFolder, TrashItem, ArchiveJournal) ----------
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.dfdx047.liquidfiles.**$$serializer { *; }
+-keepclassmembers class com.dfdx047.liquidfiles.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.dfdx047.liquidfiles.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# ---------- LZ4-Java & Coil 3 ----------
+-dontwarn net.jpountz.**
+-dontwarn coil3.**

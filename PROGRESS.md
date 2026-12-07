@@ -1,5 +1,11 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-07 — RELEASE v0.2.0-beta: Docs minimalistas + créditos + APK assinado no GitHub
+
+- `app/build.gradle.kts`: `versionCode 3` / `versionName 0.2.0-beta`; `proguard-rules.pro` atualizado com keeps para `kotlinx.serialization`, `lz4-java` e `coil3`.
+- Docs reescritas em padrão sério e minimalista sem emojis (`README.md`, `README.pt-BR.md`, `README.es.md`, `CHANGELOG.md`) com seções completas, referências (HatchZip, Solid Explorer, ZArchiver) e créditos de bibliotecas, mantendo as 4 capturas em `docs/screenshots/`.
+- Build Release JDK 17 (`assembleRelease --no-daemon`) → **BUILD SUCCESSFUL**; APK assinado salvo em `APK/versao-jogavel/LiquidFiles-v0.2.0-beta-release.apk`, enviado ao GitHub (`master` + Release `v0.2.0-beta`).
+
 ## 2026-12-07 — ETAPA 6 CONCLUÍDA: Miniaturas Coil 3, Visualizador de Imagens e Editor de Texto/Código
 
 - **6A — Miniaturas e Visualizador de Imagens**: `MediaThumbnail.kt` (`AsyncImage` Coil 3 128 px com `crossfade` e fallback para ícone de imagem); `ImageViewerScreen.kt` (overlay preto puro, `HorizontalPager`, pinch-to-zoom 1x–5x com pan sem conflitar com o pager, duplo toque 1x/2.5x, toque simples para ocultar/exibir barras `liquidGlass` superior/inferior e compartilhamento via `FileOpener.shareIntentFor`).
