@@ -88,6 +88,8 @@ data class BrowserTabState(
     val archiveContextPath: String? = null,
     /** Etapa 4: subpasta virtual atual dentro do arquivo aberto ("" = raiz interna). */
     val archiveInternalDir: String = "",
+    /** Contagem assíncrona de itens por pasta (`path -> count`, `-1` = indisponível, ausente = carregando). */
+    val folderCounts: Map<String, Int> = emptyMap(),
 ) {
     val currentPath: String get() = pathStack.lastOrNull() ?: ""
 
@@ -152,6 +154,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     private var startupEnsured = false
     private val loadJobs = mutableMapOf<Int, Job>()
     private val loadVersions = mutableMapOf<Int, Long>()
+    private val countJobs = mutableMapOf<Int, Job>()
+    private val folderCountCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     init {
         ShizukuManager.init(app)
@@ -226,8 +230,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     } else if (uiState.tabs.size > 1) {
                         val keepTab = activeTab ?: uiState.tabs.first()
                         val removed = uiState.tabs.filter { it.id != keepTab.id }
-                        removed.forEach { t ->
+                            removed.forEach { t ->
                             loadJobs.remove(t.id)?.cancel()
+                            countJobs.remove(t.id)?.cancel()
                             loadVersions.remove(t.id)
                             archivePasswords.remove(t.id)
                             synchronized(openArchiveCopies) {
@@ -435,6 +440,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val version = (loadVersions[tabId] ?: 0L) + 1L
         loadVersions[tabId] = version
         loadJobs[tabId]?.cancel()
+        countJobs[tabId]?.cancel()
         updateTab(tabId) { it.copy(isLoading = true) }
         loadJobs[tabId] = viewModelScope.launch {
             val raw = withContext(Dispatchers.IO) {
@@ -458,7 +464,88 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             if (ascending) cmp else -cmp
                         }
                 )
-            updateTab(tabId) { it.copy(items = filtered, isLoading = false) }
+            val initialCounts = buildMap {
+                filtered.forEach { entry ->
+                    if (entry.isDirectory) {
+                        val key = folderCacheKey(tab.mode, tab.safRootId, showHidden, entry.path)
+                        folderCountCache[key]?.let { put(entry.path, it) }
+                    }
+                }
+            }
+            updateTab(tabId) { it.copy(items = filtered, folderCounts = initialCounts, isLoading = false) }
+            launchFolderCounts(tabId, tab.mode, tab.safRootId, showHidden, filtered, version)
+        }
+    }
+
+    private fun folderCacheKey(
+        mode: BackendMode,
+        safRootId: String?,
+        showHidden: Boolean,
+        folderPath: String,
+    ): String = "${mode.name}|${safRootId.orEmpty()}|$showHidden|$folderPath"
+
+    private fun invalidateFolderCountCache(tab: BrowserTabState? = null) {
+        if (tab == null) {
+            folderCountCache.clear()
+            return
+        }
+        val prefix = "${tab.mode.name}|${tab.safRootId.orEmpty()}|"
+        val parent = tab.currentPath.trimEnd('/')
+        folderCountCache.keys.removeIf { key ->
+            key.startsWith(prefix) && (parent.isEmpty() || key.contains("|$parent"))
+        }
+    }
+
+    private fun launchFolderCounts(
+        tabId: Int,
+        mode: BackendMode,
+        safRootId: String?,
+        showHidden: Boolean,
+        entries: List<BackendEntry>,
+        version: Long,
+    ) {
+        val pendingDirs = entries.filter { entry ->
+            entry.isDirectory &&
+                entry.itemCount == null &&
+                !folderCountCache.containsKey(folderCacheKey(mode, safRootId, showHidden, entry.path))
+        }
+        if (pendingDirs.isEmpty()) return
+
+        countJobs[tabId]?.cancel()
+        countJobs[tabId] = viewModelScope.launch {
+            if (mode == BackendMode.SMB || mode == BackendMode.FTP) {
+                val unavailable = pendingDirs.associate { it.path to -1 }
+                unavailable.forEach { (p, c) ->
+                    folderCountCache[folderCacheKey(mode, safRootId, showHidden, p)] = c
+                }
+                if (loadVersions[tabId] == version) {
+                    updateTab(tabId) { t -> t.copy(folderCounts = t.folderCounts + unavailable) }
+                }
+                return@launch
+            }
+            val batch = mutableMapOf<String, Int>()
+            withContext(Dispatchers.IO) {
+                val backend = router.backendFor(mode, safRootId) ?: return@withContext
+                try {
+                    for ((idx, dir) in pendingDirs.withIndex()) {
+                        if (loadVersions[tabId] != version) break
+                        val count = runCatching { backend.countChildren(dir.path, showHidden) }.getOrNull() ?: -1
+                        folderCountCache[folderCacheKey(mode, safRootId, showHidden, dir.path)] = count
+                        batch[dir.path] = count
+                        if (batch.size >= 4 || idx == pendingDirs.lastIndex) {
+                            val snapshot = batch.toMap()
+                            batch.clear()
+                            withContext(Dispatchers.Main) {
+                                if (loadVersions[tabId] == version) {
+                                    updateTab(tabId) { t -> t.copy(folderCounts = t.folderCounts + snapshot) }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    backend.close()
+                }
+            }
         }
     }
 
@@ -722,6 +809,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     tr("Não foi possível criar a pasta", "Could not create folder", "No se pudo crear la carpeta")
                 },
             )
+            invalidateFolderCountCache(tab)
             loadDirectory(tab.id)
             refreshStorage()
         }
@@ -762,6 +850,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     tr("Não foi possível criar o arquivo", "Could not create file", "No se pudo crear el archivo")
                 },
             )
+            invalidateFolderCountCache(tab)
             loadDirectory(tab.id)
             refreshStorage()
             if (ok && openInEditor) {
@@ -810,6 +899,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     tr("Não foi possível renomear", "Could not rename", "No se pudo renombrar")
                 },
             )
+            invalidateFolderCountCache(tab)
             loadDirectory(tab.id)
         }
     }
@@ -884,6 +974,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 },
             )
+            invalidateFolderCountCache(tab)
             loadDirectory(tabId)
             refreshStorage()
         }
@@ -1303,6 +1394,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Recarrega todas as abas + o armazenamento (ex.: após restaurar da Lixeira). */
     fun reloadAllTabs() {
+        invalidateFolderCountCache(null)
         uiState.tabs.forEach { loadDirectory(it.id) }
         refreshStorage()
         refreshExternalVolumes()
@@ -1581,9 +1673,16 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                                     if (ascending) cmp else -cmp
                                 }
                         )
+                    val virtualCounts = items
+                        .filter { it.isDirectory }
+                        .associate { dir ->
+                            val count = virtualChildren(infos, dir.path)
+                                .count { showHidden || !it.name.startsWith(".") }
+                            dir.path to count
+                        }
                     updateTab(tabId) { t ->
                         if (t.archiveContextPath != archivePath) t
-                        else t.copy(items = items, isLoading = false)
+                        else t.copy(items = items, folderCounts = virtualCounts, isLoading = false)
                     }
                 }
                 .onFailure { err ->

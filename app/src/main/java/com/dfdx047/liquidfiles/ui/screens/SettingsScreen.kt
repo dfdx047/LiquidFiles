@@ -379,7 +379,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                     ) + fadeOut(tween(180)),
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionLabel("LIQUID GLASS")
 
                         LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
@@ -1069,7 +1069,7 @@ private fun SectionLabel(text: String) {
         style = MaterialTheme.typography.labelSmall,
         color = TextSecondary,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 8.dp, bottom = 0.dp),
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
     )
 }
 

@@ -124,10 +124,13 @@ fun Modifier.frostedItemEdge(
             val item = layout.visibleItemsInfo.firstOrNull { it.index == itemIndex }
                 ?: return@derivedStateOf 1f
             val size = item.size.toFloat().coerceAtLeast(1f)
+            val atTop = scrollState.firstVisibleItemIndex == 0 && scrollState.firstVisibleItemScrollOffset == 0
+            val atBottom = !scrollState.canScrollForward
             // Distância da borda inferior do item até o fim da zona superior
-            val topFactor = (item.offset + item.size).toFloat() / topPx
-            // Distância da borda superior do item até o fim da zona inferior
-            val bottomFactor = (layout.viewportEndOffset - item.offset) / bottomPx
+            val topFactor = if (atTop) 1f else (item.offset + item.size).toFloat() / topPx
+            // Distância da borda superior do item até o fim da zona inferior (usa altura real do viewport)
+            val bottomEdge = layout.viewportSize.height.toFloat()
+            val bottomFactor = if (atBottom) 1f else (bottomEdge - item.offset) / bottomPx
             min(topFactor, bottomFactor).coerceIn(0f, 1f)
         }
     }

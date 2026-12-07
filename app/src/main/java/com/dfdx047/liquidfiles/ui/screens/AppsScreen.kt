@@ -118,6 +118,7 @@ import com.dfdx047.liquidfiles.data.isEditableTextName
 import com.dfdx047.liquidfiles.data.kindOfName
 import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.settings.ViewModeContext
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
@@ -167,7 +168,13 @@ fun AppsScreen(
 
     val compact = settings.topBarCompact
     val detailLevel = settings.detailLevel
-    val isGrid = settings.isGridView
+    val viewModeContext = when (ui.category) {
+        LibraryCategory.APPS -> ViewModeContext.LIBRARY_APPS
+        LibraryCategory.IMAGES -> ViewModeContext.LIBRARY_IMAGES
+        LibraryCategory.VIDEOS -> ViewModeContext.LIBRARY_VIDEOS
+        LibraryCategory.DOCUMENTS -> ViewModeContext.LIBRARY_DOCS
+    }
+    val isGrid = settings.isGridFor(viewModeContext)
 
     var contextItem by remember { mutableStateOf<LibraryItem?>(null) }
     var detailsTarget by remember { mutableStateOf<BackendEntry?>(null) }
@@ -313,7 +320,7 @@ fun AppsScreen(
                 } else {
                     s("Modo Grade", "Grid View", "Vista de cuadrícula")
                 },
-                onClick = { SettingsRepository.setGridView(!isGrid) },
+                onClick = { SettingsRepository.toggleViewMode(viewModeContext) },
                 tint = if (isGrid) palette.accent else TextPrimary,
             )
             if (!hasSelection) {

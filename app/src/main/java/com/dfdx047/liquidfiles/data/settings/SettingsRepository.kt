@@ -52,6 +52,18 @@ enum class DetailLevel(val rotulo: String) {
     FULL("Completo"),
 }
 
+/** Modo de exibição da listagem (Lista vs Grade). */
+enum class ViewMode { LIST, GRID }
+
+/** Contextos independentes para salvar o modo Lista/Grade por tela/aba. */
+enum class ViewModeContext(val prefKey: String) {
+    STORAGE("view_mode_STORAGE"),
+    LIBRARY_APPS("view_mode_LIBRARY_APPS"),
+    LIBRARY_IMAGES("view_mode_LIBRARY_IMAGES"),
+    LIBRARY_VIDEOS("view_mode_LIBRARY_VIDEOS"),
+    LIBRARY_DOCS("view_mode_LIBRARY_DOCS"),
+}
+
 /** Pasta de outro app conectada via SAF (ex.: Termux, emuladores). */
 @Serializable
 data class SavedSafFolder(
@@ -95,8 +107,9 @@ data class AppSettings(
     /** Pastas SAF conectadas pelo usuário (ex.: Termux, emuladores). */
     val safFolders: List<SavedSafFolder> = emptyList(),
     // ------------------------------------------------------------ Topo enxuto, Grade & Multi-abas
-    /** Exibição em grade (Grid View) na listagem de arquivos. */
-    val isGridView: Boolean = false,
+    /** Modo de exibição independente por tela/aba (STORAGE, LIBRARY_APPS, etc.). */
+    val viewModes: Map<ViewModeContext, ViewMode> =
+        ViewModeContext.entries.associateWith { ViewMode.LIST },
     /** Modo multi-abas (inicia com 2 abas e exibe faixa de abas). */
     val multiTabEnabled: Boolean = false,
     /** Mostrar card resumo de armazenamento interno no topo. */
@@ -112,7 +125,10 @@ data class AppSettings(
     val ignoredUpdateVersion: String? = null,
     /** Timestamp da última verificação automática de atualização. */
     val lastUpdateCheckAt: Long = 0L,
-)
+) {
+    fun viewModeFor(context: ViewModeContext): ViewMode = viewModes[context] ?: ViewMode.LIST
+    fun isGridFor(context: ViewModeContext): Boolean = viewModeFor(context) == ViewMode.GRID
+}
 
 /**
  * Repositório reativo de preferências (SharedPreferences + StateFlow).
@@ -193,7 +209,15 @@ object SettingsRepository {
             keepFreeMb = p.getInt(KEY_KEEP_FREE_MB, 512).coerceIn(64, 8192),
             trashRetentionDays = p.getInt(KEY_TRASH_RETENTION_DAYS, 30).coerceIn(1, 365),
             safFolders = decodeSafFolders(p.getString(KEY_SAF_FOLDERS, null)),
-            isGridView = p.getBoolean(KEY_IS_GRID_VIEW, false),
+            viewModes = ViewModeContext.entries.associateWith { ctx ->
+                val raw = p.getString(ctx.prefKey, null)
+                when {
+                    raw != null -> enumOr(ViewMode.LIST) { ViewMode.valueOf(raw) }
+                    ctx == ViewModeContext.STORAGE && p.contains(KEY_IS_GRID_VIEW) ->
+                        if (p.getBoolean(KEY_IS_GRID_VIEW, false)) ViewMode.GRID else ViewMode.LIST
+                    else -> ViewMode.LIST
+                }
+            },
             multiTabEnabled = p.getBoolean(KEY_MULTI_TAB, false),
             showStorageCardTop = p.getBoolean(KEY_SHOW_STORAGE_CARD_TOP, false),
             showCategoryShortcutsTop = p.getBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, false),
@@ -270,7 +294,13 @@ object SettingsRepository {
     fun setTrashRetentionDays(days: Int) =
         update { copy(trashRetentionDays = days.coerceIn(1, 365)) }
 
-    fun setGridView(enabled: Boolean) = update { copy(isGridView = enabled) }
+    fun setViewMode(context: ViewModeContext, mode: ViewMode) =
+        update { copy(viewModes = viewModes + (context to mode)) }
+
+    fun toggleViewMode(context: ViewModeContext) = update {
+        val next = if (viewModeFor(context) == ViewMode.GRID) ViewMode.LIST else ViewMode.GRID
+        copy(viewModes = viewModes + (context to next))
+    }
 
     fun setMultiTabEnabled(enabled: Boolean) = update { copy(multiTabEnabled = enabled) }
 
@@ -328,33 +358,36 @@ object SettingsRepository {
     private fun update(transform: AppSettings.() -> AppSettings) {
         val next = _settings.value.transform()
         _settings.value = next
-        prefs?.edit()
-            ?.putString(KEY_THEME, next.themeMode.name)
-            ?.putBoolean(KEY_MATERIAL_YOU, next.materialYou)
-            ?.putString(KEY_ACCENT, next.accent.name)
-            ?.putString(KEY_STARTUP_FOLDER, next.startupFolder.name)
-            ?.putBoolean(KEY_SHOW_HIDDEN, next.showHiddenByDefault)
-            ?.putString(KEY_LAST_PATH, next.lastOpenedPath)
-            ?.putFloat(KEY_BOTTOM_BAR_OPACITY, next.bottomBarOpacity)
-            ?.putBoolean(KEY_TOPBAR_COMPACT, next.topBarCompact)
-            ?.putBoolean(KEY_DUAL_PANEL, next.dualPanelEnabled)
-            ?.putString(KEY_FAB_STYLE, next.fabStyle.name)
-            ?.putBoolean(KEY_FAB_HIDE_ON_SCROLL, next.fabHideOnScroll)
-            ?.putFloat(KEY_LIQUID_BLUR, next.liquidBlurIntensity)
-            ?.putFloat(KEY_LIQUID_TRANSPARENCY, next.liquidTransparency)
-            ?.putBoolean(KEY_PURE_BLACK, next.pureBlack)
-            ?.putInt(KEY_KEEP_FREE_MB, next.keepFreeMb)
-            ?.putInt(KEY_TRASH_RETENTION_DAYS, next.trashRetentionDays)
-            ?.putString(KEY_SAF_FOLDERS, encodeSafFolders(next.safFolders))
-            ?.putBoolean(KEY_IS_GRID_VIEW, next.isGridView)
-            ?.putBoolean(KEY_MULTI_TAB, next.multiTabEnabled)
-            ?.putBoolean(KEY_SHOW_STORAGE_CARD_TOP, next.showStorageCardTop)
-            ?.putBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, next.showCategoryShortcutsTop)
-            ?.putString(KEY_DETAIL_LEVEL, next.detailLevel.name)
-            ?.putBoolean(KEY_AUTO_CHECK_UPDATES, next.autoCheckUpdates)
-            ?.putString(KEY_IGNORED_UPDATE_VERSION, next.ignoredUpdateVersion)
-            ?.putLong(KEY_LAST_UPDATE_CHECK_AT, next.lastUpdateCheckAt)
-            ?.apply()
+        val editor = prefs?.edit() ?: return
+        editor
+            .putString(KEY_THEME, next.themeMode.name)
+            .putBoolean(KEY_MATERIAL_YOU, next.materialYou)
+            .putString(KEY_ACCENT, next.accent.name)
+            .putString(KEY_STARTUP_FOLDER, next.startupFolder.name)
+            .putBoolean(KEY_SHOW_HIDDEN, next.showHiddenByDefault)
+            .putString(KEY_LAST_PATH, next.lastOpenedPath)
+            .putFloat(KEY_BOTTOM_BAR_OPACITY, next.bottomBarOpacity)
+            .putBoolean(KEY_TOPBAR_COMPACT, next.topBarCompact)
+            .putBoolean(KEY_DUAL_PANEL, next.dualPanelEnabled)
+            .putString(KEY_FAB_STYLE, next.fabStyle.name)
+            .putBoolean(KEY_FAB_HIDE_ON_SCROLL, next.fabHideOnScroll)
+            .putFloat(KEY_LIQUID_BLUR, next.liquidBlurIntensity)
+            .putFloat(KEY_LIQUID_TRANSPARENCY, next.liquidTransparency)
+            .putBoolean(KEY_PURE_BLACK, next.pureBlack)
+            .putInt(KEY_KEEP_FREE_MB, next.keepFreeMb)
+            .putInt(KEY_TRASH_RETENTION_DAYS, next.trashRetentionDays)
+            .putString(KEY_SAF_FOLDERS, encodeSafFolders(next.safFolders))
+            .putBoolean(KEY_MULTI_TAB, next.multiTabEnabled)
+            .putBoolean(KEY_SHOW_STORAGE_CARD_TOP, next.showStorageCardTop)
+            .putBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, next.showCategoryShortcutsTop)
+            .putString(KEY_DETAIL_LEVEL, next.detailLevel.name)
+            .putBoolean(KEY_AUTO_CHECK_UPDATES, next.autoCheckUpdates)
+            .putString(KEY_IGNORED_UPDATE_VERSION, next.ignoredUpdateVersion)
+            .putLong(KEY_LAST_UPDATE_CHECK_AT, next.lastUpdateCheckAt)
+        ViewModeContext.entries.forEach { ctx ->
+            editor.putString(ctx.prefKey, next.viewModeFor(ctx).name)
+        }
+        editor.apply()
     }
 
     private fun decodeSafFolders(raw: String?): List<SavedSafFolder> {

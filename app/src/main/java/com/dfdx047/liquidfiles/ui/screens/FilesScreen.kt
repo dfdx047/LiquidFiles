@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -168,6 +169,7 @@ import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SavedSafFolder
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.settings.ViewModeContext
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.GlobalClipboardState
@@ -204,7 +206,7 @@ import com.dfdx047.liquidfiles.ui.dialogs.PackageInspectorSheet
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
 import com.dfdx047.liquidfiles.ui.i18n.AppLang
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
-import com.dfdx047.liquidfiles.ui.i18n.localizedShortLabel
+import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
@@ -428,13 +430,14 @@ fun FilesScreen(
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 ) + fadeOut(tween(180)),
             ) {
+                val isStorageGrid = settings.isGridFor(ViewModeContext.STORAGE)
                 TopBar(
                     tab = tab,
                     safRootName = safRootName,
                     externalVolumes = ui.externalVolumes,
                     compact = compact || settings.topBarCompact,
                     searchExpanded = searchExpanded || (tab?.query?.isNotEmpty() == true),
-                    isGridView = settings.isGridView,
+                    isGridView = isStorageGrid,
                     detailLevel = settings.detailLevel,
                     onBack = { viewModel.goBack() },
                     onJump = { viewModel.jumpTo(it) },
@@ -446,7 +449,7 @@ fun FilesScreen(
                             searchExpanded = true
                         }
                     },
-                    onToggleGrid = { SettingsRepository.setGridView(!settings.isGridView) },
+                    onToggleGrid = { SettingsRepository.toggleViewMode(ViewModeContext.STORAGE) },
                     onSetDetailLevel = { SettingsRepository.setDetailLevel(it) },
                     onSetSortBy = { viewModel.setSortBy(it) },
                     onToggleDirection = { viewModel.toggleAscending() },
@@ -569,10 +572,11 @@ fun FilesScreen(
                         FileList(
                             items = panelItems,
                             selection = panelTab.selectedPaths,
+                            folderCounts = panelTab.folderCounts,
                             query = panelTab.query,
                             currentPath = "${panelTab.currentPath}|${panelTab.archiveContextPath.orEmpty()}|${panelTab.archiveInternalDir}",
                             loading = panelTab.isLoading,
-                            isGridView = settings.isGridView,
+                            isGridView = settings.isGridFor(ViewModeContext.STORAGE),
                             compactMode = settings.topBarCompact,
                             detailLevel = settings.detailLevel,
                             tabError = panelTab.error,
@@ -646,10 +650,11 @@ fun FilesScreen(
                         FileList(
                             items = pageItems,
                             selection = pageTab.selectedPaths,
+                            folderCounts = pageTab.folderCounts,
                             query = pageTab.query,
                             currentPath = "${pageTab.currentPath}|${pageTab.archiveContextPath.orEmpty()}|${pageTab.archiveInternalDir}",
                             loading = pageTab.isLoading,
-                            isGridView = settings.isGridView,
+                            isGridView = settings.isGridFor(ViewModeContext.STORAGE),
                             compactMode = settings.topBarCompact,
                             detailLevel = settings.detailLevel,
                             tabError = pageTab.error,
@@ -1294,22 +1299,53 @@ private fun TopBar(
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 4.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 4.dp),
                         )
                         val lang = LocalAppLang.current
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            DetailLevel.entries.forEach { level ->
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    GlassChip(
-                                        text = level.localizedShortLabel(lang),
-                                        selected = detailLevel == level,
-                                        onClick = { onSetDetailLevel(level) },
-                                    )
+                        DetailLevel.entries.forEach { level ->
+                            val isSelected = detailLevel == level
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetDetailLevel(level) }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = level.localizedLabel(lang),
+                                    color = if (isSelected) palette.accent else TextPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .background(
+                                            if (isSelected) palette.accent else Color.White.copy(alpha = 0.08f),
+                                            CircleShape,
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) palette.accent else Color.White.copy(alpha = 0.22f),
+                                            CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1399,6 +1435,7 @@ private fun LiquidPopupMenuItem(
             color = TextPrimary,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -2045,6 +2082,7 @@ private fun ShortcutRow(
 private fun FileList(
     items: List<BackendEntry>,
     selection: Set<String>,
+    folderCounts: Map<String, Int> = emptyMap(),
     query: String,
     currentPath: String = "",
     loading: Boolean,
@@ -2125,7 +2163,7 @@ private fun FileList(
         }
 
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val bottomListPadding = 196.dp + navBottom
+        val bottomListPadding = 148.dp + navBottom
 
         if (isGridView) {
             val gridState = rememberLazyGridState()
@@ -2164,6 +2202,7 @@ private fun FileList(
                     FileGridItem(
                         entry = entry,
                         selected = entry.path in selection,
+                        folderCounts = folderCounts,
                         compactMode = compactMode,
                         detailLevel = detailLevel,
                         iconLoader = iconLoader,
@@ -2171,6 +2210,11 @@ private fun FileList(
                         onTap = { onItemClick(entry) },
                         onLongPress = { onItemLongClick(entry) },
                     )
+                }
+                if (items.isNotEmpty()) {
+                    item(key = "__bottom_spacer__", span = { GridItemSpan(maxLineSpan) }) {
+                        Spacer(Modifier.height(48.dp))
+                    }
                 }
             }
         } else {
@@ -2323,6 +2367,7 @@ private fun FileList(
                         index = index,
                         listState = listState,
                         selected = entry.path in selection,
+                        folderCounts = folderCounts,
                         compactMode = compactMode,
                         detailLevel = detailLevel,
                         iconLoader = iconLoader,
@@ -2330,6 +2375,11 @@ private fun FileList(
                         onTap = { onItemClick(entry) },
                         onLongPress = { onItemLongClick(entry) },
                     )
+                }
+                if (items.isNotEmpty()) {
+                    item(key = "__bottom_spacer__") {
+                        Spacer(Modifier.height(48.dp))
+                    }
                 }
             }
         }
@@ -2340,6 +2390,7 @@ private fun FileList(
 private fun FileGridItem(
     entry: BackendEntry,
     selected: Boolean,
+    folderCounts: Map<String, Int>,
     compactMode: Boolean,
     detailLevel: DetailLevel,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
@@ -2484,13 +2535,13 @@ private fun FileGridItem(
             } else null
             val metaText = when {
                 detailLevel == DetailLevel.FULL -> buildList {
-                    if (entry.isDirectory) add(tr("Pasta", "Folder", "Carpeta", lang))
+                    if (entry.isDirectory) add(formatFolderSubtitle(entry, folderCounts, lang))
                     else if (entry.size >= 0) add(formatSize(entry.size))
                     if (entry.lastModified > 0L) add(formatDate(entry.lastModified))
                     if (extTag != null) add(extTag)
                     entry.modeString?.takeIf { it.isNotBlank() }?.let { add(it) }
                 }.joinToString(" · ")
-                entry.isDirectory -> tr("Pasta", "Folder", "Carpeta", lang)
+                entry.isDirectory -> formatFolderSubtitle(entry, folderCounts, lang)
                 entry.size >= 0 -> formatSize(entry.size)
                 else -> ""
             }
@@ -2514,6 +2565,7 @@ private fun FileRow(
     index: Int,
     listState: androidx.compose.foundation.lazy.LazyListState,
     selected: Boolean,
+    folderCounts: Map<String, Int>,
     compactMode: Boolean,
     detailLevel: DetailLevel,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
@@ -2631,7 +2683,7 @@ private fun FileRow(
                     entry.isSymlink && entry.symlinkTarget != null -> "→ ${entry.symlinkTarget}"
                     detailLevel == DetailLevel.FULL -> buildList {
                         if (entry.isDirectory) {
-                            add(tr("Pasta", "Folder", "Carpeta", lang))
+                            add(formatFolderSubtitle(entry, folderCounts, lang))
                         } else {
                             if (entry.size >= 0) add(formatSize(entry.size))
                             val ext = entry.name.substringAfterLast('.', "").uppercase(java.util.Locale.ROOT)
@@ -2640,7 +2692,7 @@ private fun FileRow(
                         if (entry.lastModified > 0L) add(formatDate(entry.lastModified))
                         entry.modeString?.takeIf { it.isNotBlank() }?.let { add(it) }
                     }.joinToString(" · ")
-                    entry.isDirectory -> tr("Pasta", "Folder", "Carpeta", lang)
+                    entry.isDirectory -> formatFolderSubtitle(entry, folderCounts, lang)
                     entry.size >= 0 -> "${formatSize(entry.size)} · ${formatDate(entry.lastModified)}"
                     else -> tr("Arquivo", "File", "Archivo", lang)
                 }
@@ -2805,4 +2857,19 @@ private fun shortParentPath(path: String, lang: AppLang): String {
     val parent = path.substringBeforeLast('/', "").trim()
     if (parent.isBlank() || parent == "/") return ""
     return parent.replace("/storage/emulated/0", tr("Interno", "Internal", "Interno", lang))
+}
+
+private fun formatFolderSubtitle(
+    entry: BackendEntry,
+    folderCounts: Map<String, Int>,
+    lang: AppLang,
+): String {
+    val count = entry.itemCount ?: folderCounts[entry.path]
+    return when {
+        count == null -> "..."
+        count == 0 -> tr("Pasta vazia", "Empty folder", "Carpeta vacía", lang)
+        count == 1 -> tr("1 item", "1 item", "1 elemento", lang)
+        count > 1 -> tr("$count itens", "$count items", "$count elementos", lang)
+        else -> tr("Pasta", "Folder", "Carpeta", lang)
+    }
 }
