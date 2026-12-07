@@ -574,29 +574,20 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- seleção
 
-    fun toggleSelection(path: String) {
-        val tab = activeTab ?: return
-        updateTab(tab.id) {
+    fun toggleSelection(path: String, tabId: Int? = null) {
+        val targetId = tabId ?: activeTab?.id ?: return
+        updateTab(targetId) {
             it.copy(selectedPaths = if (path in it.selectedPaths) it.selectedPaths - path else it.selectedPaths + path)
         }
+    }
+
+    fun setSelection(tabId: Int, paths: Set<String>) {
+        updateTab(tabId) { it.copy(selectedPaths = paths) }
     }
 
     fun clearSelection() {
         val tab = activeTab ?: return
         if (tab.selectionActive) updateTab(tab.id) { it.copy(selectedPaths = emptySet()) }
-    }
-
-    /** v0.1.1: seleção contínua por arraste — garante que [path] fique selecionado. */
-    fun beginDragSelection(path: String) {
-        val tab = activeTab ?: return
-        if (path !in tab.selectedPaths) updateTab(tab.id) { it.copy(selectedPaths = it.selectedPaths + path) }
-    }
-
-    /** v0.1.1: soma ao conjunto selecionado os caminhos da faixa arrastada. */
-    fun extendDragSelection(paths: List<String>) {
-        if (paths.isEmpty()) return
-        val tab = activeTab ?: return
-        updateTab(tab.id) { it.copy(selectedPaths = it.selectedPaths + paths) }
     }
 
     // ---------------------------------------------------------------- transferência (cross-aba/backend)

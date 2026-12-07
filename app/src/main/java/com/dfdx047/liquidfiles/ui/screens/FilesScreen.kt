@@ -116,6 +116,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -130,10 +131,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -250,6 +254,7 @@ fun FilesScreen(
     var compressSingleEntry by remember { mutableStateOf<BackendEntry?>(null) }
     var archivePasswordTarget by remember { mutableStateOf<String?>(null) }
     var archivePasswordDraft by remember { mutableStateOf("") }
+    var isDragSelecting by remember { mutableStateOf(false) }
 
     // Revogação de permissão detectada ao voltar do sistema
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -364,19 +369,23 @@ fun FilesScreen(
     }
 
     fun handleItemClick(targetTab: BrowserTabState, entry: BackendEntry) {
-        if (targetTab.id != ui.activeTabId) viewModel.switchTab(targetTab.id)
+        val liveTab = viewModel.uiState.tabs.firstOrNull { it.id == targetTab.id } ?: targetTab
+        if (liveTab.id != ui.activeTabId) viewModel.switchTab(liveTab.id)
+        if (liveTab.selectionActive) {
+            viewModel.toggleSelection(entry.path, liveTab.id)
+            return
+        }
         when {
-            targetTab.selectionActive -> viewModel.toggleSelection(entry.path)
-            targetTab.archiveContextPath == null && !entry.isDirectory && isPackageName(entry.name) ->
+            liveTab.archiveContextPath == null && !entry.isDirectory && isPackageName(entry.name) ->
                 viewModel.inspectPackage(entry)
-            targetTab.archiveContextPath == null && !entry.isDirectory && isViewableImageName(entry.name) -> {
-                val images = targetTab.items.filter { !it.isDirectory && isViewableImageName(it.name) }
+            liveTab.archiveContextPath == null && !entry.isDirectory && isViewableImageName(entry.name) -> {
+                val images = liveTab.items.filter { !it.isDirectory && isViewableImageName(it.name) }
                 val idx = images.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
                 onOpenImageViewer(images, idx)
             }
             !entry.isDirectory && ArchiveFormat.fromFileName(entry.name) != null ->
                 viewModel.openArchive(entry.path)
-            targetTab.archiveContextPath == null && !entry.isDirectory && isEditableTextName(entry.name) ->
+            liveTab.archiveContextPath == null && !entry.isDirectory && isEditableTextName(entry.name) ->
                 onOpenTextEditor(entry)
             else -> viewModel.openEntry(entry)
         }
@@ -592,19 +601,16 @@ fun FilesScreen(
                                 viewModel.switchTab(panelId)
                                 contextMenuEntry = it
                             },
-                            onItemClick = { entry -> handleItemClick(panelTab, entry) },
-                            onItemLongClick = { entry ->
+                            onItemBodyClick = { entry -> handleItemClick(panelTab, entry) },
+                            onItemCornerSelect = { entry ->
                                 viewModel.switchTab(panelId)
-                                viewModel.toggleSelection(entry.path)
+                                viewModel.toggleSelection(entry.path, panelId)
                             },
-                            onDragBegin = { entry ->
+                            onSetSelection = { next ->
                                 viewModel.switchTab(panelId)
-                                viewModel.beginDragSelection(entry.path)
+                                viewModel.setSelection(panelId, next)
                             },
-                            onDragExtend = { paths ->
-                                viewModel.switchTab(panelId)
-                                viewModel.extendDragSelection(paths)
-                            },
+                            onDragSelectingChanged = { isDragSelecting = it },
                         )
                     }
                 }
@@ -634,6 +640,7 @@ fun FilesScreen(
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
+                    userScrollEnabled = !isDragSelecting,
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
                     val pageTab = ui.tabs.getOrNull(page)
@@ -677,19 +684,16 @@ fun FilesScreen(
                                 viewModel.switchTab(pageId)
                                 contextMenuEntry = it
                             },
-                            onItemClick = { entry -> handleItemClick(pageTab, entry) },
-                            onItemLongClick = { entry ->
+                            onItemBodyClick = { entry -> handleItemClick(pageTab, entry) },
+                            onItemCornerSelect = { entry ->
                                 viewModel.switchTab(pageId)
-                                viewModel.toggleSelection(entry.path)
+                                viewModel.toggleSelection(entry.path, pageId)
                             },
-                            onDragBegin = { entry ->
+                            onSetSelection = { next ->
                                 viewModel.switchTab(pageId)
-                                viewModel.beginDragSelection(entry.path)
+                                viewModel.setSelection(pageId, next)
                             },
-                            onDragExtend = { paths ->
-                                viewModel.switchTab(pageId)
-                                viewModel.extendDragSelection(paths)
-                            },
+                            onDragSelectingChanged = { isDragSelecting = it },
                         )
                     }
                 }
@@ -2094,10 +2098,10 @@ private fun FileList(
     scrollTracker: AutoHideTracker,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onItemMoreClick: (BackendEntry) -> Unit,
-    onItemClick: (BackendEntry) -> Unit,
-    onItemLongClick: (BackendEntry) -> Unit,
-    onDragBegin: (BackendEntry) -> Unit = {},
-    onDragExtend: (List<String>) -> Unit = {},
+    onItemBodyClick: (BackendEntry) -> Unit,
+    onItemCornerSelect: (BackendEntry) -> Unit,
+    onSetSelection: (Set<String>) -> Unit = {},
+    onDragSelectingChanged: (Boolean) -> Unit = {},
     /** Etapa 2: índice do primeiro item visível a restaurar (scroll por aba). */
     restoreIndex: Int = 0,
     /** Etapa 2: offset em pixels do item [restoreIndex] a restaurar. */
@@ -2164,6 +2168,32 @@ private fun FileList(
 
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomListPadding = 148.dp + navBottom
+        val selectionActive = selection.isNotEmpty()
+        val dragScope = rememberCoroutineScope()
+        val dragDensity = LocalDensity.current
+        val haptics = LocalHapticFeedback.current
+        val currentItems by rememberUpdatedState(items)
+        val currentSelection by rememberUpdatedState(selection)
+        val latestOnSetSelection by rememberUpdatedState(onSetSelection)
+        val latestOnDragChanged by rememberUpdatedState(onDragSelectingChanged)
+
+        fun applyRangeSelection(
+            anchorIndex: Int,
+            targetIndex: Int,
+            baseSelection: Set<String>,
+            selectMode: Boolean,
+        ) {
+            val list = currentItems
+            if (list.isEmpty()) return
+            val lo = minOf(anchorIndex, targetIndex).coerceIn(0, list.lastIndex)
+            val hi = maxOf(anchorIndex, targetIndex).coerceIn(0, list.lastIndex)
+            val rangePaths = HashSet<String>(hi - lo + 1)
+            for (i in lo..hi) {
+                rangePaths.add(list[i].path)
+            }
+            val next = if (selectMode) baseSelection + rangePaths else baseSelection - rangePaths
+            latestOnSetSelection(next)
+        }
 
         if (isGridView) {
             val gridState = rememberLazyGridState()
@@ -2182,11 +2212,122 @@ private fun FileList(
                     .collect { (i, o) -> onScrollPosition?.invoke(i, o) }
             }
 
+            var gridHeightPx by remember { mutableStateOf(0) }
+            var dragging by remember { mutableStateOf(false) }
+            var autoScrollJob by remember { mutableStateOf<Job?>(null) }
+            val startPadPx = with(dragDensity) { (if (compactMode) 8.dp else 12.dp).toPx() }
+            val edgePx = with(dragDensity) { 96.dp.toPx() }
+
+            fun stopAutoScroll() {
+                autoScrollJob?.cancel()
+                autoScrollJob = null
+            }
+
+            DisposableEffect(Unit) {
+                onDispose {
+                    stopAutoScroll()
+                    latestOnDragChanged(false)
+                }
+            }
+
+            fun hitTestGridIndex(x: Float, y: Float): Int? {
+                val maxIdx = currentItems.lastIndex
+                if (maxIdx < 0) return null
+                val adjX = x - startPadPx
+                val adjY = y - gridState.layoutInfo.beforeContentPadding
+                val visible = gridState.layoutInfo.visibleItemsInfo.filter { it.index in 0..maxIdx }
+                visible.firstOrNull { item ->
+                    adjX >= item.offset.x && adjX < item.offset.x + item.size.width &&
+                        adjY >= item.offset.y && adjY < item.offset.y + item.size.height
+                }?.let { return it.index }
+                // Fallback suave em gaps entre cards na mesma faixa Y
+                val gapTol = with(dragDensity) { 14.dp.toPx() }
+                return visible.minByOrNull { item ->
+                    val dx = when {
+                        adjX < item.offset.x -> item.offset.x - adjX
+                        adjX > item.offset.x + item.size.width -> adjX - (item.offset.x + item.size.width)
+                        else -> 0f
+                    }
+                    val dy = when {
+                        adjY < item.offset.y -> item.offset.y - adjY
+                        adjY > item.offset.y + item.size.height -> adjY - (item.offset.y + item.size.height)
+                        else -> 0f
+                    }
+                    dx * dx + dy * dy
+                }?.takeIf { item ->
+                    adjX >= item.offset.x - gapTol && adjX <= item.offset.x + item.size.width + gapTol &&
+                        adjY >= item.offset.y - gapTol && adjY <= item.offset.y + item.size.height + gapTol
+                }?.index
+            }
+
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = if (compactMode) 88.dp else 104.dp),
                 state = gridState,
+                userScrollEnabled = !dragging,
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { gridHeightPx = it.height }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                            val anchorIdx = hitTestGridIndex(lp.position.x, lp.position.y) ?: return@awaitEachGesture
+                            val anchorEntry = currentItems.getOrNull(anchorIdx) ?: return@awaitEachGesture
+
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val baseSelection = currentSelection
+                            val selectMode = anchorEntry.path !in baseSelection
+                            var currentIdx = anchorIdx
+                            var lastPointerPos = lp.position
+                            dragging = true
+                            latestOnDragChanged(true)
+                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
+
+                            fun startGridAutoScroll(direction: Int) {
+                                if (autoScrollJob?.isActive == true) return
+                                autoScrollJob = dragScope.launch {
+                                    while (dragging) {
+                                        gridState.scroll(MutatePriority.UserInput) { scrollBy(direction * 24f) }
+                                        hitTestGridIndex(lastPointerPos.x, lastPointerPos.y)?.let { idx ->
+                                            if (idx != currentIdx) {
+                                                currentIdx = idx
+                                                applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                            }
+                                        }
+                                        delay(16)
+                                    }
+                                }
+                            }
+
+                            try {
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                                    ch.consume()
+                                    if (!ch.pressed || ev.type == PointerEventType.Release) break
+                                    lastPointerPos = ch.position
+                                    hitTestGridIndex(ch.position.x, ch.position.y)?.let { idx ->
+                                        if (idx != currentIdx) {
+                                            currentIdx = idx
+                                            applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                        }
+                                    }
+                                    val h = gridHeightPx
+                                    if (h > 0) {
+                                        when {
+                                            ch.position.y < edgePx -> startGridAutoScroll(-1)
+                                            ch.position.y > h - edgePx -> startGridAutoScroll(1)
+                                            else -> stopAutoScroll()
+                                        }
+                                    }
+                                }
+                            } finally {
+                                dragging = false
+                                stopAutoScroll()
+                                latestOnDragChanged(false)
+                            }
+                        }
+                    }
                     .nestedScroll(scrollTracker)
                     .frostedScrollEdge(gridState),
                 contentPadding = PaddingValues(
@@ -2202,13 +2343,14 @@ private fun FileList(
                     FileGridItem(
                         entry = entry,
                         selected = entry.path in selection,
+                        selectionActive = selectionActive,
                         folderCounts = folderCounts,
                         compactMode = compactMode,
                         detailLevel = detailLevel,
                         iconLoader = iconLoader,
                         onMoreClick = { onItemMoreClick(entry) },
-                        onTap = { onItemClick(entry) },
-                        onLongPress = { onItemLongClick(entry) },
+                        onBodyTap = { onItemBodyClick(entry) },
+                        onCornerSelect = { onItemCornerSelect(entry) },
                     )
                 }
                 if (items.isNotEmpty()) {
@@ -2240,116 +2382,110 @@ private fun FileList(
                     .collect { (i, o) -> onScrollPosition?.invoke(i, o) }
             }
 
-            // ------------------------------------------------- seleção contínua por arraste
-            // v0.1.1: segurar + deslizar (estilo Solid Explorer) seleciona todos os
-            // itens percorridos, com auto-rolagem perto das bordas da lista
-            val dragScope = rememberCoroutineScope()
-            val dragDensity = LocalDensity.current
-            val currentItems by rememberUpdatedState(items)
-            val currentSelection by rememberUpdatedState(selection)
             var listHeightPx by remember { mutableStateOf(0) }
             var dragging by remember { mutableStateOf(false) }
-            var lastIndex by remember { mutableStateOf(-1) }
             var autoScrollJob by remember { mutableStateOf<Job?>(null) }
+            val edgePx = with(dragDensity) { 96.dp.toPx() }
 
             fun stopAutoScroll() {
                 autoScrollJob?.cancel()
                 autoScrollJob = null
             }
 
-            /** Seleciona a faixa entre o último índice tocado e o item em [y]. */
-            fun selectAtViewportY(y: Float) {
-                val current = listState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { y >= it.offset && y < it.offset + it.size }?.index ?: return
-                if (current == lastIndex) return
-                val lo = minOf(lastIndex, current)
-                val hi = maxOf(lastIndex, current)
-                val paths = buildList {
-                    for (i in lo..hi) currentItems.getOrNull(i)?.let { add(it.path) }
+            DisposableEffect(Unit) {
+                onDispose {
+                    stopAutoScroll()
+                    latestOnDragChanged(false)
                 }
-                onDragExtend(paths)
-                lastIndex = current
             }
 
-            /** Rolagem automática suave quando o dedo chega perto das bordas. */
-            fun startAutoScroll(direction: Int) {
-                if (autoScrollJob?.isActive == true) return
-                val edgePx = with(dragDensity) { 96.dp.toPx() }
-                autoScrollJob = dragScope.launch {
-                    while (dragging) {
-                        // rolagem suave em pixels via ScrollScope (API pública)
-                        listState.scroll(MutatePriority.UserInput) { scrollBy(direction * 26f) }
-                        // dedo parado na borda: a seleção continua avançando
-                        selectAtViewportY(
-                            if (direction < 0) edgePx * 0.6f
-                            else listHeightPx - edgePx * 0.6f
-                        )
-                        delay(16)
+            fun hitTestListIndex(y: Float): Int? {
+                val maxIdx = currentItems.lastIndex
+                if (maxIdx < 0) return null
+                val adjY = y - listState.layoutInfo.beforeContentPadding
+                val visible = listState.layoutInfo.visibleItemsInfo.filter { it.index in 0..maxIdx }
+                visible.firstOrNull { adjY >= it.offset && adjY < it.offset + it.size }?.let { return it.index }
+                val gapTol = with(dragDensity) { 8.dp.toPx() }
+                return visible.minByOrNull { item ->
+                    when {
+                        adjY < item.offset -> item.offset - adjY
+                        adjY > item.offset + item.size -> adjY - (item.offset + item.size)
+                        else -> 0f
                     }
-                }
-            }
-
-            fun onDragStart(index: Int, entry: BackendEntry) {
-                dragging = true
-                lastIndex = index
-                onDragBegin(entry)
-            }
-
-            fun onDragEnd() {
-                dragging = false
-                lastIndex = -1
-                stopAutoScroll()
+                }?.takeIf { item ->
+                    adjY >= item.offset - gapTol && adjY <= item.offset + item.size + gapTol
+                }?.index
             }
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    // v0.1.1.2: seleção por arraste em nível da LISTA — a posição do
-                    // ponteiro aqui é o espaço do viewport da lista (mesmo espaço de
-                    // visibleItemsInfo.offset), eliminando o mapeamento Y→índice por
-                    // linha (que produzia coordenadas locais inconsistentes) e o
-                    // pointerInput duplicado por row
+                    .onSizeChanged { listHeightPx = it.height }
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                            val startIdx = listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull {
-                                    lp.position.y >= it.offset && lp.position.y < it.offset + it.size
-                                }?.index ?: return@awaitEachGesture
-                            val startEntry = currentItems.getOrNull(startIdx) ?: return@awaitEachGesture
-                            if (startEntry.path in currentSelection) {
-                                onItemLongClick(startEntry)
-                                return@awaitEachGesture
+                            val anchorIdx = hitTestListIndex(lp.position.y) ?: return@awaitEachGesture
+                            val anchorEntry = currentItems.getOrNull(anchorIdx) ?: return@awaitEachGesture
+
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val baseSelection = currentSelection
+                            val selectMode = anchorEntry.path !in baseSelection
+                            var currentIdx = anchorIdx
+                            var lastPointerY = lp.position.y
+                            dragging = true
+                            latestOnDragChanged(true)
+                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
+
+                            fun startListAutoScroll(direction: Int) {
+                                if (autoScrollJob?.isActive == true) return
+                                autoScrollJob = dragScope.launch {
+                                    while (dragging) {
+                                        listState.scroll(MutatePriority.UserInput) { scrollBy(direction * 24f) }
+                                        hitTestListIndex(lastPointerY)?.let { idx ->
+                                            if (idx != currentIdx) {
+                                                currentIdx = idx
+                                                applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                            }
+                                        }
+                                        delay(16)
+                                    }
+                                }
                             }
-                            onDragStart(startIdx, startEntry)
+
                             try {
                                 while (true) {
-                                    val ev = awaitPointerEvent()
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
                                     val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
-                                    if (!ch.pressed || ev.type == PointerEventType.Release) break
                                     ch.consume()
-                                    selectAtViewportY(ch.position.y)
+                                    if (!ch.pressed || ev.type == PointerEventType.Release) break
+                                    lastPointerY = ch.position.y
+                                    hitTestListIndex(ch.position.y)?.let { idx ->
+                                        if (idx != currentIdx) {
+                                            currentIdx = idx
+                                            applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                        }
+                                    }
                                     val h = listHeightPx
-                                    val edgePx = with(dragDensity) { 96.dp.toPx() }
                                     if (h > 0) {
                                         when {
-                                            ch.position.y < edgePx -> startAutoScroll(-1)
-                                            ch.position.y > h - edgePx -> startAutoScroll(1)
+                                            ch.position.y < edgePx -> startListAutoScroll(-1)
+                                            ch.position.y > h - edgePx -> startListAutoScroll(1)
                                             else -> stopAutoScroll()
                                         }
                                     }
                                 }
                             } finally {
-                                onDragEnd()
+                                dragging = false
+                                stopAutoScroll()
+                                latestOnDragChanged(false)
                             }
                         }
                     }
                     // Esconde/mostra a barra superior conforme a direção da rolagem
                     .nestedScroll(scrollTracker)
                     // Esmaecimento em vidro fosco nas bordas (tema ativo)
-                    .frostedScrollEdge(listState)
-                    .onSizeChanged { listHeightPx = it.height },
+                    .frostedScrollEdge(listState),
                 contentPadding = PaddingValues(
                     start = if (compactMode) 10.dp else 14.dp,
                     end = if (compactMode) 10.dp else 14.dp,
@@ -2358,7 +2494,6 @@ private fun FileList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(if (compactMode) 1.dp else 2.dp),
                 state = listState,
-                // v0.1.1.2: rolagem manual desligada durante o arraste de seleção
                 userScrollEnabled = !dragging,
             ) {
                 itemsIndexed(items, key = { _, entry -> entry.path }) { index, entry ->
@@ -2367,13 +2502,14 @@ private fun FileList(
                         index = index,
                         listState = listState,
                         selected = entry.path in selection,
+                        selectionActive = selectionActive,
                         folderCounts = folderCounts,
                         compactMode = compactMode,
                         detailLevel = detailLevel,
                         iconLoader = iconLoader,
                         onMoreClick = { onItemMoreClick(entry) },
-                        onTap = { onItemClick(entry) },
-                        onLongPress = { onItemLongClick(entry) },
+                        onBodyTap = { onItemBodyClick(entry) },
+                        onCornerSelect = { onItemCornerSelect(entry) },
                     )
                 }
                 if (items.isNotEmpty()) {
@@ -2390,16 +2526,19 @@ private fun FileList(
 private fun FileGridItem(
     entry: BackendEntry,
     selected: Boolean,
+    selectionActive: Boolean,
     folderCounts: Map<String, Int>,
     compactMode: Boolean,
     detailLevel: DetailLevel,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onMoreClick: () -> Unit,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
+    onBodyTap: () -> Unit,
+    onCornerSelect: () -> Unit,
 ) {
     val iconColor = kindColor(entry.kind)
     val cardRadius = if (compactMode) 16.dp else 20.dp
+    val latestBodyTap by rememberUpdatedState(onBodyTap)
+    val latestCornerSelect by rememberUpdatedState(onCornerSelect)
     val apkIcon by androidx.compose.runtime.produceState<android.graphics.drawable.Drawable?>(
         initialValue = null,
         entry.path,
@@ -2413,19 +2552,19 @@ private fun FileGridItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (selected) {
-                    Modifier
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(cardRadius))
-                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(cardRadius))
-                } else {
-                    Modifier.liquidGlass(RoundedCornerShape(cardRadius))
-                },
+            .liquidGlass(RoundedCornerShape(cardRadius))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                RoundedCornerShape(cardRadius),
+            )
+            .border(
+                width = if (selected) 1.5.dp else 0.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else Color.Transparent,
+                shape = RoundedCornerShape(cardRadius),
             )
             .pointerInput(entry.path) {
                 detectTapGestures(
-                    onTap = { onTap() },
-                    onLongPress = { onLongPress() },
+                    onTap = { latestBodyTap() },
                 )
             }
             .padding(if (compactMode) 5.dp else 8.dp),
@@ -2472,20 +2611,44 @@ private fun FileGridItem(
                 }
             }
 
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(5.dp)
-                        .size(20.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(13.dp),
+            // Canto superior esquerdo com hitbox confortável (44dp): seleciona direto sem abrir
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .size(44.dp)
+                    .pointerInput(entry.path) {
+                        detectTapGestures(
+                            onTap = { latestCornerSelect() },
+                        )
+                    }
+                    .padding(5.dp),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                when {
+                    selected -> Box(
+                        modifier = Modifier
+                            .size(21.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    selectionActive -> Box(
+                        modifier = Modifier
+                            .size(21.dp)
+                            .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                    )
+                    else -> Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .background(Color.Black.copy(alpha = 0.16f), CircleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
                     )
                 }
             }
@@ -2565,17 +2728,20 @@ private fun FileRow(
     index: Int,
     listState: androidx.compose.foundation.lazy.LazyListState,
     selected: Boolean,
+    selectionActive: Boolean,
     folderCounts: Map<String, Int>,
     compactMode: Boolean,
     detailLevel: DetailLevel,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onMoreClick: () -> Unit,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
+    onBodyTap: () -> Unit,
+    onCornerSelect: () -> Unit,
 ) {
     val iconColor = kindColor(entry.kind)
     val thumbSize = if (compactMode) 30.dp else 42.dp
     val iconBoxSize = if (compactMode) 30.dp else 40.dp
+    val latestBodyTap by rememberUpdatedState(onBodyTap)
+    val latestCornerSelect by rememberUpdatedState(onCornerSelect)
     // Fase 2: ícone real de APK/XAPK carregado de forma assíncrona (com cache)
     val apkIcon by androidx.compose.runtime.produceState<android.graphics.drawable.Drawable?>(
         initialValue = null,
@@ -2590,13 +2756,7 @@ private fun FileRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // Itens mergulham suavemente no vidro fosco ao entrar/sair das bordas
             .frostedItemEdge(listState, index)
-            // v0.1.1.1: highlight com modifiers SEMPRE presentes na cadeia
-            // (só os parâmetros mudam). Um `.then(if (selected) …)` alternava a
-            // presença de nós e recriava o pointerInput do arraste a cada
-            // seleção, cancelando o loop em ~5 ms após onDragStart (nenhum
-            // onDrag → a faixa nunca estendia)
             .background(
                 if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
                 else Color.Transparent,
@@ -2610,47 +2770,90 @@ private fun FileRow(
             )
             .pointerInput(entry.path) {
                 detectTapGestures(
-                    onTap = { onTap() },
+                    onTap = { latestBodyTap() },
                 )
             }
             .padding(
-                horizontal = if (compactMode) 8.dp else 12.dp,
-                vertical = if (compactMode) 4.dp else 9.dp,
+                start = if (compactMode) 4.dp else 6.dp,
+                end = if (compactMode) 8.dp else 12.dp,
+                top = if (compactMode) 3.dp else 6.dp,
+                bottom = if (compactMode) 3.dp else 6.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!entry.isDirectory && isViewableImageName(entry.name)) {
-            MediaThumbnail(
-                entry = entry,
-                modifier = Modifier
-                    .size(thumbSize)
-                    .clip(RoundedCornerShape(if (compactMode) 9.dp else 12.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(if (compactMode) 9.dp else 12.dp)),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(iconBoxSize)
-                    .background(iconColor.copy(alpha = 0.14f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                val apkBitmap = remember(apkIcon) { apkIcon?.toImageBitmap() }
-                if (apkBitmap != null) {
-                    androidx.compose.foundation.Image(
-                        bitmap = apkBitmap,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(if (compactMode) 22.dp else 28.dp)
-                            .clip(RoundedCornerShape(7.dp)),
+        // Hitbox confortável (>= 48dp) na área esquerda do ícone/miniatura para selecionar sem abrir
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .pointerInput(entry.path) {
+                    detectTapGestures(
+                        onTap = { latestCornerSelect() },
                     )
-                } else {
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!entry.isDirectory && isViewableImageName(entry.name)) {
+                MediaThumbnail(
+                    entry = entry,
+                    modifier = Modifier
+                        .size(thumbSize)
+                        .clip(RoundedCornerShape(if (compactMode) 9.dp else 12.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(if (compactMode) 9.dp else 12.dp)),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(iconBoxSize)
+                        .background(iconColor.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val apkBitmap = remember(apkIcon) { apkIcon?.toImageBitmap() }
+                    if (apkBitmap != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = apkBitmap,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(if (compactMode) 22.dp else 28.dp)
+                                .clip(RoundedCornerShape(7.dp)),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = kindIcon(entry.kind),
+                            contentDescription = null,
+                            tint = iconColor,
+                            modifier = Modifier.size(if (compactMode) 17.dp else 21.dp),
+                        )
+                    }
+                }
+            }
+
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .size(18.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .border(1.5.dp, Color.Black.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
-                        imageVector = kindIcon(entry.kind),
+                        imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = iconColor,
-                        modifier = Modifier.size(if (compactMode) 17.dp else 21.dp),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(11.dp),
                     )
                 }
+            } else if (selectionActive) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .size(18.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                )
             }
         }
         Column(
@@ -2735,21 +2938,6 @@ private fun FileRow(
                 tint = TextSecondary,
                 modifier = Modifier.size(18.dp),
             )
-        }
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
         }
     }
 }
