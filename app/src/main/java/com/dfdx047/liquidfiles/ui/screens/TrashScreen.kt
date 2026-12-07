@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -94,6 +95,7 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var busyId by remember { mutableStateOf<String?>(null) }
     var showEmptyDialog by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     BackHandler(onBack = onClose)
 
@@ -102,6 +104,7 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
     fun restoreItem(item: TrashManager.TrashItem) {
         if (busyId != null) return
         busyId = item.id
+        errorMessage = null
         scope.launch {
             val backend = LocalFileBackend()
             val ok = runCatching {
@@ -114,6 +117,8 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
             if (ok) {
                 items = reloadTrash()
                 onRestored()
+            } else {
+                errorMessage = "Não foi possível restaurar \"${item.name}\" (verifique permissões/SAF)"
             }
             busyId = null
         }
@@ -122,21 +127,27 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
     fun deleteForever(item: TrashManager.TrashItem) {
         if (busyId != null) return
         busyId = item.id
+        errorMessage = null
         scope.launch {
             val backend = LocalFileBackend()
             val ok = runCatching { TrashManager.deleteForever(backend, item) }.getOrDefault(false)
             backend.close()
             if (ok) items = reloadTrash()
+            else errorMessage = "Não foi possível excluir \"${item.name}\" permanentemente"
             busyId = null
         }
     }
 
     fun emptyTrash() {
+        errorMessage = null
         scope.launch {
             val backend = LocalFileBackend()
-            runCatching { TrashManager.emptyTrash(backend) }
+            val ok = runCatching { TrashManager.emptyTrash(backend) }.isSuccess
             backend.close()
-            items = emptyList()
+            items = reloadTrash()
+            if (!ok || items.isNotEmpty()) {
+                errorMessage = "Alguns itens não puderam ser removidos da Lixeira"
+            }
         }
     }
 
@@ -151,7 +162,7 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
 
     // ------------------------------------------------------------ UI
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         // ------------------------------------------------ top bar (pílula liquidGlass)
         Row(
             modifier = Modifier
@@ -242,6 +253,14 @@ fun TrashScreen(onClose: () -> Unit, onRestored: () -> Unit) {
                         color = TextPrimary,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                errorMessage?.let { err ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = err,
+                        color = Color(0xFFFF8A96),
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }

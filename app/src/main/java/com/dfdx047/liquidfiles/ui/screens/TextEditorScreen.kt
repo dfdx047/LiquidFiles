@@ -326,9 +326,14 @@ fun TextEditorScreen(
             val upTo = textFieldValue.text.take(textFieldValue.selection.start)
             val col = upTo.length - upTo.lastIndexOf('\n') - 1
             val charWidthPx = with(density) { (fontSizeSp * 0.62f).sp.toPx() }
-            val target = (col * charWidthPx - hScroll.viewportSize * 0.7f).coerceAtLeast(0f).toInt()
-            if (target > hScroll.value || target < hScroll.value - hScroll.viewportSize) {
-                hScroll.scrollTo(target)
+            val cursorX = col * charWidthPx
+            val viewWidth = hScroll.viewportSize
+            if (viewWidth > 0) {
+                if (cursorX < hScroll.value) {
+                    hScroll.scrollTo((cursorX - 32f).coerceAtLeast(0f).toInt())
+                } else if (cursorX > hScroll.value + viewWidth - 48f) {
+                    hScroll.scrollTo((cursorX - viewWidth * 0.7f).coerceAtLeast(0f).toInt())
+                }
             }
         }
     }
@@ -416,12 +421,12 @@ fun TextEditorScreen(
                 size = btnSize,
                 tint = if (searchVisible) palette.accent else TextPrimary,
             )
-            GlassButton(
-                text = if (isSaving) "…" else "Salvar",
+            GlassIconButton(
                 icon = Icons.Rounded.Save,
+                contentDescription = if (isSaving) "Salvando…" else "Salvar",
                 enabled = isDirty && !isLoading && !isSaving && !isReadOnlyLargeFile,
-                fill = isDirty && !isSaving,
-                contentColor = if (isDirty && !isSaving) Color(0xFF04222B) else TextPrimary,
+                size = btnSize,
+                tint = if (isDirty && !isSaving) palette.accent else TextPrimary,
                 onClick = { saveFile() },
             )
         }
@@ -445,6 +450,7 @@ fun TextEditorScreen(
                             isEditing = false
                             keyboard?.hide()
                         } else {
+                            showPreview = false
                             isEditing = true
                         }
                     },
@@ -673,23 +679,20 @@ fun TextEditorScreen(
                         ) {
                             if (showLineNumbers) {
                                 val visualLines = lineCount.coerceAtLeast(1)
-                                val gutterWidth = 14.dp + (visualLines.toString().length * 9).dp
-                                Column(
+                                val digits = visualLines.toString().length
+                                val gutterWidth = 14.dp + (digits * (fontSizeSp * 0.65f)).dp
+                                val gutterText = remember(visualLines) {
+                                    (1..visualLines).joinToString("\n")
+                                }
+                                Text(
+                                    text = gutterText,
+                                    color = TextSecondary.copy(alpha = 0.55f),
+                                    style = monoStyle.copy(color = TextSecondary.copy(alpha = 0.55f)),
+                                    textAlign = TextAlign.End,
                                     modifier = Modifier
                                         .width(gutterWidth)
-                                        .padding(top = 10.dp, end = 8.dp),
-                                    horizontalAlignment = Alignment.End,
-                                ) {
-                                    for (n in 1..visualLines) {
-                                        Text(
-                                            text = "$n",
-                                            color = TextSecondary.copy(alpha = 0.55f),
-                                            style = monoStyle.copy(color = TextSecondary.copy(alpha = 0.55f)),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            textAlign = TextAlign.End,
-                                        )
-                                    }
-                                }
+                                        .padding(top = 10.dp, bottom = 40.dp, end = 8.dp),
+                                )
                             }
                             Box(Modifier.horizontalScroll(hScroll)) {
                                 BasicTextField(

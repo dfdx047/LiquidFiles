@@ -90,18 +90,18 @@ fun PackageInspectorSheet(
     val palette = LocalLiquidPalette.current
     val scope = rememberCoroutineScope()
 
-    var isInstalling by remember { mutableStateOf(false) }
-    var progressFraction by remember { mutableStateOf<Float?>(null) }
-    var currentEntryName by remember { mutableStateOf<String?>(null) }
-    var activeSessionId by remember { mutableStateOf<Int?>(null) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var statusTone by remember { mutableStateOf(InstallFeedbackTone.INFO) }
-    var obbWarning by remember { mutableStateOf<String?>(null) }
+    var isInstalling by remember(pkg.sourcePath) { mutableStateOf(false) }
+    var progressFraction by remember(pkg.sourcePath) { mutableStateOf<Float?>(null) }
+    var currentEntryName by remember(pkg.sourcePath) { mutableStateOf<String?>(null) }
+    var activeSessionId by remember(pkg.sourcePath) { mutableStateOf<Int?>(null) }
+    var statusMessage by remember(pkg.sourcePath) { mutableStateOf<String?>(null) }
+    var statusTone by remember(pkg.sourcePath) { mutableStateOf(InstallFeedbackTone.INFO) }
+    var obbWarning by remember(pkg.sourcePath) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(pkg.sourcePath) {
         XapkInstaller.statusEvents.collect { event ->
             val targetSession = activeSessionId
-            if (targetSession != null && event.sessionId != targetSession) return@collect
+            if (targetSession == null || event.sessionId != targetSession) return@collect
 
             when (event.status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {

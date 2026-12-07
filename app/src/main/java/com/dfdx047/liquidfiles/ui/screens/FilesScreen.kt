@@ -82,6 +82,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -97,12 +98,15 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -176,6 +180,7 @@ import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.ExtractDialog
 import com.dfdx047.liquidfiles.ui.dialogs.FileAction
 import com.dfdx047.liquidfiles.ui.dialogs.FileActionsSheet
+import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.dialogs.PackageInspectorSheet
@@ -218,6 +223,8 @@ fun FilesScreen(
     // v0.1-beta: menu de contexto + compactação de item único
     var contextMenuEntry by remember { mutableStateOf<BackendEntry?>(null) }
     var compressSingleEntry by remember { mutableStateOf<BackendEntry?>(null) }
+    var archivePasswordTarget by remember { mutableStateOf<String?>(null) }
+    var archivePasswordDraft by remember { mutableStateOf("") }
 
     // Revogação de permissão detectada ao voltar do sistema
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -242,9 +249,11 @@ fun FilesScreen(
     // Fase 4: personalizações de UI/UX (opacidade, barra superior, painel duplo, FAB)
     val settings by SettingsRepository.settings.collectAsState()
 
-    // Etapa 3: fila de tarefas em segundo plano — pílula clicável na top bar
+    // Etapa 3: fila de tarefas em segundo plano — pílula discreta na top bar
     val queueTasks by TaskQueueManager.tasks.collectAsState()
     val activeTaskCount = queueTasks.count { it.status.isActive }
+    val hasAnyTasks = queueTasks.isNotEmpty()
+    val hasTaskErrors = queueTasks.any { it.status == com.dfdx047.liquidfiles.data.tasks.TaskStatus.FAILED }
     val compact = isCompactHeight()
     val tracker = rememberAutoHideTracker()
     val searchFocus = remember { FocusRequester() }
@@ -252,34 +261,35 @@ fun FilesScreen(
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
     }
 
-    // Painel duplo: dois painéis independentes (lado a lado no horizontal/tablet
-    // ou topo/base no retrato) → garante 2 abas abertas com conteúdo já carregado
+    // Painel duplo: slots esquerdo/direito fixos para evitar teleporte ao tocar no secundário
     val dualPanelRequested = settings.dualPanelEnabled
     LaunchedEffect(dualPanelRequested, ui.tabs.size) {
         if (dualPanelRequested && ui.tabs.size < 2) {
             viewModel.addTab(BackendMode.LOCAL, null, downloadsPath)
         }
     }
-    val dualPanel = dualPanelRequested && ui.tabs.size >= 2
-    val panelsSideBySide = isWideLayout()
-    val tabB = if (dualPanel) ui.tabs.firstOrNull { it.id != ui.activeTabId } else null
-    val safRootNameB = tabB?.safRootId?.let { id ->
-        ui.safRoots.firstOrNull { it.id == id }?.displayName
-            ?: settings.safFolders.firstOrNull { it.uri == id }?.label
+    var leftTabId by remember { mutableStateOf<Int?>(null) }
+    var rightTabId by remember { mutableStateOf<Int?>(null) }
+    val slotLeftTab = ui.tabs.firstOrNull { it.id == leftTabId } ?: ui.tabs.firstOrNull()
+    val slotRightTab = ui.tabs.firstOrNull { it.id == rightTabId && it.id != slotLeftTab?.id }
+        ?: ui.tabs.firstOrNull { it.id != slotLeftTab?.id }
+    SideEffect {
+        if (slotLeftTab != null && leftTabId != slotLeftTab.id) leftTabId = slotLeftTab.id
+        if (slotRightTab != null && rightTabId != slotRightTab.id) rightTabId = slotRightTab.id
     }
+    val dualPanel = dualPanelRequested && slotLeftTab != null && slotRightTab != null
+    val panelsSideBySide = isWideLayout()
 
     // Abre já com a pasta inicial (Interno/Downloads/Última pasta) carregada,
     // sem exigir nenhum toque do usuário
     LaunchedEffect(Unit) {
         viewModel.ensureStartupLoaded()
     }
-    val filteredB = remember(tabB?.items, tabB?.query) {
-        val items = tabB?.items ?: emptyList()
-        val q = tabB?.query?.trim() ?: ""
-        if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
-    }
 
     val tab = ui.tabs.firstOrNull { it.id == ui.activeTabId }
+    LaunchedEffect(tab?.id, tab?.currentPath, tab?.archiveInternalDir) {
+        tracker.reset()
+    }
     val safRootName = tab?.safRootId?.let { id ->
         ui.safRoots.firstOrNull { it.id == id }?.displayName
             ?: settings.safFolders.firstOrNull { it.uri == id }?.label
@@ -350,11 +360,6 @@ fun FilesScreen(
         }
     }
 
-    val filteredItems = remember(tab?.items, tab?.query) {
-        val items = tab?.items ?: emptyList()
-        val q = tab?.query?.trim() ?: ""
-        if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
-    }
     val selectedEntries = remember(tab?.items, tab?.selectedPaths) {
         val sel = tab?.selectedPaths ?: emptySet()
         (tab?.items ?: emptyList()).filter { it.path in sel }
@@ -390,11 +395,14 @@ fun FilesScreen(
                     tab = tab,
                     safRootName = safRootName,
                     compact = compact || settings.topBarCompact,
-                    searchFocusRequester = searchFocus,
                     onBack = { viewModel.goBack() },
                     onJump = { viewModel.jumpTo(it) },
+                    onFocusSearch = { runCatching { searchFocus.requestFocus() } },
+                    onOpenSheet = { viewModel.showSheet() },
                     onOpenSettings = onOpenSettings,
                     activeTaskCount = activeTaskCount,
+                    hasAnyTasks = hasAnyTasks,
+                    hasTaskErrors = hasTaskErrors,
                     onOpenTasks = onOpenTasks,
                 )
             }
@@ -427,6 +435,7 @@ fun FilesScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -447,10 +456,62 @@ fun FilesScreen(
                 )
             }
 
-            if (dualPanel && tab != null && tabB != null) {
-                // --------------------------------- painel duplo: 2 pastas simultâneas
-                // Lado a lado no horizontal/tablet; topo e base no modo retrato.
-                // A borda destaca o painel ativo; tocar em qualquer um o ativa.
+            if (dualPanel && slotLeftTab != null && slotRightTab != null) {
+                // Painel duplo com slots fixos: tocar em um painel apenas o ativa sem trocar lados
+                @Composable
+                fun renderPanel(panelTab: BrowserTabState, panelModifier: Modifier) {
+                    val panelItems = remember(panelTab.items, panelTab.query) {
+                        val q = panelTab.query.trim()
+                        if (q.isEmpty()) panelTab.items
+                        else panelTab.items.filter { it.name.contains(q, ignoreCase = true) }
+                    }
+                    val panelSafName = panelTab.safRootId?.let { id ->
+                        ui.safRoots.firstOrNull { it.id == id }?.displayName
+                            ?: settings.safFolders.firstOrNull { it.uri == id }?.label
+                    }
+                    val panelId = panelTab.id
+                    DualPanelSurface(
+                        active = panelId == ui.activeTabId,
+                        label = tabLabel(panelTab, panelSafName),
+                        onActivate = { viewModel.switchTab(panelId) },
+                        modifier = panelModifier,
+                    ) {
+                        FileList(
+                            items = panelItems,
+                            selection = panelTab.selectedPaths,
+                            query = panelTab.query,
+                            currentPath = "${panelTab.currentPath}|${panelTab.archiveContextPath.orEmpty()}|${panelTab.archiveInternalDir}",
+                            loading = panelTab.isLoading,
+                            tabError = panelTab.error,
+                            onRequestArchivePassword = panelTab.archiveContextPath?.let { path ->
+                                {
+                                    archivePasswordDraft = ""
+                                    archivePasswordTarget = path
+                                }
+                            },
+                            scrollTracker = tracker,
+                            iconLoader = { viewModel.apkIconFor(it) },
+                            onItemMoreClick = {
+                                viewModel.switchTab(panelId)
+                                contextMenuEntry = it
+                            },
+                            onItemClick = { entry -> handleItemClick(panelTab, entry) },
+                            onItemLongClick = { entry ->
+                                viewModel.switchTab(panelId)
+                                viewModel.toggleSelection(entry.path)
+                            },
+                            onDragBegin = { entry ->
+                                viewModel.switchTab(panelId)
+                                viewModel.beginDragSelection(entry.path)
+                            },
+                            onDragExtend = { paths ->
+                                viewModel.switchTab(panelId)
+                                viewModel.extendDragSelection(paths)
+                            },
+                        )
+                    }
+                }
+
                 if (panelsSideBySide) {
                     Row(
                         modifier = Modifier
@@ -458,59 +519,8 @@ fun FilesScreen(
                             .padding(horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        DualPanelSurface(
-                            active = true,
-                            label = tabLabel(tab, safRootName),
-                            onActivate = {},
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            FileList(
-                                items = filteredItems,
-                                selection = tab.selectedPaths,
-                                query = tab.query,
-                                loading = tab.isLoading,
-                                scrollTracker = tracker,
-                                iconLoader = { viewModel.apkIconFor(it) },
-                                onItemMoreClick = { contextMenuEntry = it },
-                                onItemClick = { entry -> handleItemClick(tab, entry) },
-                                onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
-                                onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
-                                onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
-                            )
-                        }
-                        DualPanelSurface(
-                            active = false,
-                            label = tabLabel(tabB, safRootNameB),
-                            onActivate = { viewModel.switchTab(tabB.id) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            FileList(
-                                items = filteredB,
-                                selection = tabB.selectedPaths,
-                                query = tabB.query,
-                                loading = tabB.isLoading,
-                                scrollTracker = tracker,
-                                iconLoader = { viewModel.apkIconFor(it) },
-                                onItemMoreClick = {
-                                    // Ações no painel secundário ativam a aba correspondente
-                                    viewModel.switchTab(tabB.id)
-                                    contextMenuEntry = it
-                                },
-                                onItemClick = { entry -> handleItemClick(tabB, entry) },
-                                onItemLongClick = { entry ->
-                                    viewModel.switchTab(tabB.id)
-                                    viewModel.toggleSelection(entry.path)
-                                },
-                                onDragBegin = { entry ->
-                                    viewModel.switchTab(tabB.id)
-                                    viewModel.beginDragSelection(entry.path)
-                                },
-                                onDragExtend = { paths ->
-                                    viewModel.switchTab(tabB.id)
-                                    viewModel.extendDragSelection(paths)
-                                },
-                            )
-                        }
+                        renderPanel(slotLeftTab, Modifier.weight(1f))
+                        renderPanel(slotRightTab, Modifier.weight(1f))
                     }
                 } else {
                     Column(
@@ -519,64 +529,11 @@ fun FilesScreen(
                             .padding(horizontal = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        DualPanelSurface(
-                            active = true,
-                            label = tabLabel(tab, safRootName),
-                            onActivate = {},
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            FileList(
-                                items = filteredItems,
-                                selection = tab.selectedPaths,
-                                query = tab.query,
-                                loading = tab.isLoading,
-                                scrollTracker = tracker,
-                                iconLoader = { viewModel.apkIconFor(it) },
-                                onItemMoreClick = { contextMenuEntry = it },
-                                onItemClick = { entry -> handleItemClick(tab, entry) },
-                                onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
-                                onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
-                                onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
-                            )
-                        }
-                        DualPanelSurface(
-                            active = false,
-                            label = tabLabel(tabB, safRootNameB),
-                            onActivate = { viewModel.switchTab(tabB.id) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            FileList(
-                                items = filteredB,
-                                selection = tabB.selectedPaths,
-                                query = tabB.query,
-                                loading = tabB.isLoading,
-                                scrollTracker = tracker,
-                                iconLoader = { viewModel.apkIconFor(it) },
-                                onItemMoreClick = {
-                                    viewModel.switchTab(tabB.id)
-                                    contextMenuEntry = it
-                                },
-                                onItemClick = { entry -> handleItemClick(tabB, entry) },
-                                onItemLongClick = { entry ->
-                                    viewModel.switchTab(tabB.id)
-                                    viewModel.toggleSelection(entry.path)
-                                },
-                                onDragBegin = { entry ->
-                                    viewModel.switchTab(tabB.id)
-                                    viewModel.beginDragSelection(entry.path)
-                                },
-                                onDragExtend = { paths ->
-                                    viewModel.switchTab(tabB.id)
-                                    viewModel.extendDragSelection(paths)
-                                },
-                            )
-                        }
+                        renderPanel(slotLeftTab, Modifier.weight(1f))
+                        renderPanel(slotRightTab, Modifier.weight(1f))
                     }
                 }
             } else {
-                // Etapa 2: abas laterais com swipe — HorizontalPager em tela
-                // cheia (beyondViewportPageCount = 1 mantém a aba vizinha
-                // composta para troca fluida), com scroll independente por aba.
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
@@ -597,7 +554,15 @@ fun FilesScreen(
                             items = pageItems,
                             selection = pageTab.selectedPaths,
                             query = pageTab.query,
+                            currentPath = "${pageTab.currentPath}|${pageTab.archiveContextPath.orEmpty()}|${pageTab.archiveInternalDir}",
                             loading = pageTab.isLoading,
+                            tabError = pageTab.error,
+                            onRequestArchivePassword = pageTab.archiveContextPath?.let { path ->
+                                {
+                                    archivePasswordDraft = ""
+                                    archivePasswordTarget = path
+                                }
+                            },
                             scrollTracker = tracker,
                             // Etapa 2: scroll preservado por aba
                             restoreIndex = pageTab.scrollIndex,
@@ -769,19 +734,18 @@ fun FilesScreen(
                 }
             }
             }
+            // Menu flutuante (FAB / barra de ações) dentro do mesmo provider de opacidade
+            FloatingMenu(
+                settings = settings,
+                hidden = !tracker.visible,
+                selectionActive = (tab?.selectionActive == true) || ui.clipboard != null,
+                onNewFolder = { dialog = FilesDialog.CreateFolder },
+                onNewFile = { dialog = FilesDialog.CreateFile },
+                onOpenSheet = { viewModel.showSheet() },
+                onOpenApps = onOpenApps,
+                onOpenSettings = onOpenSettings,
+            )
         }
-
-        // Menu flutuante (FAB / barra de ações) — estilo escolhido em Configurações
-        FloatingMenu(
-            settings = settings,
-            hidden = !tracker.visible,
-            selectionActive = (tab?.selectionActive == true),
-            onNewFolder = { dialog = FilesDialog.CreateFolder },
-            onNewFile = { dialog = FilesDialog.CreateFile },
-            onOpenSheet = { viewModel.showSheet() },
-            onOpenApps = onOpenApps,
-            onOpenSettings = onOpenSettings,
-        )
 
         if (ui.busyMessage != null) {
             BusyOverlay(ui.busyMessage!!)
@@ -797,9 +761,38 @@ fun FilesScreen(
             onOpenApps = onOpenApps,
             onOpenSettings = onOpenSettings,
             onOpenTrash = onOpenTrash,
+            onOpenTasks = onOpenTasks,
             onOpenSafFolder = onOpenSafFolder,
             onPickSafFolder = onPickSafFolder,
         )
+    }
+
+    // Prompt de senha para arquivo compactado protegido
+    archivePasswordTarget?.let { path ->
+        GlassDialog(
+            onDismiss = { archivePasswordTarget = null },
+            title = "Arquivo protegido por senha",
+            confirmText = "Abrir",
+            confirmEnabled = archivePasswordDraft.isNotBlank(),
+            onConfirm = {
+                val pwd = archivePasswordDraft
+                archivePasswordTarget = null
+                viewModel.openArchive(path, pwd)
+            },
+        ) {
+            GlassTextField(
+                value = archivePasswordDraft,
+                onValueChange = { archivePasswordDraft = it },
+                placeholder = "Digite a senha",
+                onImeDone = {
+                    if (archivePasswordDraft.isNotBlank()) {
+                        val pwd = archivePasswordDraft
+                        archivePasswordTarget = null
+                        viewModel.openArchive(path, pwd)
+                    }
+                },
+            )
+        }
     }
 
     // ------------------------------------------------------------ diálogos Etapa 4
@@ -915,6 +908,8 @@ fun FilesScreen(
         is FilesDialog.Details -> DetailsDialog(
             entry = d.entry,
             supportsMetadata = d.supportsMetadata,
+            backendMode = tab?.mode,
+            safRootId = tab?.safRootId,
             onDismiss = { dialog = null },
             onChmod = { octal -> viewModel.chmodEntry(d.entry, octal) },
             onChown = { owner, group -> viewModel.chownEntry(d.entry, owner, group) },
@@ -936,17 +931,28 @@ private fun TopBar(
     tab: BrowserTabState?,
     safRootName: String?,
     compact: Boolean,
-    searchFocusRequester: FocusRequester,
     onBack: () -> Unit,
     onJump: (String) -> Unit,
+    onFocusSearch: () -> Unit,
+    onOpenSheet: () -> Unit,
     onOpenSettings: () -> Unit,
     activeTaskCount: Int = 0,
+    hasAnyTasks: Boolean = false,
+    hasTaskErrors: Boolean = false,
     onOpenTasks: () -> Unit = {},
 ) {
+    val palette = LocalLiquidPalette.current
     val hPad = if (compact) 10.dp else 14.dp
     val vPad = if (compact) 3.dp else 8.dp
-    val btnSize = if (compact) 36.dp else 42.dp
-    val gap = if (compact) 6.dp else 10.dp
+    val btnSize = if (compact) 36.dp else 40.dp
+    val gap = if (compact) 6.dp else 8.dp
+    val crumbScroll = rememberScrollState()
+    var overflowOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tab?.id, tab?.currentPath, tab?.archiveInternalDir) {
+        delay(50)
+        crumbScroll.animateScrollTo(crumbScroll.maxValue)
+    }
 
     Row(
         modifier = Modifier
@@ -963,7 +969,7 @@ private fun TopBar(
             size = btnSize,
         )
 
-        // Breadcrumb clicável (com espaço de sobra — nada corta o título)
+        // Breadcrumb respirável em pílula única com auto-scroll para o fim
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -971,10 +977,10 @@ private fun TopBar(
         ) {
             Row(
                 modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScroll(crumbScroll)
                     .padding(
-                        horizontal = if (compact) 12.dp else 16.dp,
-                        vertical = if (compact) 8.dp else 12.dp,
+                        horizontal = if (compact) 12.dp else 14.dp,
+                        vertical = if (compact) 7.dp else 10.dp,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -988,7 +994,7 @@ private fun TopBar(
                                 tint = TextSecondary.copy(alpha = 0.5f),
                                 modifier = Modifier
                                     .padding(horizontal = 2.dp)
-                                    .size(16.dp),
+                                    .size(15.dp),
                             )
                         }
                         val isLast = index == crumbs.lastIndex
@@ -1018,16 +1024,14 @@ private fun TopBar(
 
         PrivilegeBadge(tab?.mode)
 
-        // Etapa 3: pílula da fila de tarefas (toque abre TasksScreen) quando há
-        // tarefas em andamento/na fila
-        if (activeTaskCount > 0) {
+        if (hasAnyTasks) {
             Row(
                 modifier = Modifier
                     .liquidGlass(RoundedCornerShape(50))
                     .clickable(onClick = onOpenTasks)
                     .padding(
                         horizontal = if (compact) 8.dp else 10.dp,
-                        vertical = if (compact) 7.dp else 9.dp,
+                        vertical = if (compact) 7.dp else 8.dp,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1035,31 +1039,66 @@ private fun TopBar(
                 Icon(
                     imageVector = Icons.Rounded.Task,
                     contentDescription = "Tarefas em segundo plano",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
+                    tint = if (hasTaskErrors) Color(0xFFFF8A96) else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
                 )
-                Text(
-                    text = "$activeTaskCount",
-                    color = TextPrimary,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                if (activeTaskCount > 0) {
+                    Text(
+                        text = "$activeTaskCount",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 
-        // Ícones discretos — sem expandir nada que corte o título
-        GlassIconButton(
-            icon = Icons.Rounded.Search,
-            contentDescription = "Buscar nesta pasta",
-            onClick = { runCatching { searchFocusRequester.requestFocus() } },
-            size = btnSize,
-        )
-        GlassIconButton(
-            icon = Icons.Rounded.Settings,
-            contentDescription = "Configurações",
-            onClick = onOpenSettings,
-            size = btnSize,
-        )
+        Box {
+            GlassIconButton(
+                icon = Icons.Rounded.MoreVert,
+                contentDescription = "Mais opções",
+                onClick = { overflowOpen = true },
+                size = btnSize,
+            )
+            DropdownMenu(
+                expanded = overflowOpen,
+                onDismissRequest = { overflowOpen = false },
+                modifier = Modifier.background(palette.surface.copy(alpha = 0.98f)),
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Buscar nesta pasta", color = TextPrimary) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = palette.accent) },
+                    onClick = {
+                        overflowOpen = false
+                        onFocusSearch()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Armazenamentos & Modos", color = TextPrimary) },
+                    leadingIcon = { Icon(Icons.Rounded.Layers, null, tint = palette.accent) },
+                    onClick = {
+                        overflowOpen = false
+                        onOpenSheet()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Tarefas", color = TextPrimary) },
+                    leadingIcon = { Icon(Icons.Rounded.Task, null, tint = palette.accent) },
+                    onClick = {
+                        overflowOpen = false
+                        onOpenTasks()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Configurações", color = TextPrimary) },
+                    leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = palette.accent) },
+                    onClick = {
+                        overflowOpen = false
+                        onOpenSettings()
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -1168,7 +1207,7 @@ private fun ClipboardActionBar(
                     onClick = onPaste,
                     icon = Icons.Rounded.ContentPaste,
                     fill = true,
-                    contentColor = Color(0xFF04222B),
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
                 GlassButton(
                     text = "Cancelar",
@@ -1366,7 +1405,7 @@ private fun FabCircular(
             Icon(
                 imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Bolt,
                 contentDescription = if (expanded) "Fechar menu" else "Abrir menu de ações",
-                tint = if (palette.accent.luminance() > 0.5f) Color(0xFF04222B) else Color.White,
+                tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -1668,7 +1707,10 @@ private fun FileList(
     items: List<BackendEntry>,
     selection: Set<String>,
     query: String,
+    currentPath: String = "",
     loading: Boolean,
+    tabError: String? = null,
+    onRequestArchivePassword: (() -> Unit)? = null,
     scrollTracker: AutoHideTracker,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onItemMoreClick: (BackendEntry) -> Unit,
@@ -1698,31 +1740,54 @@ private fun FileList(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = if (query.isNotEmpty()) {
-                                Icons.Rounded.Search
-                            } else {
-                                Icons.Rounded.Folder
+                            imageVector = when {
+                                tabError != null -> Icons.Rounded.Lock
+                                query.isNotEmpty() -> Icons.Rounded.Search
+                                else -> Icons.Rounded.Folder
                             },
                             contentDescription = null,
-                            tint = TextSecondary,
+                            tint = if (tabError != null) Color(0xFFFBBF24) else TextSecondary,
                             modifier = Modifier.size(36.dp),
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = if (query.isNotEmpty()) {
-                                "Nenhum resultado para \"$query\""
-                            } else {
-                                "Pasta vazia"
+                            text = when {
+                                tabError != null -> tabError
+                                query.isNotEmpty() -> "Nenhum resultado para \"$query\""
+                                else -> "Pasta vazia"
                             },
-                            color = TextSecondary,
+                            color = if (tabError != null) TextPrimary else TextSecondary,
                             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                         )
+                        if (tabError != null &&
+                            tabError.contains("Senha", ignoreCase = true) &&
+                            onRequestArchivePassword != null
+                        ) {
+                            Spacer(Modifier.height(12.dp))
+                            GlassButton(
+                                text = "Informar senha",
+                                onClick = onRequestArchivePassword,
+                                fill = true,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
                     }
                 }
             }
         }
 
         val listState = rememberLazyListState()
+
+        // Reseta rolagem ao navegar para outro diretório dentro da mesma aba
+        var initializedPath by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(currentPath) {
+            if (initializedPath == null) {
+                initializedPath = currentPath
+            } else if (initializedPath != currentPath) {
+                initializedPath = currentPath
+                runCatching { listState.scrollToItem(0, 0) }
+            }
+        }
 
         // Etapa 2: restaura a posição de rolagem salva quando a página é
         // recomposta e publica a posição atual ao rolar (persistida no
@@ -1948,14 +2013,14 @@ private fun FileRow(
         } else {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .background(iconColor.copy(alpha = 0.13f), CircleShape)
-                    .border(1.dp, iconColor.copy(alpha = 0.3f), CircleShape),
+                    .size(40.dp)
+                    .background(iconColor.copy(alpha = 0.14f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                if (apkIcon != null) {
+                val apkBitmap = remember(apkIcon) { apkIcon?.toImageBitmap() }
+                if (apkBitmap != null) {
                     androidx.compose.foundation.Image(
-                        bitmap = apkIcon!!.toImageBitmap(),
+                        bitmap = apkBitmap,
                         contentDescription = null,
                         modifier = Modifier
                             .size(28.dp)
@@ -2033,7 +2098,7 @@ private fun FileRow(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color(0xFF04222B),
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -2081,7 +2146,14 @@ private fun BusyOverlay(text: String) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f)),
+            .background(Color.Black.copy(alpha = 0.45f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         LiquidGlassCard(shape = RoundedCornerShape(24.dp)) {

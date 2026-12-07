@@ -51,10 +51,14 @@ fun Modifier.frostedScrollEdge(
     topHeight: Dp = FrostedEdgeTopDefault,
     bottomHeight: Dp = FrostedEdgeBottomDefault,
 ): Modifier {
-    val topVisible by derivedStateOf {
-        scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0
+    val topVisible by remember(scrollState) {
+        derivedStateOf {
+            scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0
+        }
     }
-    val bottomVisible by derivedStateOf { scrollState.canScrollForward }
+    val bottomVisible by remember(scrollState) {
+        derivedStateOf { scrollState.canScrollForward }
+    }
     return frostedScrollEdges(topVisible, bottomVisible, topHeight, bottomHeight)
 }
 
@@ -65,8 +69,12 @@ fun Modifier.frostedScrollEdge(
     topHeight: Dp = FrostedEdgeTopDefault,
     bottomHeight: Dp = FrostedEdgeBottomDefault,
 ): Modifier {
-    val topVisible by derivedStateOf { scrollState.value > 0 }
-    val bottomVisible by derivedStateOf { scrollState.canScrollForward }
+    val topVisible by remember(scrollState) {
+        derivedStateOf { scrollState.value > 0 }
+    }
+    val bottomVisible by remember(scrollState) {
+        derivedStateOf { scrollState.canScrollForward }
+    }
     return frostedScrollEdges(topVisible, bottomVisible, topHeight, bottomHeight)
 }
 
@@ -139,6 +147,8 @@ private fun Modifier.frostedScrollEdges(
         animationSpec = tween(240),
         label = "frostedBottom",
     )
+    if (topAlpha <= 0.01f && bottomAlpha <= 0.01f) return this
+
     return this
         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
@@ -149,14 +159,13 @@ private fun Modifier.frostedScrollEdges(
 
             val showTopFade = topAlpha > 0.01f
             val showBottomFade = bottomAlpha > 0.01f
+            val topDrawHeight = min(topFadePx, h * 0.25f)
+            val bottomDrawHeight = min(bottomFadePx, h * 0.25f)
             // Paradas proporcionais à altura real (compactas: no máx. 25% de cada lado)
-            val topStop = (topFadePx / h).coerceIn(0f, 0.25f)
-            val bottomStop = (bottomFadePx / h).coerceIn(0f, 0.25f)
+            val topStop = (topDrawHeight / h).coerceIn(0f, 0.25f)
+            val bottomStop = (bottomDrawHeight / h).coerceIn(0f, 0.25f)
 
             // 1) MÁSCARA ALFA ÚNICA cobrindo 100% da altura (DstIn).
-            //    Centro 100% opaco (Color.Black); só a faixa estreita do topo/base
-            //    interpolo o alfa até 0 (transparente), esmaecendo a borda.
-            //    topAlpha=0 -> Black (sem esmaecer); topAlpha=1 -> Transparent.
             drawRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
@@ -169,16 +178,15 @@ private fun Modifier.frostedScrollEdges(
                 blendMode = BlendMode.DstIn,
             )
 
-            // 2) ACABAMENTO SUTIL (SrcOver padrão) só dentro da faixa estreita da
-            //    borda, alfa bem baixo (0.12–0.22 -> 0), nunca cobrindo o meio.
-            if (showTopFade) {
+            // 2) ACABAMENTO SUTIL (SrcOver padrão) só dentro da faixa estreita da borda.
+            if (showTopFade && topDrawHeight > 0f) {
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to palette.frost.copy(alpha = 0.16f * topAlpha),
                         1f to Color.Transparent,
                     ),
                     topLeft = Offset.Zero,
-                    size = Size(w, topFadePx),
+                    size = Size(w, topDrawHeight),
                 )
                 if (palette.specular) {
                     drawRect(
@@ -203,14 +211,14 @@ private fun Modifier.frostedScrollEdges(
                     )
                 }
             }
-            if (showBottomFade) {
+            if (showBottomFade && bottomDrawHeight > 0f) {
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to Color.Transparent,
                         1f to palette.frost.copy(alpha = 0.16f * bottomAlpha),
                     ),
-                    topLeft = Offset(0f, h - bottomFadePx),
-                    size = Size(w, bottomFadePx),
+                    topLeft = Offset(0f, h - bottomDrawHeight),
+                    size = Size(w, bottomDrawHeight),
                 )
                 if (palette.specular) {
                     drawRect(

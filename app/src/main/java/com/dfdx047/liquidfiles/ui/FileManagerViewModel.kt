@@ -360,12 +360,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val tab = activeTab ?: return
         val hadArchive = tab.archiveContextPath != null
         detachArchiveContext(tab)
-        val idx = tab.pathStack.indexOf(path)
-        if (idx < 0 || path == tab.currentPath) {
+        if (path == tab.currentPath) {
             if (hadArchive) loadDirectory(tab.id)
             return
         }
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack.take(idx + 1), selectedPaths = emptySet()) }
+        val idx = tab.pathStack.indexOf(path)
+        val newStack = if (idx >= 0) tab.pathStack.take(idx + 1) else listOf(path)
+        updateTab(tab.id) { it.copy(pathStack = newStack, selectedPaths = emptySet()) }
         rememberLocalPath(tab, path)
         loadDirectory(tab.id)
     }

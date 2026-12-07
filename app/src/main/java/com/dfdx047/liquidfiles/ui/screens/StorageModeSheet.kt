@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Task
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -83,8 +84,9 @@ fun StorageModeSheet(
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenTasks: () -> Unit = {},
     onOpenSafFolder: (uri: String) -> Unit = {},
-    onPickSafFolder: () -> Unit = onMountSaf,
+    onPickSafFolder: () -> Unit = { viewModel.hideSheet(); onMountSaf() },
 ) {
     val context = LocalContext.current
     val palette = LocalLiquidPalette.current
@@ -257,6 +259,17 @@ fun StorageModeSheet(
                 subtitle = "Temas, pasta inicial, arquivos ocultos e Sobre",
                 onClick = {
                     onOpenSettings()
+                    viewModel.hideSheet()
+                },
+            )
+
+            StorageRow(
+                icon = Icons.Rounded.Task,
+                tint = MaterialTheme.colorScheme.primary,
+                title = "Tarefas em segundo plano",
+                subtitle = "Progresso, fila e histórico de operações",
+                onClick = {
+                    onOpenTasks()
                     viewModel.hideSheet()
                 },
             )

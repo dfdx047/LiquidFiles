@@ -13,25 +13,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
-import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.DeepSurface
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
+import com.dfdx047.liquidfiles.ui.theme.PureBlack
 import com.dfdx047.liquidfiles.ui.theme.SynthElectricViolet
 import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
+import com.dfdx047.liquidfiles.ui.theme.SynthNeonCyan
 import com.dfdx047.liquidfiles.ui.theme.SynthNight
 import com.dfdx047.liquidfiles.ui.theme.SynthNightSurface
-import com.dfdx047.liquidfiles.ui.theme.SynthNeonCyan
 
 /** Mistura linear entre duas cores (t = 0 → a, t = 1 → b). */
 private fun mix(a: Color, b: Color, t: Float): Color = Color(
@@ -42,22 +41,24 @@ private fun mix(a: Color, b: Color, t: Float): Color = Color(
 )
 
 /**
- * Fundo ambiente conforme o tema ativo:
- *  - Liquid Glass: fundo escuro profundo com orbes de luz (ciano, azul, roxo)
- *    em gradiente radial, com RenderEffect (blur) no Android 12+.
- *  - Sólido: superfície sólida limpa, sem orbes (máxima legibilidade/desempenho).
- *  - Synthwave: roxo-noite profundo com brilho sutil em magenta, ciano neon e
- *    roxo elétrico.
+ * Fundo ambiente adaptado ao tema ativo:
+ *  - Preto Puro (OLED): `#000000` real em todos os temas, sem orbes animados.
+ *  - Sólido: cor sólida limpa sem animação.
+ *  - Liquid Glass / Synthwave: gradiente suave + orbes sutis animados.
  */
 @Composable
 fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
     val palette = LocalLiquidPalette.current
-    val showOrbs = palette.mode != AppThemeMode.SOLID
-    // Controle "Intensidade do Desfoque" (Configurações → Liquid Glass):
-    // regula o raio do blur dos orbes do fundo
-    val settings by SettingsRepository.settings.collectAsState()
-    val blurIntensity = settings.liquidBlurIntensity.coerceIn(0f, 1f)
+    if (palette.pureBlack || palette.mode == AppThemeMode.SOLID) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(if (palette.pureBlack) PureBlack else palette.background),
+        )
+        return
+    }
 
+    val blurIntensity = palette.blurIntensity.coerceIn(0f, 1f)
     val transition = rememberInfiniteTransition(label = "orbs")
     val drift by transition.animateFloat(
         initialValue = 0f,
@@ -75,14 +76,14 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
             0.5f to DeepSurface,
             1.0f to DeepBackground,
         )
-        AppThemeMode.SOLID -> Brush.verticalGradient(
-            0.0f to palette.background,
-            1.0f to palette.background,
-        )
         AppThemeMode.SYNTHWAVE -> Brush.verticalGradient(
             0.0f to SynthNight,
             0.5f to SynthNightSurface,
             1.0f to SynthNight,
+        )
+        AppThemeMode.SOLID -> Brush.verticalGradient(
+            0.0f to palette.background,
+            1.0f to palette.background,
         )
     }
 
@@ -91,11 +92,8 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(backgroundGradient),
     ) {
-        if (!showOrbs) return@Box
         when (palette.mode) {
             AppThemeMode.LIQUID_GLASS -> {
-                // Orbes tingidos pela cor de destaque (personalizada ou Material You);
-                // o blur acompanha "Intensidade do Desfoque" das Configurações
                 val orbMid = mix(palette.accent, palette.accent2, 0.5f)
                 Orb(
                     color = palette.accent,
@@ -103,7 +101,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alignment = Alignment.TopStart,
                     offsetX = (-90 + drift * 40).dp,
                     offsetY = (-110 + drift * 30).dp,
-                    alpha = 0.55f,
+                    alpha = 0.45f,
                     blurIntensity = blurIntensity,
                 )
                 Orb(
@@ -112,7 +110,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alignment = Alignment.CenterEnd,
                     offsetX = (120 - drift * 50).dp,
                     offsetY = (40 + drift * 60).dp,
-                    alpha = 0.42f,
+                    alpha = 0.34f,
                     blurIntensity = blurIntensity,
                 )
                 Orb(
@@ -121,7 +119,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alignment = Alignment.BottomStart,
                     offsetX = (-60 + drift * 30).dp,
                     offsetY = (90 - drift * 40).dp,
-                    alpha = 0.38f,
+                    alpha = 0.30f,
                     blurIntensity = blurIntensity,
                 )
             }
@@ -132,7 +130,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alignment = Alignment.TopStart,
                     offsetX = (-100 + drift * 40).dp,
                     offsetY = (-120 + drift * 30).dp,
-                    alpha = 0.30f,
+                    alpha = 0.28f,
                 )
                 Orb(
                     color = SynthNeonCyan,
@@ -140,7 +138,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alignment = Alignment.CenterEnd,
                     offsetX = (130 - drift * 50).dp,
                     offsetY = (50 + drift * 60).dp,
-                    alpha = 0.20f,
+                    alpha = 0.18f,
                 )
                 Orb(
                     color = SynthElectricViolet,
@@ -148,7 +146,7 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
                     alignment = Alignment.BottomStart,
                     offsetX = (-70 + drift * 30).dp,
                     offsetY = (100 - drift * 40).dp,
-                    alpha = 0.28f,
+                    alpha = 0.25f,
                 )
             }
             AppThemeMode.SOLID -> Unit
@@ -156,11 +154,6 @@ fun LiquidAmbientBackground(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Blur real via RenderEffect no Android 12+; abaixo disso o gradiente
- * radial já provê o efeito suave (fallback limpo, sem erro). A [intensity]
- * (0–1, controle "Intensidade do Desfoque") escala o raio do desfoque.
- */
 private fun Modifier.liquidOrbBlur(size: Dp, intensity: Float = 1f): Modifier =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         blur(size / 5f * (0.5f + intensity.coerceIn(0f, 1f)))

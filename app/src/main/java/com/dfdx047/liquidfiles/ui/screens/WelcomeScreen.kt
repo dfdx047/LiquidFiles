@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.WaterDrop
@@ -32,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -74,16 +77,19 @@ fun WelcomeScreen(onGranted: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 420.dp),
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Ícone da gota com brilho pulsante
+            // Ícone da gota com brilho pulsante (tamanho fixo evita jitter de layout)
             Box(
                 modifier = Modifier
-                    .size((96 * glow).dp)
-                    .then(
-                        Modifier.padding(0.dp)
-                    ),
+                    .size(96.dp)
+                    .graphicsLayer {
+                        scaleX = glow
+                        scaleY = glow
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 LiquidGlassCard(
@@ -145,7 +151,7 @@ fun WelcomeScreen(onGranted: () -> Unit) {
                 },
                 icon = Icons.Rounded.FolderOpen,
                 fill = true,
-                contentColor = Color(0xFF04222B),
+                contentColor = MaterialTheme.colorScheme.onPrimary,
             )
 
             Spacer(Modifier.height(16.dp))

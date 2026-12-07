@@ -46,6 +46,11 @@ class AutoHideTracker(private val thresholdPx: Float = 44f) : NestedScrollConnec
 
     private var accumulated = 0f
 
+    fun reset() {
+        visible = true
+        accumulated = 0f
+    }
+
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         // Delta negativo = usuário rolando o conteúdo para baixo (dedo para cima)
         accumulated += available.y

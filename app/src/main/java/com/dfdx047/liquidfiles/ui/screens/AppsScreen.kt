@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,19 +145,18 @@ fun AppsScreen(
             }
         }
 
-        // ------------------------------------------------------------ busca + filtros
-        Row(
+        // ------------------------------------------------------------ busca + filtros (empilhados em 2 linhas para zero corte em 360dp)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             GlassTextField(
                 value = ui.query,
                 onValueChange = { viewModel.setQuery(it) },
                 placeholder = "Buscar app ou pacote…",
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
             )
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
@@ -232,6 +233,7 @@ fun AppsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
             .padding(bottom = 12.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -283,7 +285,7 @@ fun AppsScreen(
                         )
                         if (ui.isPrivileged) {
                             GlassIconButton(
-                                icon = Icons.Rounded.Info,
+                                icon = Icons.Rounded.DeleteSweep,
                                 contentDescription = "Limpar cache",
                                 onClick = { viewModel.clearCacheSelected() },
                                 size = 40.dp,
@@ -351,8 +353,9 @@ private fun AppRow(
             contentAlignment = Alignment.Center,
         ) {
             if (icon != null) {
+                val bitmap = remember(icon) { icon!!.toImageBitmap() }
                 Image(
-                    bitmap = icon!!.toImageBitmap(),
+                    bitmap = bitmap,
                     contentDescription = null,
                     modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
                 )
@@ -388,7 +391,12 @@ private fun AppRow(
                     .background(MaterialTheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Check, null, tint = Color(0xFF04222B), modifier = Modifier.size(16.dp))
+                Icon(
+                    Icons.Rounded.Check,
+                    null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

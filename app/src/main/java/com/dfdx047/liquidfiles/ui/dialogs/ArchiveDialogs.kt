@@ -295,7 +295,7 @@ private fun ArchiveCheckRow(checked: Boolean, onToggle: () -> Unit, label: Strin
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color(0xFF04222B),
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(16.dp),
                 )
             }

@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -34,7 +33,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
-import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
@@ -60,10 +58,8 @@ fun Modifier.liquidGlass(
 ): Modifier {
     val palette = LocalLiquidPalette.current
     val opacity = LocalGlassOpacity.current.coerceIn(0.35f, 1f)
-    // Controles do tema Liquid Glass (Configurações → Liquid Glass)
-    val settings by SettingsRepository.settings.collectAsState()
-    val blur = settings.liquidBlurIntensity.coerceIn(0f, 1f)
-    val transparency = settings.liquidTransparency.coerceIn(0.15f, 0.95f)
+    val blur = palette.blurIntensity.coerceIn(0f, 1f)
+    val transparency = palette.transparency.coerceIn(0.15f, 0.95f)
     val fill = when (palette.mode) {
         AppThemeMode.LIQUID_GLASS -> {
             // Transparência: quanto maior, mais "vidro" (menos base escura)

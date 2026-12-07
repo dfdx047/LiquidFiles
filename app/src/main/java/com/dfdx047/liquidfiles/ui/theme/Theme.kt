@@ -112,6 +112,9 @@ data class LiquidPalette(
     val neon: Boolean,
     val neonA: Color,
     val neonB: Color,
+    val blurIntensity: Float = 0.65f,
+    val transparency: Float = 0.55f,
+    val pureBlack: Boolean = false,
 )
 
 private val LiquidGlassPalette = LiquidPalette(
@@ -283,8 +286,6 @@ fun LiquidFilesTheme(
                 mix(scheme.primary, LiquidViolet, 0.5f)
             },
         ).let { base ->
-            // Preto Puro: fundo/superfície vão a #000000; o vidro (alphas,
-            // specular e orbes da cor de destaque) continua por cima do preto.
             if (pureBlack) base.copy(background = PureBlack, surface = PureBlack, frost = PureBlack)
             else base
         }
@@ -306,7 +307,7 @@ fun LiquidFilesTheme(
             accent = scheme.primary,
             accent2 = scheme.tertiary,
             background = if (pureBlack) PureBlack else scheme.background,
-            surface = scheme.surfaceVariant,
+            surface = if (pureBlack) PureBlack else scheme.surfaceVariant,
             frost = if (pureBlack) PureBlack else scheme.background,
             frostAlpha = 0.92f,
             specular = false,
@@ -314,7 +315,11 @@ fun LiquidFilesTheme(
             neonA = scheme.tertiary,
             neonB = scheme.primary,
         )
-    }
+    }.copy(
+        blurIntensity = settings.liquidBlurIntensity.coerceIn(0f, 1f),
+        transparency = settings.liquidTransparency.coerceIn(0.15f, 0.95f),
+        pureBlack = pureBlack,
+    )
     androidx.compose.runtime.CompositionLocalProvider(LocalLiquidPalette provides palette) {
         MaterialTheme(
             colorScheme = scheme,

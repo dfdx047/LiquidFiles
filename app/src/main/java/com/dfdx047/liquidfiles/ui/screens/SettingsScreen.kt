@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -59,6 +60,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +91,7 @@ import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
 import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.DeepSurface
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
+import com.dfdx047.liquidfiles.ui.theme.PureBlack
 import com.dfdx047.liquidfiles.ui.theme.SynthMagenta
 import com.dfdx047.liquidfiles.ui.theme.SynthNight
 import com.dfdx047.liquidfiles.ui.theme.SynthNightSurface
@@ -154,7 +158,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
     // Paleta e Material You valem para Liquid Glass e Sólido
     val showsAccentPalette = settings.themeMode != AppThemeMode.SYNTHWAVE
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         // ------------------------------------------------------------ top bar (auto-ocultável)
         // Recolhe/estende com mola + fade: o conteúdo abaixo desliza sem pulo seco
         AnimatedVisibility(
@@ -239,6 +243,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         ThemePreviewCard(
                             mode = mode,
                             selected = settings.themeMode == mode,
+                            pureBlack = settings.pureBlack,
                             accent = palette.accent,
                             accentHex = settings.accent.corHex,
                             onClick = { SettingsRepository.setThemeMode(mode) },
@@ -337,6 +342,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                             Column {
                                 // ---- Intensidade do desfoque
+                                var blurDraft by remember(settings.liquidBlurIntensity) {
+                                    mutableFloatStateOf(settings.liquidBlurIntensity)
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = "Intensidade do Desfoque",
@@ -345,7 +353,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                     )
                                     Spacer(Modifier.weight(1f))
                                     Text(
-                                        text = "${(settings.liquidBlurIntensity * 100).roundToInt()}%",
+                                        text = "${(blurDraft * 100).roundToInt()}%",
                                         color = palette.accent,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
@@ -359,8 +367,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                                 Slider(
-                                    value = settings.liquidBlurIntensity,
-                                    onValueChange = { SettingsRepository.setLiquidBlurIntensity(it) },
+                                    value = blurDraft,
+                                    onValueChange = { blurDraft = it },
+                                    onValueChangeFinished = { SettingsRepository.setLiquidBlurIntensity(blurDraft) },
                                     valueRange = 0f..1f,
                                     colors = SliderDefaults.colors(
                                         thumbColor = palette.accent,
@@ -385,6 +394,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                 Spacer(Modifier.height(14.dp))
 
                                 // ---- Transparência do vidro
+                                var transpDraft by remember(settings.liquidTransparency) {
+                                    mutableFloatStateOf(settings.liquidTransparency)
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = "Transparência do Vidro",
@@ -393,7 +405,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                     )
                                     Spacer(Modifier.weight(1f))
                                     Text(
-                                        text = "${(settings.liquidTransparency * 100).roundToInt()}%",
+                                        text = "${(transpDraft * 100).roundToInt()}%",
                                         color = palette.accent,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
@@ -407,8 +419,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                                 Slider(
-                                    value = settings.liquidTransparency,
-                                    onValueChange = { SettingsRepository.setLiquidTransparency(it) },
+                                    value = transpDraft,
+                                    onValueChange = { transpDraft = it },
+                                    onValueChangeFinished = { SettingsRepository.setLiquidTransparency(transpDraft) },
                                     valueRange = 0.15f..0.95f,
                                     colors = SliderDefaults.colors(
                                         thumbColor = palette.accent,
@@ -506,6 +519,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
 
                 LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                     Column {
+                        var opacityDraft by remember(settings.bottomBarOpacity) {
+                            mutableFloatStateOf(settings.bottomBarOpacity)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "Barra inferior e painéis flutuantes",
@@ -514,7 +530,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                             )
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = "${(settings.bottomBarOpacity * 100).roundToInt()}%",
+                                text = "${(opacityDraft * 100).roundToInt()}%",
                                 color = palette.accent,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
@@ -528,8 +544,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                             style = MaterialTheme.typography.labelSmall,
                         )
                         Slider(
-                            value = settings.bottomBarOpacity,
-                            onValueChange = { SettingsRepository.setBottomBarOpacity(it) },
+                            value = opacityDraft,
+                            onValueChange = { opacityDraft = it },
+                            onValueChangeFinished = { SettingsRepository.setBottomBarOpacity(opacityDraft) },
                             valueRange = 0.35f..1f,
                             colors = SliderDefaults.colors(
                                 thumbColor = palette.accent,
@@ -601,6 +618,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                 LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
                     Column {
                         // ---- Margem de espaço livre (keepFreeMb)
+                        var keepFreeDraft by remember(settings.keepFreeMb) {
+                            mutableIntStateOf(settings.keepFreeMb)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "Margem de espaço livre",
@@ -609,7 +629,7 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                             )
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = "${settings.keepFreeMb} MB",
+                                text = "$keepFreeDraft MB",
                                 color = palette.accent,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
@@ -623,11 +643,11 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                             style = MaterialTheme.typography.labelSmall,
                         )
                         Slider(
-                            value = settings.keepFreeMb.toFloat(),
+                            value = keepFreeDraft.toFloat(),
                             onValueChange = {
-                                // degraus de 64 MB
-                                SettingsRepository.setKeepFreeMb((it / 64f).roundToInt() * 64)
+                                keepFreeDraft = ((it / 64f).roundToInt() * 64).coerceIn(64, 8192)
                             },
+                            onValueChangeFinished = { SettingsRepository.setKeepFreeMb(keepFreeDraft) },
                             valueRange = 64f..8192f,
                             colors = SliderDefaults.colors(
                                 thumbColor = palette.accent,
@@ -652,6 +672,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                         Spacer(Modifier.height(14.dp))
 
                         // ---- Retenção da lixeira (trashRetentionDays)
+                        var retentionDraft by remember(settings.trashRetentionDays) {
+                            mutableIntStateOf(settings.trashRetentionDays)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "Limpeza da lixeira",
@@ -660,8 +683,8 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                             )
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = "${settings.trashRetentionDays} ${
-                                    if (settings.trashRetentionDays == 1) "dia" else "dias"
+                                text = "$retentionDraft ${
+                                    if (retentionDraft == 1) "dia" else "dias"
                                 }",
                                 color = palette.accent,
                                 style = MaterialTheme.typography.labelLarge,
@@ -676,10 +699,9 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                             style = MaterialTheme.typography.labelSmall,
                         )
                         Slider(
-                            value = settings.trashRetentionDays.toFloat(),
-                            onValueChange = {
-                                SettingsRepository.setTrashRetentionDays(it.roundToInt())
-                            },
+                            value = retentionDraft.toFloat(),
+                            onValueChange = { retentionDraft = it.roundToInt().coerceIn(1, 365) },
+                            onValueChangeFinished = { SettingsRepository.setTrashRetentionDays(retentionDraft) },
                             valueRange = 1f..365f,
                             colors = SliderDefaults.colors(
                                 thumbColor = palette.accent,
@@ -778,6 +800,7 @@ private fun SectionLabel(text: String) {
 private fun ThemePreviewCard(
     mode: AppThemeMode,
     selected: Boolean,
+    pureBlack: Boolean,
     accent: Color,
     accentHex: Long,
     onClick: () -> Unit,
@@ -788,10 +811,11 @@ private fun ThemePreviewCard(
         modifier = modifier
             .clip(shape)
             .background(
-                when (mode) {
-                    AppThemeMode.LIQUID_GLASS -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(DeepBackground, DeepSurface))
-                    AppThemeMode.SOLID -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF0A0A0E), Color(0xFF101014)))
-                    AppThemeMode.SYNTHWAVE -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(SynthNight, SynthNightSurface))
+                when {
+                    pureBlack -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(PureBlack, PureBlack))
+                    mode == AppThemeMode.LIQUID_GLASS -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(DeepBackground, DeepSurface))
+                    mode == AppThemeMode.SOLID -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF0A0A0E), Color(0xFF101014)))
+                    else -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(SynthNight, SynthNightSurface))
                 }
             )
             .border(
@@ -809,10 +833,11 @@ private fun ThemePreviewCard(
                 .height(54.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(
-                    when (mode) {
-                        AppThemeMode.LIQUID_GLASS -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF081020), Color(0xFF0B1020)))
-                        AppThemeMode.SOLID -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF08080C), Color(0xFF08080C)))
-                        AppThemeMode.SYNTHWAVE -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF120826), SynthNight))
+                    when {
+                        pureBlack -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(PureBlack, PureBlack))
+                        mode == AppThemeMode.LIQUID_GLASS -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF081020), Color(0xFF0B1020)))
+                        mode == AppThemeMode.SOLID -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF08080C), Color(0xFF08080C)))
+                        else -> androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF120826), SynthNight))
                     }
                 ),
             contentAlignment = Alignment.Center,
@@ -960,6 +985,7 @@ private fun SwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass(RoundedCornerShape(20.dp))
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

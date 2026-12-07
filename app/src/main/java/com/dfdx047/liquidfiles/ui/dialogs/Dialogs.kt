@@ -6,11 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileBackend
 import com.dfdx047.liquidfiles.data.formatDate
@@ -78,12 +82,15 @@ import com.dfdx047.liquidfiles.data.tasks.ConflictResolution
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 import java.security.MessageDigest
 import java.text.DecimalFormat
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,6 +122,7 @@ private val FILE_EXT_CHIPS = listOf(".txt", ".md", ".xml", ".json", ".sh", ".ini
  * .json, .sh, .ini) ou extensão livre, com opção de abrir no editor embutido
  * logo após a criação.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CreateFileDialog(
     onDismiss: () -> Unit,
@@ -152,7 +160,10 @@ fun CreateFileDialog(
                 color = TextSecondary,
             )
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 FILE_EXT_CHIPS.forEach { chip ->
                     GlassChip(
                         text = chip,
@@ -222,9 +233,10 @@ fun FileActionsSheet(
     onAction: (FileAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val palette = LocalLiquidPalette.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF20B1020),
+        containerColor = palette.surface.copy(alpha = 0.97f),
         scrimColor = Color.Black.copy(alpha = 0.6f),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
@@ -239,8 +251,9 @@ fun FileActionsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 30.dp)
+                .padding(bottom = 26.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
             Text(
@@ -556,6 +569,8 @@ private fun ConflictSide(
 fun DetailsDialog(
     entry: BackendEntry,
     supportsMetadata: Boolean,
+    backendMode: BackendMode? = null,
+    safRootId: String? = null,
     onDismiss: () -> Unit,
     onChmod: (String) -> Unit,
     onChown: (String, String) -> Unit,
@@ -574,14 +589,14 @@ fun DetailsDialog(
     // ---- Etapa 3B: pasta → tamanho total + contagem recursiva (Dispatchers.IO)
     var folderStats by remember { mutableStateOf<FolderStats?>(null) }
     var folderLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(entry.path) {
+    LaunchedEffect(entry.path, backendMode, safRootId) {
         folderStats = null
         folderLoading = false
         if (entry.isDirectory) {
             folderLoading = true
             folderStats = withContext(Dispatchers.IO) {
                 val backend = runCatching {
-                    router.backendFor(router.routeFor(entry.path))
+                    router.backendFor(backendMode ?: router.routeFor(entry.path), safRootId)
                 }.getOrNull()
                 try {
                     backend?.let { computeFolderStats(it, entry.path) }
@@ -619,7 +634,7 @@ fun DetailsDialog(
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     val backend = runCatching {
-                        router.backendFor(router.routeFor(entry.path))
+                        router.backendFor(backendMode ?: router.routeFor(entry.path), safRootId)
                     }.getOrNull() ?: error("Backend indisponível para ${entry.path}")
                     try {
                         val digest = MessageDigest.getInstance("SHA-256")
@@ -630,6 +645,7 @@ fun DetailsDialog(
                             var processed = 0L
                             var lastPublish = 0L
                             while (true) {
+                                coroutineContext.ensureActive()
                                 val read = stream.read(buffer)
                                 if (read < 0) break
                                 digest.update(buffer, 0, read)
@@ -952,7 +968,7 @@ private fun GlassCheck(checked: Boolean, onClick: () -> Unit) {
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
-                tint = Color(0xFF04222B),
+                tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(17.dp),
             )
         }
@@ -1047,10 +1063,14 @@ private suspend fun computeFolderStats(backend: FileBackend, root: String): Fold
     var bytes = 0L
     var files = 0
     var folders = 0
+    val visited = mutableSetOf<String>()
     suspend fun walk(path: String) {
+        coroutineContext.ensureActive()
+        if (!visited.add(path)) return
         val children = runCatching { backend.list(path) }.getOrDefault(emptyList())
         for (child in children) {
-            if (child.isDirectory) {
+            coroutineContext.ensureActive()
+            if (child.isDirectory && !child.isSymlink) {
                 folders++
                 walk(child.path)
             } else {

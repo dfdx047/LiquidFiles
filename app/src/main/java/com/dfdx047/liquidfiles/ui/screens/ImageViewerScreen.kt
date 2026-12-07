@@ -334,12 +334,13 @@ private fun ZoomableImagePage(
                         val zoomChange = event.calculateZoom()
                         val panChange = event.calculatePan()
 
-                        // Só consome o gesto quando há pinça (2+ dedos) ou quando a
-                        // imagem já está ampliada; em escala 1f, o HorizontalPager
-                        // recebe o deslize horizontal normalmente.
-                        if (pressedCount > 1 || scale > 1.01f) {
+                        if (pressedCount > 1) {
+                            onZoomChanged(true)
+                        }
+                        if (pressedCount > 1 || (scale > 1.01f && panChange.getDistance() > 2f)) {
                             val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
                             scale = nextScale
+                            onZoomChanged(nextScale > 1.01f)
                             offset = if (nextScale <= 1.01f) {
                                 Offset.Zero
                             } else {

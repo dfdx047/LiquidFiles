@@ -7,9 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -20,10 +21,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,14 +63,19 @@ import com.dfdx047.liquidfiles.ui.screens.TextEditorScreen
 import com.dfdx047.liquidfiles.ui.screens.TrashScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
+import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         // Motor unificado: Shizuku/ADB + limpeza de cópias de cache > 24h
         ShizukuManager.init(this)
         DirectAdbTcpProvider.init(this)
@@ -112,56 +120,64 @@ private fun LiquidRoot() {
     var textEditorEntry by remember { mutableStateOf<TextEditorRequest?>(null) }
     var lastImageViewer by remember { mutableStateOf<ImageViewerState?>(null) }
     var lastTextEditor by remember { mutableStateOf<TextEditorRequest?>(null) }
-    LaunchedEffect(imageViewerState) {
+    SideEffect {
         if (imageViewerState != null) lastImageViewer = imageViewerState
-    }
-    LaunchedEffect(textEditorEntry) {
         if (textEditorEntry != null) lastTextEditor = textEditorEntry
     }
+    val activeViewer = imageViewerState ?: lastImageViewer
+    val activeEditor = textEditorEntry ?: lastTextEditor
     val appsViewModel: AppsViewModel = viewModel()
 
-    // Pede POST_NOTIFICATIONS na primeira tarefa (Android 13+) para a fila em segundo plano
-    // (vale para a fila legada da Fase 2 e para a fila da Etapa 3)
-    var notifRequested by remember { mutableStateOf(false) }
+    // Pede POST_NOTIFICATIONS apenas na primeira tarefa (sem coletar no LiquidRoot a cada tick)
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* recusa é tolerada: a fila continua no painel in-app */ }
-    val tasks by TaskManager.tasks.collectAsState()
-    val queueTasks by TaskQueueManager.tasks.collectAsState()
-    LaunchedEffect(tasks.isNotEmpty() || queueTasks.isNotEmpty()) {
-        if ((tasks.isNotEmpty() || queueTasks.isNotEmpty()) && !notifRequested &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            notifRequested = true
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            launch {
+                TaskQueueManager.tasks.first { it.isNotEmpty() }
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            launch {
+                TaskManager.tasks.first { it.isNotEmpty() }
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
         }
     }
 
+    val overlayScrimColor = LocalLiquidPalette.current.background.copy(alpha = 0.96f)
+
     Box(Modifier.fillMaxSize()) {
-        // Orbes de luz ambiente por trás de todo o conteúdo
+        // Orbes de luz ambiente únicos por trás de todo o conteúdo
         LiquidAmbientBackground()
 
-        // Rede de segurança da pilha de voltar: com visualizadores, Tarefas,
-        // Lixeira, Configurações ou Apps abertos, voltar fecha a camada do topo —
-        // nunca sai do aplicativo. (As telas filhas registram handlers mais
-        // específicos e têm prioridade.)
+        // Pilha de voltar alinhada com o z-order real dos overlays (topo primeiro)
         BackHandler(
-            enabled = imageViewerState != null ||
+            enabled = showSettings ||
+                showApps ||
+                imageViewerState != null ||
                 textEditorEntry != null ||
                 showTasks ||
-                showTrash ||
-                showApps ||
-                showSettings
+                showTrash
         ) {
             when {
+                showSettings -> showSettings = false
+                showApps -> showApps = false
                 imageViewerState != null -> imageViewerState = null
                 textEditorEntry != null -> textEditorEntry = null
                 showTasks -> showTasks = false
-                showTrash -> showTrash = false
-                showApps -> showApps = false
-                else -> showSettings = false
+                else -> showTrash = false
             }
         }
 
@@ -245,8 +261,7 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                Box(Modifier.fillMaxSize()) {
-                    LiquidAmbientBackground()
+                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
                     TrashScreen(
                         onClose = { showTrash = false },
                         onRestored = { viewModel.reloadAllTabs() },
@@ -261,8 +276,7 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                Box(Modifier.fillMaxSize()) {
-                    LiquidAmbientBackground()
+                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
                     TasksScreen(onClose = { showTasks = false })
                 }
             }
@@ -273,9 +287,8 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                lastTextEditor?.let { req ->
-                    Box(Modifier.fillMaxSize()) {
-                        LiquidAmbientBackground()
+                activeEditor?.let { req ->
+                    Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
                         TextEditorScreen(
                             entry = req.entry,
                             backendMode = req.backendMode,
@@ -294,7 +307,7 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                lastImageViewer?.let { viewer ->
+                activeViewer?.let { viewer ->
                     ImageViewerScreen(
                         images = viewer.images,
                         initialIndex = viewer.initialIndex,
@@ -337,8 +350,7 @@ private fun LiquidRoot() {
             enter = overlayEnter,
             exit = overlayExit,
         ) {
-            Box(Modifier.fillMaxSize()) {
-                LiquidAmbientBackground()
+            Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
                 AppsScreen(
                     viewModel = appsViewModel,
                     onClose = { showApps = false },
@@ -352,8 +364,7 @@ private fun LiquidRoot() {
             enter = overlayEnter,
             exit = overlayExit,
         ) {
-            Box(Modifier.fillMaxSize()) {
-                LiquidAmbientBackground()
+            Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
                 SettingsScreen(onClose = { showSettings = false })
             }
         }

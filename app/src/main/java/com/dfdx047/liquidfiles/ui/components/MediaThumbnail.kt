@@ -47,7 +47,7 @@ fun MediaThumbnail(
     val context = LocalContext.current
     val localFile = remember(entry.path, entry.lastModified) {
         if (!entry.isDirectory && isViewableImageName(entry.name) && entry.path.startsWith("/")) {
-            File(entry.path).takeIf { it.isFile && it.canRead() }
+            File(entry.path)
         } else {
             null
         }
