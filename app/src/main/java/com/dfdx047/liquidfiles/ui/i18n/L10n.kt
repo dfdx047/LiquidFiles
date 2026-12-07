@@ -3,6 +3,8 @@ package com.dfdx047.liquidfiles.ui.i18n
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.dfdx047.liquidfiles.data.apps.AppFilter
+import com.dfdx047.liquidfiles.data.apps.LibraryCategory
+import com.dfdx047.liquidfiles.data.apps.LibrarySortBy
 import com.dfdx047.liquidfiles.data.archive.CompressionLevel
 import com.dfdx047.liquidfiles.data.settings.AccentColor
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
@@ -136,6 +138,19 @@ fun AppFilter.localizedLabel(lang: AppLang): String = when (this) {
     AppFilter.USER -> tr("Usuário", "User", "Usuario", lang)
     AppFilter.SYSTEM -> tr("Sistema", "System", "Sistema", lang)
     AppFilter.ALL -> tr("Todos", "All", "Todos", lang)
+}
+
+fun LibraryCategory.localizedLabel(lang: AppLang): String = when (this) {
+    LibraryCategory.APPS -> "Apps"
+    LibraryCategory.IMAGES -> tr("Imagens", "Images", "Imágenes", lang)
+    LibraryCategory.VIDEOS -> tr("Vídeos", "Videos", "Videos", lang)
+    LibraryCategory.DOCUMENTS -> tr("Documentos", "Documents", "Documentos", lang)
+}
+
+fun LibrarySortBy.localizedLabel(lang: AppLang): String = when (this) {
+    LibrarySortBy.DATE -> tr("Data", "Date", "Fecha", lang)
+    LibrarySortBy.NAME -> tr("Nome", "Name", "Nombre", lang)
+    LibrarySortBy.SIZE -> tr("Tamanho", "Size", "Tamaño", lang)
 }
 
 fun TaskType.localizedLabel(lang: AppLang): String = when (this) {

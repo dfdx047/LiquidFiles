@@ -1,7 +1,12 @@
 package com.dfdx047.liquidfiles.ui.screens
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -9,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,80 +33,229 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.North
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.South
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.dfdx047.liquidfiles.data.FileKind
 import com.dfdx047.liquidfiles.data.apps.AppFilter
 import com.dfdx047.liquidfiles.data.apps.InstalledApp
 import com.dfdx047.liquidfiles.data.apps.InstalledAppsRepository
+import com.dfdx047.liquidfiles.data.apps.LibraryCategory
+import com.dfdx047.liquidfiles.data.apps.LibraryItem
+import com.dfdx047.liquidfiles.data.apps.LibraryRepository
+import com.dfdx047.liquidfiles.data.apps.LibrarySortBy
+import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.FileOpener
+import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
+import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
-import com.dfdx047.liquidfiles.ui.AppsUiState
+import com.dfdx047.liquidfiles.data.isEditableTextName
+import com.dfdx047.liquidfiles.data.kindOfName
+import com.dfdx047.liquidfiles.data.settings.DetailLevel
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.GlassPill
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
+import com.dfdx047.liquidfiles.ui.components.MediaThumbnail
+import com.dfdx047.liquidfiles.ui.components.VideoThumbnail
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.dialogs.DeleteDialog
+import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
+import com.dfdx047.liquidfiles.ui.i18n.AppLang
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
 import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
 
 /**
- * Tela "Apps Instalados": lista em vidro com filtro Usuário/Sistema/Todos,
- * busca instantânea, ícone real, seleção múltipla e ações em lote
- * (Backup APK, Desinstalar, Limpar cache, Info do sistema).
+ * Central de Biblioteca: Apps Instalados, Imagens, Vídeos e Documentos com
+ * alternância Lista <-> Grade, modo compacto, nível de detalhes, busca,
+ * ordenação e ações rápidas (Visualizar, Abrir pasta, Compartilhar, Lixeira,
+ * Propriedades SHA-256).
  */
 @Composable
 fun AppsScreen(
     viewModel: AppsViewModel,
     onClose: () -> Unit,
+    onOpenImageViewer: (images: List<BackendEntry>, index: Int) -> Unit = { _, _ -> },
+    onOpenTextEditor: (entry: BackendEntry) -> Unit = {},
+    onOpenFolder: (path: String) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ui = viewModel.uiState
+    val settings by SettingsRepository.settings.collectAsState()
+    val lang = LocalAppLang.current
+    val palette = LocalLiquidPalette.current
 
-    // Voltar: limpa a seleção ativa ou fecha a tela e volta para Arquivos —
-    // nunca sai do aplicativo
+    val compact = settings.topBarCompact
+    val detailLevel = settings.detailLevel
+    val isGrid = settings.isGridView
+
+    var contextItem by remember { mutableStateOf<LibraryItem?>(null) }
+    var detailsTarget by remember { mutableStateOf<BackendEntry?>(null) }
+    var deleteTargets by remember { mutableStateOf<List<BackendEntry>?>(null) }
+
+    val hasSelection = if (ui.category == LibraryCategory.APPS) {
+        ui.selection.isNotEmpty()
+    } else {
+        ui.mediaSelection.isNotEmpty()
+    }
+
     BackHandler {
-        if (ui.selectionMode && ui.selection.isNotEmpty()) {
+        if (hasSelection || ui.selectionMode) {
             viewModel.clearSelection()
         } else {
             onClose()
+        }
+    }
+
+    fun openMediaItem(item: LibraryItem, index: Int) {
+        when (item.category) {
+            LibraryCategory.IMAGES -> {
+                val entries = ui.items.map { it.toBackendEntry() }
+                onOpenImageViewer(entries, index.coerceIn(0, (entries.size - 1).coerceAtLeast(0)))
+            }
+            LibraryCategory.DOCUMENTS -> {
+                if (isEditableTextName(item.name)) {
+                    onOpenTextEditor(item.toBackendEntry())
+                } else {
+                    scope.launch {
+                        val intent = withContext(Dispatchers.IO) {
+                            val backend = LocalFileBackend()
+                            try {
+                                FileOpener.viewIntentFor(context, backend, item.toBackendEntry())
+                            } finally {
+                                backend.close()
+                            }
+                        }
+                        if (intent != null) {
+                            runCatching { context.startActivity(intent) }
+                                .onFailure {
+                                    viewModel.showMessage(
+                                        tr("Nenhum app encontrado para abrir", "No app found to open file", "Ninguna app para abrir el archivo"),
+                                    )
+                                }
+                        } else {
+                            viewModel.showMessage(
+                                tr("Falha ao abrir ${item.name}", "Failed to open ${item.name}", "Error al abrir ${item.name}"),
+                            )
+                        }
+                    }
+                }
+            }
+            LibraryCategory.VIDEOS -> {
+                scope.launch {
+                    val intent = withContext(Dispatchers.IO) {
+                        val backend = LocalFileBackend()
+                        try {
+                            FileOpener.viewIntentFor(context, backend, item.toBackendEntry())
+                        } finally {
+                            backend.close()
+                        }
+                    }
+                    if (intent != null) {
+                        runCatching { context.startActivity(intent) }
+                            .onFailure {
+                                viewModel.showMessage(
+                                    tr("Nenhum player encontrado", "No video player found", "Ningún reproductor encontrado"),
+                                )
+                            }
+                    }
+                }
+            }
+            LibraryCategory.APPS -> Unit
+        }
+    }
+
+    fun shareMediaItems(items: List<LibraryItem>) {
+        if (items.isEmpty()) return
+        scope.launch {
+            val intent = buildShareIntent(context, items)
+            if (intent != null) {
+                runCatching { context.startActivity(intent) }
+            } else {
+                viewModel.showMessage(
+                    tr("Não foi possível compartilhar", "Could not share selection", "No se pudo compartir"),
+                )
+            }
         }
     }
 
@@ -110,7 +266,7 @@ fun AppsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             GlassIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -121,25 +277,46 @@ fun AppsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .liquidGlass(RoundedCornerShape(50))
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Rounded.Apps,
+                        imageVector = categoryIcon(ui.category),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(9.dp))
                     Text(
-                        text = s("Apps Instalados", "Installed Apps", "Apps instaladas"),
+                        text = s("Biblioteca", "Library", "Biblioteca"),
                         color = TextPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.width(8.dp))
+                    if (!ui.loading) {
+                        Text(
+                            text = "${ui.currentCount}",
+                            color = palette.accent,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
-            if (!ui.selectionMode) {
+            GlassIconButton(
+                icon = if (isGrid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                contentDescription = if (isGrid) {
+                    s("Modo Lista", "List View", "Vista de lista")
+                } else {
+                    s("Modo Grade", "Grid View", "Vista de cuadrícula")
+                },
+                onClick = { SettingsRepository.setGridView(!isGrid) },
+                tint = if (isGrid) palette.accent else TextPrimary,
+            )
+            if (!hasSelection) {
                 GlassIconButton(
                     icon = Icons.Rounded.SelectAll,
                     contentDescription = s("Selecionar tudo", "Select all", "Seleccionar todo"),
@@ -148,7 +325,31 @@ fun AppsScreen(
             }
         }
 
-        // ------------------------------------------------------------ busca + filtros (empilhados em 2 linhas para zero corte em 360dp)
+        // ------------------------------------------------------------ abas horizontais Liquid Glass
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LibraryCategory.entries.forEach { cat ->
+                val count = ui.categoryCounts[cat]
+                val label = if (count != null) {
+                    "${cat.localizedLabel(lang)} ($count)"
+                } else {
+                    cat.localizedLabel(lang)
+                }
+                GlassChip(
+                    text = label,
+                    icon = categoryIcon(cat),
+                    selected = ui.category == cat,
+                    onClick = { viewModel.selectCategory(cat) },
+                )
+            }
+        }
+
+        // ------------------------------------------------------------ busca + filtros/ordenação
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -158,32 +359,52 @@ fun AppsScreen(
             GlassTextField(
                 value = ui.query,
                 onValueChange = { viewModel.setQuery(it) },
-                placeholder = s(
-                    "Buscar app ou pacote…",
-                    "Search app or package…",
-                    "Buscar app o paquete…",
-                ),
+                placeholder = if (ui.category == LibraryCategory.APPS) {
+                    s("Buscar app ou pacote…", "Search app or package…", "Buscar app o paquete…")
+                } else {
+                    s("Buscar por nome ou pasta…", "Search by name or folder…", "Buscar por nombre o carpeta…")
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
-            val lang = LocalAppLang.current
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppFilter.entries.forEach { filter ->
+                if (ui.category == LibraryCategory.APPS) {
+                    AppFilter.entries.forEach { filter ->
+                        GlassChip(
+                            text = filter.localizedLabel(lang),
+                            onClick = { viewModel.setFilter(filter) },
+                            selected = ui.filter == filter,
+                        )
+                    }
+                } else {
+                    LibrarySortBy.entries.forEach { sort ->
+                        GlassChip(
+                            text = sort.localizedLabel(lang),
+                            onClick = { viewModel.setSortBy(sort) },
+                            selected = ui.sortBy == sort,
+                        )
+                    }
                     GlassChip(
-                        text = filter.localizedLabel(lang),
-                        onClick = { viewModel.setFilter(filter) },
-                        selected = ui.filter == filter,
+                        text = if (ui.ascending) {
+                            s("Crescente", "Asc", "Asc")
+                        } else {
+                            s("Decrescente", "Desc", "Desc")
+                        },
+                        icon = if (ui.ascending) Icons.Rounded.North else Icons.Rounded.South,
+                        onClick = { viewModel.toggleAscending() },
+                        selected = true,
                     )
                 }
             }
         }
 
-        // ------------------------------------------------------------ lista
+        // ------------------------------------------------------------ conteúdo da aba
         Box(Modifier.fillMaxSize()) {
-            val listState = rememberLazyListState()
-            if (ui.apps.isEmpty() && ui.loading) {
+            val emptyList = if (ui.category == LibraryCategory.APPS) ui.apps.isEmpty() else ui.items.isEmpty()
+            if (emptyList && ui.loading) {
                 Column(
                     Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -191,12 +412,12 @@ fun AppsScreen(
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        s("Carregando apps…", "Loading apps…", "Cargando apps…"),
+                        s("Carregando…", "Loading…", "Cargando…"),
                         color = TextSecondary,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-            } else if (ui.apps.isEmpty()) {
+            } else if (emptyList) {
                 Column(
                     Modifier
                         .align(Alignment.Center)
@@ -215,7 +436,7 @@ fun AppsScreen(
                                         "Sin resultados para \"${ui.query}\"",
                                     )
                                 } else {
-                                    s("Nenhum app", "No apps", "Ninguna app")
+                                    s("Nenhum item encontrado", "No items found", "No se encontraron elementos")
                                 },
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -223,41 +444,153 @@ fun AppsScreen(
                         }
                     }
                 }
-            }
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Esmaecimento em vidro fosco nas bordas (tema ativo)
-                    .frostedScrollEdge(listState),
-                state = listState,
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 160.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(ui.apps, key = { it.packageName }) { app ->
-                    AppRow(
-                        app = app,
-                        selected = app.packageName in ui.selection,
-                        onTap = {
-                            if (ui.selectionMode) viewModel.toggleSelection(app.packageName)
-                            else viewModel.openDetails(app.packageName)
-                        },
-                        onLongPress = { viewModel.toggleSelection(app.packageName) },
-                    )
+            } else if (ui.category == LibraryCategory.APPS) {
+                if (isGrid) {
+                    val gridState = rememberLazyGridState()
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = if (compact) 92.dp else 108.dp),
+                        state = gridState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .frostedScrollEdge(gridState),
+                        contentPadding = PaddingValues(
+                            start = if (compact) 8.dp else 12.dp,
+                            end = if (compact) 8.dp else 12.dp,
+                            top = 4.dp,
+                            bottom = 160.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+                    ) {
+                        gridItems(ui.apps, key = { it.packageName }) { app ->
+                            AppGridCard(
+                                app = app,
+                                selected = app.packageName in ui.selection,
+                                compactMode = compact,
+                                detailLevel = detailLevel,
+                                onTap = {
+                                    if (ui.selectionMode) viewModel.toggleSelection(app.packageName)
+                                    else viewModel.openDetails(app.packageName)
+                                },
+                                onLongPress = { viewModel.toggleSelection(app.packageName) },
+                            )
+                        }
+                    }
+                } else {
+                    val listState = rememberLazyListState()
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .frostedScrollEdge(listState),
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = if (compact) 10.dp else 14.dp,
+                            end = if (compact) 10.dp else 14.dp,
+                            top = 4.dp,
+                            bottom = 160.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
+                    ) {
+                        items(ui.apps, key = { it.packageName }) { app ->
+                            AppRow(
+                                app = app,
+                                selected = app.packageName in ui.selection,
+                                compactMode = compact,
+                                detailLevel = detailLevel,
+                                onTap = {
+                                    if (ui.selectionMode) viewModel.toggleSelection(app.packageName)
+                                    else viewModel.openDetails(app.packageName)
+                                },
+                                onLongPress = { viewModel.toggleSelection(app.packageName) },
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (isGrid) {
+                    val gridState = rememberLazyGridState()
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = if (compact) 92.dp else 108.dp),
+                        state = gridState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .frostedScrollEdge(gridState),
+                        contentPadding = PaddingValues(
+                            start = if (compact) 8.dp else 12.dp,
+                            end = if (compact) 8.dp else 12.dp,
+                            top = 4.dp,
+                            bottom = 160.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+                    ) {
+                        gridItemsIndexed(ui.items, key = { _, item -> item.path }) { index, item ->
+                            LibraryGridCard(
+                                item = item,
+                                selected = item.path in ui.mediaSelection,
+                                compactMode = compact,
+                                detailLevel = detailLevel,
+                                onTap = {
+                                    if (ui.selectionMode) viewModel.toggleMediaSelection(item.path)
+                                    else openMediaItem(item, index)
+                                },
+                                onLongPress = { viewModel.toggleMediaSelection(item.path) },
+                                onMoreClick = { contextItem = item },
+                            )
+                        }
+                    }
+                } else {
+                    val listState = rememberLazyListState()
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .frostedScrollEdge(listState),
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = if (compact) 10.dp else 14.dp,
+                            end = if (compact) 10.dp else 14.dp,
+                            top = 4.dp,
+                            bottom = 160.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
+                    ) {
+                        itemsIndexed(ui.items, key = { _, item -> item.path }) { index, item ->
+                            LibraryRow(
+                                item = item,
+                                selected = item.path in ui.mediaSelection,
+                                compactMode = compact,
+                                detailLevel = detailLevel,
+                                onTap = {
+                                    if (ui.selectionMode) viewModel.toggleMediaSelection(item.path)
+                                    else openMediaItem(item, index)
+                                },
+                                onLongPress = { viewModel.toggleMediaSelection(item.path) },
+                                onMoreClick = { contextItem = item },
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    // ------------------------------------------------------------ barras flutuantes
+    // ------------------------------------------------------------ barras flutuantes (zero sobreposição)
+    val bottomClearance by animateDpAsState(
+        targetValue = 14.dp,
+        animationSpec = tween(180),
+        label = "appsBottomClearance",
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
             .navigationBarsPadding()
-            .padding(bottom = 12.dp),
+            .padding(start = 14.dp, end = 14.dp, bottom = bottomClearance),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             AnimatedVisibility(
                 visible = ui.message != null,
                 enter = fadeIn() + slideInVertically { it },
@@ -265,7 +598,6 @@ fun AppsScreen(
             ) {
                 ui.message?.let { msg ->
                     GlassPill(
-                        modifier = Modifier.padding(bottom = 8.dp),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
                     ) {
                         Text(msg, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
@@ -274,7 +606,7 @@ fun AppsScreen(
             }
 
             AnimatedVisibility(
-                visible = ui.selectionMode && ui.selection.isNotEmpty(),
+                visible = ui.category == LibraryCategory.APPS && ui.selectionMode && ui.selection.isNotEmpty(),
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it },
             ) {
@@ -335,14 +667,144 @@ fun AppsScreen(
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = ui.category != LibraryCategory.APPS && ui.mediaSelection.isNotEmpty(),
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+            ) {
+                val selectedItems = remember(ui.items, ui.mediaSelection) {
+                    ui.items.filter { it.path in ui.mediaSelection }
+                }
+                GlassPill(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = s(
+                            "${ui.mediaSelection.size} selecionado(s)",
+                            "${ui.mediaSelection.size} selected",
+                            "${ui.mediaSelection.size} seleccionado(s)",
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GlassIconButton(
+                            icon = Icons.Rounded.Share,
+                            contentDescription = s("Compartilhar", "Share", "Compartir"),
+                            onClick = {
+                                shareMediaItems(selectedItems)
+                                viewModel.clearSelection()
+                            },
+                            size = 40.dp,
+                        )
+                        if (selectedItems.size == 1) {
+                            GlassIconButton(
+                                icon = Icons.Rounded.FolderOpen,
+                                contentDescription = s("Abrir pasta do arquivo", "Open file folder", "Abrir carpeta del archivo"),
+                                onClick = {
+                                    val parent = selectedItems.first().parentPath
+                                    viewModel.clearSelection()
+                                    onOpenFolder(parent)
+                                },
+                                size = 40.dp,
+                            )
+                            GlassIconButton(
+                                icon = Icons.Rounded.Info,
+                                contentDescription = s("Propriedades", "Properties", "Propiedades"),
+                                onClick = {
+                                    detailsTarget = selectedItems.first().toBackendEntry()
+                                    viewModel.clearSelection()
+                                },
+                                size = 40.dp,
+                            )
+                        }
+                        GlassIconButton(
+                            icon = Icons.Rounded.Delete,
+                            contentDescription = s("Excluir", "Delete", "Eliminar"),
+                            onClick = {
+                                deleteTargets = selectedItems.map { it.toBackendEntry() }
+                            },
+                            size = 40.dp,
+                            tint = Color(0xFFFF8A96),
+                        )
+                        GlassIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = s("Fechar seleção", "Close selection", "Cerrar selección"),
+                            onClick = { viewModel.clearSelection() },
+                            size = 40.dp,
+                        )
+                    }
+                }
+            }
         }
     }
+
+    // ------------------------------------------------------------ menu de contexto de mídia/documento
+    contextItem?.let { item ->
+        LibraryItemActionsSheet(
+            item = item,
+            onDismiss = { contextItem = null },
+            onOpen = {
+                val idx = ui.items.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
+                contextItem = null
+                openMediaItem(item, idx)
+            },
+            onOpenFolder = {
+                val parent = item.parentPath
+                contextItem = null
+                onOpenFolder(parent)
+            },
+            onShare = {
+                contextItem = null
+                shareMediaItems(listOf(item))
+            },
+            onProperties = {
+                contextItem = null
+                detailsTarget = item.toBackendEntry()
+            },
+            onDelete = {
+                contextItem = null
+                deleteTargets = listOf(item.toBackendEntry())
+            },
+        )
+    }
+
+    detailsTarget?.let { entry ->
+        DetailsDialog(
+            entry = entry,
+            supportsMetadata = false,
+            backendMode = BackendMode.LOCAL,
+            safRootId = null,
+            onDismiss = { detailsTarget = null },
+            onChmod = {},
+            onChown = { _, _ -> },
+        )
+    }
+
+    deleteTargets?.let { entries ->
+        DeleteDialog(
+            entries = entries,
+            onDismiss = { deleteTargets = null },
+            onDelete = { items, toTrash ->
+                deleteTargets = null
+                viewModel.deleteMediaEntries(items, toTrash)
+            },
+        )
+    }
 }
+
+// ------------------------------------------------------------ cards e linhas
 
 @Composable
 private fun AppRow(
     app: InstalledApp,
     selected: Boolean,
+    compactMode: Boolean,
+    detailLevel: DetailLevel,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -350,6 +812,9 @@ private fun AppRow(
     val icon by produceState<android.graphics.drawable.Drawable?>(initialValue = null, app.packageName) {
         value = InstalledAppsRepository.iconFor(context, app.packageName)
     }
+    val boxSize = if (compactMode) 34.dp else 44.dp
+    val imgSize = if (compactMode) 24.dp else 30.dp
+    val radius = if (compactMode) 14.dp else 18.dp
 
     Row(
         modifier = Modifier
@@ -357,8 +822,8 @@ private fun AppRow(
             .then(
                 if (selected) {
                     Modifier
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(radius))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(radius))
                 } else {
                     Modifier
                 }
@@ -366,12 +831,15 @@ private fun AppRow(
             .pointerInput(app.packageName) {
                 detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() })
             }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(
+                horizontal = if (compactMode) 8.dp else 12.dp,
+                vertical = if (compactMode) 5.dp else 9.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(boxSize)
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), CircleShape)
                 .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), CircleShape),
             contentAlignment = Alignment.Center,
@@ -381,57 +849,623 @@ private fun AppRow(
                 Image(
                     bitmap = bitmap,
                     contentDescription = null,
-                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+                    modifier = Modifier.size(imgSize).clip(RoundedCornerShape(8.dp)),
                 )
             } else {
-                Icon(Icons.Rounded.Android, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.Android, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(if (compactMode) 18.dp else 22.dp))
             }
         }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = if (compactMode) 9.dp else 12.dp),
         ) {
             Text(
                 text = app.label,
                 color = TextPrimary,
-                style = MaterialTheme.typography.bodyLarge,
+                style = if (compactMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (detailLevel != DetailLevel.MINIMAL) {
+                val sub = buildList {
+                    if (detailLevel == DetailLevel.FULL) add(app.packageName)
+                    add("v${app.versionName}")
+                    add(formatSize(app.sizeBytes))
+                    if (app.splitCount > 0) add("${app.splitCount + 1} splits")
+                    if (app.isSystem) add(tr("Sistema", "System", "Sistema", LocalAppLang.current))
+                }.joinToString(" · ")
+                Text(
+                    text = sub,
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (selected) {
+            SelectedBadge()
+        }
+    }
+}
+
+@Composable
+private fun AppGridCard(
+    app: InstalledApp,
+    selected: Boolean,
+    compactMode: Boolean,
+    detailLevel: DetailLevel,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val context = LocalContext.current
+    val icon by produceState<android.graphics.drawable.Drawable?>(initialValue = null, app.packageName) {
+        value = InstalledAppsRepository.iconFor(context, app.packageName)
+    }
+    val cardRadius = if (compactMode) 16.dp else 20.dp
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(cardRadius))
+                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(cardRadius))
+                } else {
+                    Modifier.liquidGlass(RoundedCornerShape(cardRadius))
+                },
+            )
+            .pointerInput(app.packageName) {
+                detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() })
+            }
+            .padding(if (compactMode) 6.dp else 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.25f)
+                .clip(RoundedCornerShape(if (compactMode) 11.dp else 14.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (icon != null) {
+                val bitmap = remember(icon) { icon!!.toImageBitmap() }
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(if (compactMode) 36.dp else 46.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Android,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(if (compactMode) 28.dp else 36.dp),
+                )
+            }
+            if (selected) {
+                Box(Modifier.align(Alignment.TopStart).padding(5.dp)) {
+                    SelectedBadge(small = true)
+                }
+            }
+        }
+        Spacer(Modifier.height(if (compactMode) 4.dp else 7.dp))
+        Text(
+            text = app.label,
+            color = TextPrimary,
+            style = if (compactMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().height(if (compactMode) 28.dp else 34.dp),
+        )
+        if (detailLevel != DetailLevel.MINIMAL) {
+            val meta = if (detailLevel == DetailLevel.FULL) {
+                "v${app.versionName} · ${formatSize(app.sizeBytes)}"
+            } else {
+                formatSize(app.sizeBytes)
+            }
             Text(
-                text = "${app.packageName} · v${app.versionName} · ${formatSize(app.sizeBytes)}" +
-                    if (app.splitCount > 0) {
-                        " · ${app.splitCount + 1} splits"
-                    } else if (app.isSystem) {
-                        s(" · Sistema", " · System", " · Sistema")
-                    } else {
-                        ""
-                    },
+                text = meta,
                 color = TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Check,
-                    null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(16.dp),
+    }
+}
+
+@Composable
+private fun LibraryRow(
+    item: LibraryItem,
+    selected: Boolean,
+    compactMode: Boolean,
+    detailLevel: DetailLevel,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val lang = LocalAppLang.current
+    val thumbSize = if (compactMode) 34.dp else 44.dp
+    val radius = if (compactMode) 14.dp else 18.dp
+    val docColor = documentColor(item.name)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(radius))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(radius))
+                } else {
+                    Modifier
+                }
+            )
+            .pointerInput(item.path) {
+                detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() })
+            }
+            .padding(
+                horizontal = if (compactMode) 8.dp else 12.dp,
+                vertical = if (compactMode) 4.dp else 8.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (item.category) {
+            LibraryCategory.IMAGES -> {
+                MediaThumbnail(
+                    entry = item.toBackendEntry(),
+                    thumbnailSizePx = 140,
+                    modifier = Modifier
+                        .size(thumbSize)
+                        .clip(RoundedCornerShape(if (compactMode) 9.dp else 12.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(if (compactMode) 9.dp else 12.dp)),
                 )
             }
+            LibraryCategory.VIDEOS -> {
+                VideoThumbnail(
+                    contentUri = item.contentUri,
+                    filePath = item.path,
+                    name = item.name,
+                    thumbnailSizePx = 140,
+                    fallbackIconSize = if (compactMode) 18.dp else 22.dp,
+                    modifier = Modifier
+                        .size(thumbSize)
+                        .clip(RoundedCornerShape(if (compactMode) 9.dp else 12.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(if (compactMode) 9.dp else 12.dp)),
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .size(thumbSize)
+                        .background(docColor.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = documentIcon(item.name),
+                        contentDescription = null,
+                        tint = docColor,
+                        modifier = Modifier.size(if (compactMode) 18.dp else 22.dp),
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = if (compactMode) 9.dp else 12.dp),
+        ) {
+            Text(
+                text = item.name,
+                color = TextPrimary,
+                style = if (compactMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (detailLevel != DetailLevel.MINIMAL) {
+                val dur = if (item.durationMs > 0L) LibraryRepository.formatDuration(item.durationMs) else ""
+                val res = if (item.width > 0 && item.height > 0) "${item.width}x${item.height}" else ""
+                val ext = item.name.substringAfterLast('.', "").uppercase(Locale.ROOT)
+                val line1 = buildList {
+                    add(formatSize(item.size))
+                    if (dur.isNotEmpty()) add(dur)
+                    if (detailLevel == DetailLevel.FULL && res.isNotEmpty()) add(res)
+                    if (detailLevel == DetailLevel.FULL && item.category == LibraryCategory.DOCUMENTS && ext.isNotEmpty()) add(ext)
+                    add(formatDate(item.lastModified))
+                }.joinToString(" · ")
+                Text(
+                    text = line1,
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (detailLevel == DetailLevel.FULL) {
+                    val parentLabel = item.parentPath.replace("/storage/emulated/0", tr("Interno", "Internal", "Interno", lang))
+                    Text(
+                        text = parentLabel,
+                        color = TextSecondary.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(if (compactMode) 28.dp else 34.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onMoreClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = s("Opções de ${item.name}", "Options for ${item.name}", "Opciones de ${item.name}"),
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        if (selected) {
+            SelectedBadge()
         }
     }
 }
-/** Drawable → ImageBitmap para exibição via Image. */
+
+@Composable
+private fun LibraryGridCard(
+    item: LibraryItem,
+    selected: Boolean,
+    compactMode: Boolean,
+    detailLevel: DetailLevel,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val cardRadius = if (compactMode) 16.dp else 20.dp
+    val docColor = documentColor(item.name)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(cardRadius))
+                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(cardRadius))
+                } else {
+                    Modifier.liquidGlass(RoundedCornerShape(cardRadius))
+                },
+            )
+            .pointerInput(item.path) {
+                detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() })
+            }
+            .padding(if (compactMode) 5.dp else 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.12f)
+                .clip(RoundedCornerShape(if (compactMode) 11.dp else 14.dp))
+                .background(
+                    if (item.category == LibraryCategory.DOCUMENTS) docColor.copy(alpha = 0.12f)
+                    else Color.Transparent,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (item.category) {
+                LibraryCategory.IMAGES -> {
+                    MediaThumbnail(
+                        entry = item.toBackendEntry(),
+                        thumbnailSizePx = 280,
+                        fallbackIconSize = if (compactMode) 24.dp else 32.dp,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                LibraryCategory.VIDEOS -> {
+                    VideoThumbnail(
+                        contentUri = item.contentUri,
+                        filePath = item.path,
+                        name = item.name,
+                        thumbnailSizePx = 280,
+                        fallbackIconSize = if (compactMode) 24.dp else 32.dp,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    val dur = LibraryRepository.formatDuration(item.durationMs)
+                    if (dur.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(5.dp)
+                                .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = dur,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Icon(
+                        imageVector = documentIcon(item.name),
+                        contentDescription = null,
+                        tint = docColor,
+                        modifier = Modifier.size(if (compactMode) 28.dp else 36.dp),
+                    )
+                }
+            }
+
+            if (selected) {
+                Box(Modifier.align(Alignment.TopStart).padding(5.dp)) {
+                    SelectedBadge(small = true)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(if (compactMode) 22.dp else 26.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.40f))
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = s("Opções de ${item.name}", "Options for ${item.name}", "Opciones de ${item.name}"),
+                    tint = Color.White,
+                    modifier = Modifier.size(if (compactMode) 12.dp else 14.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(if (compactMode) 4.dp else 7.dp))
+
+        Text(
+            text = item.name,
+            color = TextPrimary,
+            style = if (compactMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (compactMode) 28.dp else 34.dp),
+        )
+
+        if (detailLevel != DetailLevel.MINIMAL) {
+            val res = if (item.width > 0 && item.height > 0) "${item.width}x${item.height}" else ""
+            val meta = if (detailLevel == DetailLevel.FULL) {
+                buildList {
+                    add(formatSize(item.size))
+                    if (res.isNotEmpty()) add(res)
+                    add(formatDate(item.lastModified))
+                }.joinToString(" · ")
+            } else {
+                formatSize(item.size)
+            }
+            Text(
+                text = meta,
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                maxLines = if (detailLevel == DetailLevel.FULL) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryItemActionsSheet(
+    item: LibraryItem,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onOpenFolder: () -> Unit,
+    onShare: () -> Unit,
+    onProperties: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = LocalLiquidPalette.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface.copy(alpha = 0.97f),
+        scrimColor = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp)
+                    .size(width = 44.dp, height = 5.dp)
+                    .background(Color.White.copy(alpha = 0.25f), CircleShape),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+            )
+            Text(
+                text = "${formatSize(item.size)} · ${item.parentPath}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(14.dp))
+
+            LibraryActionRow(
+                icon = Icons.Rounded.OpenInNew,
+                title = s("Abrir", "Open", "Abrir"),
+                subtitle = s("Abrir arquivo no visualizador ou app padrão", "Open in built-in viewer or default app", "Abrir en visor integrado o app predeterminada"),
+                onClick = onOpen,
+            )
+            LibraryActionRow(
+                icon = Icons.Rounded.FolderOpen,
+                title = s("Abrir pasta do arquivo", "Open file folder", "Abrir carpeta del archivo"),
+                subtitle = item.parentPath,
+                onClick = onOpenFolder,
+            )
+            LibraryActionRow(
+                icon = Icons.Rounded.Share,
+                title = s("Compartilhar", "Share", "Compartir"),
+                subtitle = s("Enviar para outro aplicativo", "Send to another app", "Enviar a otra aplicación"),
+                onClick = onShare,
+            )
+            LibraryActionRow(
+                icon = Icons.Rounded.Info,
+                title = s("Propriedades (SHA-256)", "Properties (SHA-256)", "Propiedades (SHA-256)"),
+                subtitle = s("Tamanho, datas e soma de verificação SHA-256", "Size, dates, and SHA-256 checksum", "Tamaño, fechas y suma SHA-256"),
+                onClick = onProperties,
+            )
+            LibraryActionRow(
+                icon = Icons.Rounded.Delete,
+                title = s("Excluir (Lixeira)", "Delete (Trash)", "Eliminar (Papelera)"),
+                subtitle = s("Mover para a Lixeira ou remover definitivamente", "Move to Trash or delete permanently", "Mover a la Papelera o eliminar"),
+                tint = Color(0xFFFF8A96),
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .liquidGlass(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            Text(
+                subtitle,
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectedBadge(small: Boolean = false) {
+    Box(
+        modifier = Modifier
+            .size(if (small) 20.dp else 24.dp)
+            .background(MaterialTheme.colorScheme.primary, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Rounded.Check,
+            null,
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(if (small) 13.dp else 16.dp),
+        )
+    }
+}
+
+private fun categoryIcon(category: LibraryCategory): ImageVector = when (category) {
+    LibraryCategory.APPS -> Icons.Rounded.Apps
+    LibraryCategory.IMAGES -> Icons.Rounded.Image
+    LibraryCategory.VIDEOS -> Icons.Rounded.Movie
+    LibraryCategory.DOCUMENTS -> Icons.Rounded.Description
+}
+
+private fun documentIcon(name: String): ImageVector {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return when (ext) {
+        "pdf" -> Icons.Rounded.PictureAsPdf
+        "zip", "rar", "7z", "tar", "gz" -> Icons.Rounded.FolderZip
+        else -> when (kindOfName(name, false)) {
+            FileKind.CODE -> Icons.Rounded.Code
+            FileKind.AUDIO -> Icons.Rounded.AudioFile
+            FileKind.TEXT -> Icons.Rounded.Description
+            else -> Icons.Rounded.InsertDriveFile
+        }
+    }
+}
+
+private fun documentColor(name: String): Color {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return when (ext) {
+        "pdf" -> Color(0xFFFF6B7A)
+        "doc", "docx", "odt", "rtf" -> Color(0xFF60A5FA)
+        "xls", "xlsx", "ods", "csv" -> Color(0xFF4ADE80)
+        "ppt", "pptx", "odp" -> Color(0xFFFB923C)
+        "epub" -> Color(0xFFA78BFA)
+        else -> Color(0xFF38BDF8)
+    }
+}
+
+private suspend fun buildShareIntent(context: Context, items: List<LibraryItem>): Intent? =
+    withContext(Dispatchers.IO) {
+        val uris = items.mapNotNull { item ->
+            val file = File(item.path)
+            if (!file.isFile) return@mapNotNull null
+            runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrNull() ?: item.contentUri
+        }
+        if (uris.isEmpty()) return@withContext null
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND)
+                .setType(items.first().mimeType.ifBlank { "*/*" })
+                .putExtra(Intent.EXTRA_STREAM, uris.first())
+                .apply { clipData = ClipData.newRawUri(items.first().name, uris.first()) }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE)
+                .setType("*/*")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        Intent.createChooser(intent, tr("Compartilhar", "Share", "Compartir"))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+/** Drawable -> ImageBitmap para exibição via Image. */
 private fun android.graphics.drawable.Drawable.toImageBitmap(): androidx.compose.ui.graphics.ImageBitmap {
     val w = intrinsicWidth.coerceAtLeast(1)
     val h = intrinsicHeight.coerceAtLeast(1)

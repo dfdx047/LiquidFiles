@@ -154,17 +154,17 @@ private fun LiquidRoot() {
         // Pilha de voltar alinhada com o z-order real dos overlays (topo primeiro)
         BackHandler(
             enabled = showSettings ||
-                showApps ||
                 imageViewerState != null ||
                 textEditorEntry != null ||
+                showApps ||
                 showTasks ||
                 showTrash
         ) {
             when {
                 showSettings -> showSettings = false
-                showApps -> showApps = false
                 imageViewerState != null -> imageViewerState = null
                 textEditorEntry != null -> textEditorEntry = null
+                showApps -> showApps = false
                 showTasks -> showTasks = false
                 else -> showTrash = false
             }
@@ -270,6 +270,40 @@ private fun LiquidRoot() {
                 }
             }
 
+            // Central de Biblioteca & Apps em overlay (antes dos visualizadores para que imagens/documentos abram por cima)
+            AnimatedVisibility(
+                visible = showApps,
+                enter = overlayEnter,
+                exit = overlayExit,
+            ) {
+                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                    AppsScreen(
+                        viewModel = appsViewModel,
+                        onClose = { showApps = false },
+                        onOpenImageViewer = { images, index ->
+                            imageViewerState = ImageViewerState(
+                                images = images,
+                                initialIndex = index,
+                                backendMode = BackendMode.LOCAL,
+                                safRootId = null,
+                            )
+                        },
+                        onOpenTextEditor = { entry ->
+                            textEditorEntry = TextEditorRequest(
+                                entry = entry,
+                                backendMode = BackendMode.LOCAL,
+                                safRootId = null,
+                                startInEditMode = false,
+                            )
+                        },
+                        onOpenFolder = { path ->
+                            showApps = false
+                            viewModel.openAbsolute(path)
+                        },
+                    )
+                }
+            }
+
             // Etapa 6B: editor embutido de Texto/XML/Markdown/código
             AnimatedVisibility(
                 visible = textEditorEntry != null,
@@ -340,20 +374,6 @@ private fun LiquidRoot() {
             }
         } else {
             WelcomeScreen(onGranted = { granted = true })
-        }
-
-        // Gerenciador de Apps em overlay de tela cheia
-        AnimatedVisibility(
-            visible = showApps,
-            enter = overlayEnter,
-            exit = overlayExit,
-        ) {
-            Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
-                AppsScreen(
-                    viewModel = appsViewModel,
-                    onClose = { showApps = false },
-                )
-            }
         }
 
         // Tela de Configurações em overlay de tela cheia (tema ativo por trás)

@@ -423,17 +423,17 @@ fun StorageModeSheet(
 
             Spacer(Modifier.height(20.dp))
 
-            // ---------------------------------------------------- fase 2: apps
-            SectionLabel("APPS")
+            // ---------------------------------------------------- fase 2: central de biblioteca
+            SectionLabel(s("BIBLIOTECA", "LIBRARY", "BIBLIOTECA"))
 
             StorageRow(
                 icon = Icons.Rounded.Apps,
                 tint = Color(0xFF4ADE80),
-                title = s("Apps Instalados", "Installed Apps", "Apps instaladas"),
+                title = s("Biblioteca & Apps", "Library & Apps", "Biblioteca y Apps"),
                 subtitle = s(
-                    "Backup de APK, desinstalar, limpar cache e info",
-                    "APK backup, uninstall, clear cache, and info",
-                    "Copia de APK, desinstalar, limpiar caché e info",
+                    "Apps, Imagens, Vídeos e Documentos",
+                    "Apps, Images, Videos, and Documents",
+                    "Apps, Imágenes, Vídeos y Documentos",
                 ),
                 onClick = {
                     onOpenApps()

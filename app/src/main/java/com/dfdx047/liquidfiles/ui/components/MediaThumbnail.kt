@@ -1,20 +1,30 @@
 package com.dfdx047.liquidfiles.ui.components
 
+import android.graphics.Bitmap
+import android.media.ThumbnailUtils
+import android.net.Uri
+import android.os.Build
+import android.util.LruCache
+import android.util.Size
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -23,6 +33,8 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -81,6 +93,79 @@ fun MediaThumbnail(
                 imageVector = Icons.Rounded.Image,
                 contentDescription = null,
                 tint = Color(0xFF22D3EE),
+                modifier = Modifier.size(fallbackIconSize),
+            )
+        }
+    }
+}
+
+private val videoThumbCache = LruCache<String, Bitmap>(64)
+
+/** Miniatura de vídeo com cache em memória (MediaStore.loadThumbnail + fallback). */
+@Composable
+fun VideoThumbnail(
+    contentUri: Uri,
+    filePath: String,
+    name: String,
+    modifier: Modifier = Modifier,
+    thumbnailSizePx: Int = 256,
+    fallbackIconSize: Dp = 24.dp,
+) {
+    val context = LocalContext.current
+    val cacheKey = "$filePath|$thumbnailSizePx"
+    val bmp by produceState<Bitmap?>(initialValue = videoThumbCache.get(cacheKey), cacheKey) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                val loaded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    runCatching {
+                        context.contentResolver.loadThumbnail(
+                            contentUri,
+                            Size(thumbnailSizePx, thumbnailSizePx),
+                            null,
+                        )
+                    }.getOrNull()
+                } else {
+                    null
+                } ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    runCatching {
+                        ThumbnailUtils.createVideoThumbnail(
+                            File(filePath),
+                            Size(thumbnailSizePx, thumbnailSizePx),
+                            null,
+                        )
+                    }.getOrNull()
+                } else {
+                    @Suppress("DEPRECATION")
+                    runCatching {
+                        ThumbnailUtils.createVideoThumbnail(
+                            filePath,
+                            android.provider.MediaStore.Video.Thumbnails.MINI_KIND,
+                        )
+                    }.getOrNull()
+                }
+                if (loaded != null) videoThumbCache.put(cacheKey, loaded)
+                loaded
+            }
+        }
+    }
+
+    val loadedBmp = bmp
+    if (loadedBmp != null) {
+        Image(
+            bitmap = remember(loadedBmp) { loadedBmp.asImageBitmap() },
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else {
+        Box(
+            modifier = modifier.background(Color(0xFFA78BFA).copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Movie,
+                contentDescription = null,
+                tint = Color(0xFFA78BFA),
                 modifier = Modifier.size(fallbackIconSize),
             )
         }

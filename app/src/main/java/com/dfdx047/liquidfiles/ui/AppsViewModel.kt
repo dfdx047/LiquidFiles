@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles.ui
 
 import android.app.Application
+import android.media.MediaScannerConnection
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,12 +10,19 @@ import androidx.lifecycle.viewModelScope
 import com.dfdx047.liquidfiles.data.apps.AppFilter
 import com.dfdx047.liquidfiles.data.apps.InstalledApp
 import com.dfdx047.liquidfiles.data.apps.InstalledAppsRepository
+import com.dfdx047.liquidfiles.data.apps.LibraryCategory
+import com.dfdx047.liquidfiles.data.apps.LibraryItem
+import com.dfdx047.liquidfiles.data.apps.LibraryRepository
+import com.dfdx047.liquidfiles.data.apps.LibrarySortBy
+import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
 import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskType
+import com.dfdx047.liquidfiles.data.trash.TrashManager
 import com.dfdx047.liquidfiles.service.FileOperationService
 import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
@@ -25,18 +33,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class AppsUiState(
+    val category: LibraryCategory = LibraryCategory.APPS,
     val apps: List<InstalledApp> = emptyList(),
+    val items: List<LibraryItem> = emptyList(),
+    val categoryCounts: Map<LibraryCategory, Int> = emptyMap(),
+    val sortBy: LibrarySortBy = LibrarySortBy.DATE,
+    val ascending: Boolean = false,
     val loading: Boolean = false,
     val filter: AppFilter = AppFilter.USER,
     val query: String = "",
     val selection: Set<String> = emptySet(),
+    val mediaSelection: Set<String> = emptySet(),
     val selectionMode: Boolean = false,
     val isPrivileged: Boolean = false,
     val message: String? = null,
     val busy: Boolean = false,
-)
+) {
+    val currentCount: Int
+        get() = if (category == LibraryCategory.APPS) apps.size else items.size
+}
 
-/** ViewModel da tela "Apps Instalados" (Gerenciador de Apps da Fase 2). */
+/** ViewModel da Central de Biblioteca (Apps, Imagens, Vídeos e Documentos). */
 class AppsViewModel(app: Application) : AndroidViewModel(app) {
 
     private val context = app
@@ -62,17 +79,63 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        val category = uiState.category
         val filter = uiState.filter
         val query = uiState.query
+        val sortBy = uiState.sortBy
+        val ascending = uiState.ascending
         refreshJob?.cancel()
         uiState = uiState.copy(loading = true)
-        refreshPrivilege()
+        if (category == LibraryCategory.APPS) refreshPrivilege()
         refreshJob = viewModelScope.launch {
-            val apps = withContext(Dispatchers.IO) {
-                InstalledAppsRepository.listApps(context, filter, query)
+            if (category == LibraryCategory.APPS) {
+                val apps = withContext(Dispatchers.IO) {
+                    InstalledAppsRepository.listApps(context, filter, query)
+                }
+                uiState = uiState.copy(
+                    apps = apps,
+                    loading = false,
+                    categoryCounts = uiState.categoryCounts + (LibraryCategory.APPS to apps.size),
+                )
+            } else {
+                val loaded = withContext(Dispatchers.IO) {
+                    LibraryRepository.queryCategory(context, category, query, sortBy, ascending)
+                }
+                uiState = uiState.copy(
+                    items = loaded,
+                    loading = false,
+                    categoryCounts = uiState.categoryCounts + (category to loaded.size),
+                )
             }
-            uiState = uiState.copy(apps = apps, loading = false)
         }
+    }
+
+    fun selectCategory(category: LibraryCategory) {
+        if (uiState.category == category) return
+        uiState = uiState.copy(
+            category = category,
+            selection = emptySet(),
+            mediaSelection = emptySet(),
+            selectionMode = false,
+        )
+        refresh()
+    }
+
+    fun setSortBy(sortBy: LibrarySortBy) {
+        if (uiState.sortBy == sortBy) {
+            toggleAscending()
+            return
+        }
+        uiState = uiState.copy(
+            sortBy = sortBy,
+            ascending = sortBy == LibrarySortBy.NAME,
+        )
+        refresh()
+    }
+
+    fun toggleAscending() {
+        uiState = uiState.copy(ascending = !uiState.ascending)
+        refresh()
     }
 
     fun setFilter(filter: AppFilter) {
@@ -90,22 +153,91 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleSelection(packageName: String) {
+        val next = if (packageName in uiState.selection) {
+            uiState.selection - packageName
+        } else {
+            uiState.selection + packageName
+        }
         uiState = uiState.copy(
-            selectionMode = true,
-            selection = if (packageName in uiState.selection) {
-                uiState.selection - packageName
-            } else {
-                uiState.selection + packageName
-            },
+            selectionMode = next.isNotEmpty(),
+            selection = next,
+        )
+    }
+
+    fun toggleMediaSelection(path: String) {
+        val next = if (path in uiState.mediaSelection) {
+            uiState.mediaSelection - path
+        } else {
+            uiState.mediaSelection + path
+        }
+        uiState = uiState.copy(
+            selectionMode = next.isNotEmpty(),
+            mediaSelection = next,
         )
     }
 
     fun clearSelection() {
-        uiState = uiState.copy(selection = emptySet(), selectionMode = false)
+        uiState = uiState.copy(
+            selection = emptySet(),
+            mediaSelection = emptySet(),
+            selectionMode = false,
+        )
     }
 
     fun selectAll() {
-        uiState = uiState.copy(selectionMode = true, selection = uiState.apps.map { it.packageName }.toSet())
+        if (uiState.category == LibraryCategory.APPS) {
+            val all = uiState.apps.map { it.packageName }.toSet()
+            uiState = uiState.copy(selectionMode = all.isNotEmpty(), selection = all)
+        } else {
+            val all = uiState.items.map { it.path }.toSet()
+            uiState = uiState.copy(selectionMode = all.isNotEmpty(), mediaSelection = all)
+        }
+    }
+
+    fun deleteMediaEntries(entries: List<BackendEntry>, toTrash: Boolean) {
+        if (entries.isEmpty()) return
+        clearSelection()
+        uiState = uiState.copy(busy = true)
+        viewModelScope.launch {
+            val movedOrDeleted = withContext(Dispatchers.IO) {
+                val backend = LocalFileBackend()
+                try {
+                    if (toTrash) {
+                        TrashManager.moveToTrash(backend, entries)
+                    } else {
+                        entries.count { runCatching { backend.delete(it.path) }.getOrDefault(false) }
+                    }
+                } finally {
+                    backend.close()
+                }
+            }
+            if (movedOrDeleted > 0) {
+                runCatching {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        entries.map { it.path }.toTypedArray(),
+                        null,
+                        null,
+                    )
+                }
+            }
+            uiState = uiState.copy(busy = false)
+            val n = entries.size
+            showMessage(
+                when {
+                    movedOrDeleted == n && toTrash ->
+                        if (n == 1) tr("Item movido para a Lixeira", "Item moved to Trash", "Elemento movido a la Papelera")
+                        else tr("$n itens movidos para a Lixeira", "$n items moved to Trash", "$n elementos movidos a la Papelera")
+                    movedOrDeleted == n ->
+                        if (n == 1) tr("Item excluído", "Item deleted", "Elemento eliminado")
+                        else tr("$n itens excluídos", "$n items deleted", "$n elementos eliminados")
+                    else ->
+                        tr("Falha ao excluir um ou mais itens", "Failed to delete one or more items", "Error al eliminar uno o más elementos")
+                },
+            )
+            delay(150)
+            refresh()
+        }
     }
 
     // ------------------------------------------------------------ ações em lote (fila de tarefas)
