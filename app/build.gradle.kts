@@ -66,6 +66,23 @@ android {
         aidl = true
         buildConfig = true
     }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/INDEX.LIST",
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/*.SF",
+                "META-INF/*.DSA",
+                "META-INF/*.RSA",
+            )
+        }
+    }
 }
 
 dependencies {
@@ -97,6 +114,10 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.7") // preferências reativas (base da Etapa 2)
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")            // Coil 3 — carregamento de imagens/miniaturas
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0") // rotas tipadas/serialização
+
+    // Rede local (clientes SMB2/3 e FTP/FTPS)
+    implementation("com.hierynomus:smbj:0.13.0")
+    implementation("commons-net:commons-net:3.11.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

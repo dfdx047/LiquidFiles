@@ -33,6 +33,7 @@ import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuState
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
 import com.dfdx047.liquidfiles.data.installer.ApkIconLoader
 import com.dfdx047.liquidfiles.data.mimeForName
+import com.dfdx047.liquidfiles.data.network.NetworkServer
 import com.dfdx047.liquidfiles.data.packages.InspectedPackage
 import com.dfdx047.liquidfiles.data.packages.PackageInspector
 import com.dfdx047.liquidfiles.data.packages.XapkPacker
@@ -788,7 +789,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             showMessage(tr("Nome inválido", "Invalid name", "Nombre inválido"))
             return
         }
-        val parent = if (tab.mode != BackendMode.SAF && entry.path.startsWith("/")) {
+        val parent = if (tab.mode != BackendMode.SAF && tab.mode != BackendMode.SMB && entry.path.startsWith("/")) {
             entry.path.substringBeforeLast('/').ifEmpty { "/" }
         } else {
             entry.path.substringBeforeLast('/', "")
@@ -828,7 +829,10 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val tabId = tab.id
-        val useTrash = toTrash && tab.mode != BackendMode.SAF
+        val useTrash = toTrash &&
+            tab.mode != BackendMode.SAF &&
+            tab.mode != BackendMode.SMB &&
+            tab.mode != BackendMode.FTP
         viewModelScope.launch {
             uiState = uiState.copy(
                 busyMessage = if (useTrash) {
@@ -1235,6 +1239,53 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         loadDirectory(tab.id)
     }
 
+    /** Abre um servidor remoto SMB/FTP/FTPS na aba ativa do navegador. */
+    fun openNetworkServer(server: NetworkServer) {
+        val targetMode = server.toBackendMode()
+        val initialPath = server.initialBrowsePath()
+        val existing = uiState.tabs.firstOrNull { it.mode == targetMode && it.safRootId == server.id }
+        if (existing != null) {
+            switchTab(existing.id)
+            return
+        }
+        val tab = activeTab
+        if (tab == null) {
+            addTab(targetMode, server.id, initialPath)
+            return
+        }
+        detachArchiveContext(tab)
+        updateTab(tab.id) {
+            it.copy(
+                mode = targetMode,
+                safRootId = server.id,
+                pathStack = listOf(initialPath),
+                items = emptyList(),
+                selectedPaths = emptySet(),
+                scrollIndex = 0,
+                scrollOffset = 0,
+                error = null,
+                archiveContextPath = null,
+                archiveInternalDir = "",
+            )
+        }
+        loadDirectory(tab.id)
+    }
+
+    /** Remove ou reinicia abas vinculadas a um servidor remoto excluído. */
+    fun onNetworkServerDeleted(serverId: String) {
+        val affected = uiState.tabs.filter {
+            (it.mode == BackendMode.SMB || it.mode == BackendMode.FTP) && it.safRootId == serverId
+        }
+        if (affected.isEmpty()) return
+        val remaining = uiState.tabs.filterNot { it in affected }
+        uiState = uiState.copy(tabs = remaining)
+        if (remaining.isEmpty()) {
+            addTab(BackendMode.LOCAL, null, startupPath())
+        } else if (uiState.activeTabId !in remaining.map { it.id }) {
+            uiState = uiState.copy(activeTabId = remaining.last().id)
+        }
+    }
+
     // ---------------------------------------------------------------- UI global
 
     fun showSheet() { uiState = uiState.copy(sheetOpen = true) }
@@ -1320,7 +1371,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun enqueueCompress(entries: List<BackendEntry>, outputPath: String, options: CompressOptions) {
         if (entries.isEmpty()) return
         val tab = activeTab
-        if (tab != null && tab.mode == BackendMode.SAF) {
+        if (tab != null && (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP)) {
             showMessage(
                 tr(
                     "Compactação direta suportada apenas em pastas locais no momento",
@@ -1359,7 +1410,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun enqueueExtract(archivePath: String, options: ExtractOptions) {
         val tab = activeTab
-        if (tab != null && tab.mode == BackendMode.SAF) {
+        if (tab != null && (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP)) {
             showMessage(
                 tr(
                     "Extração direta suportada apenas em pastas locais no momento",
@@ -1824,13 +1875,22 @@ fun crumbsFor(
     safRootName: String?,
     externalVolumes: List<ExternalVolume> = emptyList(),
 ): List<Pair<String, String>> {
-    if (tab.mode == BackendMode.SAF) {
-        val rootLabel = safRootName ?: "SAF"
+    if (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB) {
+        val rootLabel = safRootName ?: if (tab.mode == BackendMode.SMB) "SMB" else "SAF"
         val cur = tab.currentPath
         if (cur.isEmpty()) return listOf(rootLabel to "")
         val segs = cur.split("/").filter { it.isNotBlank() }
         return listOf(rootLabel to "") + segs.mapIndexed { i, s ->
             s to segs.take(i + 1).joinToString("/")
+        }
+    }
+    if (tab.mode == BackendMode.FTP) {
+        val rootLabel = safRootName ?: "FTP"
+        val cur = tab.currentPath.trim('/')
+        if (cur.isEmpty()) return listOf(rootLabel to "/")
+        val segs = cur.split("/").filter { it.isNotBlank() }
+        return listOf(rootLabel to "/") + segs.mapIndexed { i, s ->
+            s to ("/" + segs.take(i + 1).joinToString("/"))
         }
     }
     val path = tab.currentPath

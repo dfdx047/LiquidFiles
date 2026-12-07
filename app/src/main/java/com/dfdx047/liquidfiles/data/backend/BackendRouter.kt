@@ -9,6 +9,9 @@ import com.dfdx047.liquidfiles.data.backend.root.RootFileBackend
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafStore
+import com.dfdx047.liquidfiles.data.network.FtpFileBackend
+import com.dfdx047.liquidfiles.data.network.NetworkStore
+import com.dfdx047.liquidfiles.data.network.SmbFileBackend
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import java.io.File
 
@@ -49,6 +52,8 @@ class BackendRouter(private val context: Context) {
                 }
             }
         }
+        BackendMode.SMB -> NetworkStore.find(context, safRootId)?.let { SmbFileBackend(it) }
+        BackendMode.FTP -> NetworkStore.find(context, safRootId)?.let { FtpFileBackend(it) }
     }
 
     /**
@@ -92,5 +97,7 @@ class BackendRouter(private val context: Context) {
         BackendMode.ROOT -> "/"
         BackendMode.SHIZUKU -> "/storage/emulated/0/Android/data"
         BackendMode.SAF -> "" // raiz da árvore SAF
+        BackendMode.SMB -> NetworkStore.find(context, safRootId)?.initialBrowsePath() ?: ""
+        BackendMode.FTP -> NetworkStore.find(context, safRootId)?.initialBrowsePath() ?: "/"
     }
 }

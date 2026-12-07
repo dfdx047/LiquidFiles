@@ -6,7 +6,7 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /** Níveis de privilégio / origem dos arquivos. */
-enum class BackendMode { LOCAL, ROOT, SHIZUKU, SAF }
+enum class BackendMode { LOCAL, ROOT, SHIZUKU, SAF, SMB, FTP }
 
 /**
  * Entrada de arquivo unificada: cobre File comum, root (dono/grupo/permissões),

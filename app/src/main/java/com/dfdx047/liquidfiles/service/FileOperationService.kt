@@ -23,6 +23,8 @@ import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
+import com.dfdx047.liquidfiles.data.network.FtpFileBackend
+import com.dfdx047.liquidfiles.data.network.SmbFileBackend
 import com.dfdx047.liquidfiles.data.tasks.ConflictInfo
 import com.dfdx047.liquidfiles.data.tasks.ConflictResolution
 import com.dfdx047.liquidfiles.data.tasks.FileTask
@@ -368,7 +370,7 @@ class FileOperationService : Service() {
         val size = src.size.coerceAtLeast(0L)
 
         // ---- MOVE no mesmo espaço de nomes: mv nativo (exceto MERGE em pastas existentes)
-        if (move && srcBackend.mode == dstBackend.mode && dstBackend.mode != BackendMode.SAF &&
+        if (move && sameNamespace(srcBackend, dstBackend) && dstBackend.mode != BackendMode.SAF &&
             resolution != ConflictResolution.MERGE
         ) {
             if (!dstBackend.move(src.path, targetPath)) error(
@@ -406,17 +408,30 @@ class FileOperationService : Service() {
 
     private fun sameNamespace(a: FileBackend, b: FileBackend): Boolean {
         if (a.mode != b.mode) return false
-        if (a.mode == BackendMode.SAF) {
-            val safA = a as? SafFileBackend
-            val safB = b as? SafFileBackend
-            return safA != null && safB != null && safA.treeUri == safB.treeUri
+        return when (a.mode) {
+            BackendMode.SAF -> {
+                val safA = a as? SafFileBackend
+                val safB = b as? SafFileBackend
+                safA != null && safB != null && safA.treeUri == safB.treeUri
+            }
+            BackendMode.SMB -> {
+                val smbA = a as? SmbFileBackend
+                val smbB = b as? SmbFileBackend
+                smbA != null && smbB != null && smbA.server.id == smbB.server.id
+            }
+            BackendMode.FTP -> {
+                val ftpA = a as? FtpFileBackend
+                val ftpB = b as? FtpFileBackend
+                ftpA != null && ftpB != null && ftpA.server.id == ftpB.server.id
+            }
+            else -> true
         }
-        return true
     }
 
-    private fun normalizePathForCompare(backend: FileBackend, path: String): String =
-        if (backend.mode == BackendMode.SAF) path.trim('/')
-        else path.trimEnd('/').ifEmpty { "/" }
+    private fun normalizePathForCompare(backend: FileBackend, path: String): String = when (backend.mode) {
+        BackendMode.SAF, BackendMode.SMB -> path.trim('/')
+        else -> path.trimEnd('/').ifEmpty { "/" }
+    }
 
     private fun isSamePath(
         srcBackend: FileBackend,
@@ -437,7 +452,7 @@ class FileOperationService : Service() {
         if (!sameNamespace(srcBackend, dstBackend)) return false
         val normSrc = normalizePathForCompare(srcBackend, srcPath)
         val normDst = normalizePathForCompare(dstBackend, dstPath)
-        if (normSrc.isEmpty()) return srcBackend.mode == BackendMode.SAF && normDst.isNotEmpty()
+        if (normSrc.isEmpty()) return (srcBackend.mode == BackendMode.SAF || srcBackend.mode == BackendMode.SMB) && normDst.isNotEmpty()
         if (normSrc == "/") return normDst != "/"
         return normDst.startsWith("$normSrc/")
     }
@@ -692,7 +707,7 @@ class FileOperationService : Service() {
     }
 
     private fun joinPathFor(backend: FileBackend, dir: String, name: String): String =
-        if (backend.mode == BackendMode.SAF) {
+        if (backend.mode == BackendMode.SAF || backend.mode == BackendMode.SMB) {
             if (dir.isEmpty()) name else "${dir.trimEnd('/')}/$name"
         } else {
             if (dir.isEmpty() || dir == "/") "/$name" else "${dir.trimEnd('/')}/$name"

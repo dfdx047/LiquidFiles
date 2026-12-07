@@ -527,7 +527,12 @@ fun FilesScreen(
                 }
             }
 
-            if (settings.showCategoryShortcutsTop && tab != null && tab.mode != BackendMode.SAF) {
+            if (settings.showCategoryShortcutsTop &&
+                tab != null &&
+                tab.mode != BackendMode.SAF &&
+                tab.mode != BackendMode.SMB &&
+                tab.mode != BackendMode.FTP
+            ) {
                 ShortcutRow(
                     currentPath = tab.currentPath,
                     onClick = { viewModel.openAbsolute(it) },
@@ -1759,6 +1764,8 @@ private fun PrivilegeBadge(mode: BackendMode?) {
         BackendMode.ROOT -> "ROOT" to Color(0xFFFBBF24)
         BackendMode.SHIZUKU -> "ADB · SHIZUKU" to Color(0xFFA78BFA)
         BackendMode.SAF -> "SAF" to Color(0xFF60A5FA)
+        BackendMode.SMB -> "SMB" to Color(0xFF38BDF8)
+        BackendMode.FTP -> "FTP" to Color(0xFF34D399)
         else -> return
     }
     Row(
@@ -1790,10 +1797,16 @@ private fun modeColor(mode: BackendMode, accent: Color): Color = when (mode) {
     BackendMode.ROOT -> Color(0xFFFBBF24)
     BackendMode.SHIZUKU -> LiquidViolet
     BackendMode.SAF -> Color(0xFF60A5FA)
+    BackendMode.SMB -> Color(0xFF38BDF8)
+    BackendMode.FTP -> Color(0xFF34D399)
 }
 
 private fun tabLabel(tab: BrowserTabState, safRootName: String?): String {
     if (tab.mode == BackendMode.SAF) return safRootName ?: "SAF"
+    if (tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP) {
+        val last = tab.currentPath.trim('/').substringAfterLast('/')
+        return last.ifBlank { safRootName ?: tab.mode.name }
+    }
     val path = tab.currentPath
     if (path == "/") return "Root /"
     val last = path.trimEnd('/').substringAfterLast('/')
