@@ -1,10 +1,15 @@
 package com.dfdx047.liquidfiles.data.settings
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /** Modos de tema disponíveis no seletor de Aparência. */
 enum class AppThemeMode(val rotulo: String) {
@@ -37,6 +42,14 @@ enum class FabStyle(val rotulo: String, val descricao: String) {
     BARRA_BASE("Barra Acoplada na Base", "Barra de ações fixa grudada na base da tela."),
     FAB_CIRCULAR("Botão Circular Expansível", "FAB que expande os atalhos sob demanda."),
 }
+
+/** Pasta de outro app conectada via SAF (ex.: Termux, emuladores). */
+@Serializable
+data class SavedSafFolder(
+    val uri: String,
+    val label: String,
+    val addedAt: Long,
+)
 
 /** Preferências do app (estado imutável publicado pelo repository). */
 data class AppSettings(
@@ -78,6 +91,9 @@ data class AppSettings(
     val keepFreeMb: Int = 512,
     /** Dias de retenção antes da limpeza automática da lixeira. */
     val trashRetentionDays: Int = 30,
+    // ------------------------------------------------------------ Pastas SAF de outros apps (Etapa 5B)
+    /** Pastas SAF conectadas pelo usuário (ex.: Termux, emuladores). */
+    val safFolders: List<SavedSafFolder> = emptyList(),
 )
 
 /**
@@ -108,7 +124,14 @@ object SettingsRepository {
     private const val KEY_PURE_BLACK = "pure_black"
     private const val KEY_KEEP_FREE_MB = "keep_free_mb"
     private const val KEY_TRASH_RETENTION_DAYS = "trash_retention_days"
+    private const val KEY_SAF_FOLDERS = "saf_folders_json"
 
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
 
     private val _settings = MutableStateFlow(AppSettings())
@@ -118,7 +141,9 @@ object SettingsRepository {
 
     fun init(context: Context) {
         if (prefs != null) return
-        val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
         _settings.value = AppSettings(
             themeMode = enumOr(AppThemeMode.LIQUID_GLASS) {
@@ -149,6 +174,7 @@ object SettingsRepository {
             pureBlack = p.getBoolean(KEY_PURE_BLACK, false),
             keepFreeMb = p.getInt(KEY_KEEP_FREE_MB, 512).coerceIn(64, 8192),
             trashRetentionDays = p.getInt(KEY_TRASH_RETENTION_DAYS, 30).coerceIn(1, 365),
+            safFolders = decodeSafFolders(p.getString(KEY_SAF_FOLDERS, null)),
         )
     }
 
@@ -195,6 +221,32 @@ object SettingsRepository {
     fun setTrashRetentionDays(days: Int) =
         update { copy(trashRetentionDays = days.coerceIn(1, 365)) }
 
+    /** Salva ou atualiza uma pasta SAF conectada (ex.: Termux / Emuladores). */
+    fun addSafFolder(uri: String, label: String) {
+        val cleanUri = uri.trim()
+        if (cleanUri.isEmpty()) return
+        val cleanLabel = label.trim().ifEmpty { cleanUri }
+        val entry = SavedSafFolder(
+            uri = cleanUri,
+            label = cleanLabel,
+            addedAt = System.currentTimeMillis(),
+        )
+        update {
+            val filtered = safFolders.filterNot { it.uri == cleanUri }
+            copy(safFolders = filtered + entry)
+        }
+    }
+
+    /** Remove uma pasta SAF salva e tenta liberar a permissão persistida no sistema. */
+    fun removeSafFolder(uri: String) {
+        val cleanUri = uri.trim()
+        if (cleanUri.isEmpty()) return
+        releasePersistedSafPermission(cleanUri)
+        update {
+            copy(safFolders = safFolders.filterNot { it.uri == cleanUri })
+        }
+    }
+
     /** Registra a última pasta aberta em modo LOCAL (para StartupFolder.LAST_OPENED). */
     fun rememberOpenedPath(path: String) {
         val clean = path.trim().ifEmpty { return }
@@ -229,7 +281,32 @@ object SettingsRepository {
             ?.putBoolean(KEY_PURE_BLACK, next.pureBlack)
             ?.putInt(KEY_KEEP_FREE_MB, next.keepFreeMb)
             ?.putInt(KEY_TRASH_RETENTION_DAYS, next.trashRetentionDays)
+            ?.putString(KEY_SAF_FOLDERS, encodeSafFolders(next.safFolders))
             ?.apply()
+    }
+
+    private fun decodeSafFolders(raw: String?): List<SavedSafFolder> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<SavedSafFolder>>(raw) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun encodeSafFolders(folders: List<SavedSafFolder>): String =
+        runCatching { json.encodeToString(folders) }.getOrDefault("[]")
+
+    private fun releasePersistedSafPermission(uriString: String) {
+        val resolver = appContext?.contentResolver ?: return
+        val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
+        val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { resolver.releasePersistableUriPermission(parsed, rwFlags) }
+            .onFailure {
+                runCatching {
+                    resolver.releasePersistableUriPermission(parsed, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    resolver.releasePersistableUriPermission(parsed, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                }
+            }
     }
 
     private inline fun <reified T : Enum<T>> enumOr(default: T, parse: () -> T): T =

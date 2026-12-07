@@ -147,8 +147,14 @@ class SafFileBackend(
 
     override suspend fun openOutputStream(path: String, append: Boolean): OutputStream? =
         withContext(Dispatchers.IO) {
-            val uri = documentFor(path)?.uri ?: return@withContext null
-            runCatching { resolver.openOutputStream(uri, if (append) "wa" else "rwt") }.getOrNull()
+            val target = documentFor(path) ?: run {
+                val parentPath = path.substringBeforeLast('/', "")
+                val name = path.substringAfterLast('/', "")
+                if (name.isEmpty()) return@withContext null
+                val parent = documentFor(parentPath) ?: return@withContext null
+                parent.createFile("application/octet-stream", name) ?: return@withContext null
+            }
+            runCatching { resolver.openOutputStream(target.uri, if (append) "wa" else "rwt") }.getOrNull()
         }
 
     override suspend fun createFile(path: String, mime: String): Boolean = withContext(Dispatchers.IO) {

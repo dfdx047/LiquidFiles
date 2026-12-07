@@ -2,11 +2,13 @@ package com.dfdx047.liquidfiles.data.backend
 
 import android.content.Context
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import com.dfdx047.liquidfiles.data.backend.root.RootFileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafStore
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuFileBackend
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 
 /**
  * Escolhe o backend adequado para um caminho/mode. A heurística [routeFor]
@@ -21,8 +23,29 @@ class BackendRouter(private val context: Context) {
         BackendMode.ROOT -> RootFileBackend()
         BackendMode.SHIZUKU -> if (ShizukuManager.isReady()) ShizukuFileBackend() else null
         BackendMode.SAF -> {
-            val root = safRootId?.let { SafStore.find(context, it) }
-            root?.let { SafFileBackend(context, Uri.parse(it.uri), it.displayName) }
+            val rootId = safRootId?.takeIf { it.isNotBlank() }
+            if (rootId == null) {
+                null
+            } else {
+                val stored = SafStore.find(context, rootId)
+                if (stored != null) {
+                    SafFileBackend(context, Uri.parse(stored.uri), stored.displayName)
+                } else {
+                    val saved = SettingsRepository.settings.value.safFolders
+                        .firstOrNull { it.uri == rootId }
+                    val uri = runCatching { Uri.parse(saved?.uri ?: rootId) }.getOrNull()
+                    if (uri == null || uri.scheme.isNullOrBlank()) {
+                        null
+                    } else {
+                        val label = saved?.label?.takeIf { it.isNotBlank() }
+                            ?: runCatching { DocumentFile.fromTreeUri(context, uri)?.name }
+                                .getOrNull()
+                                ?.takeIf { it.isNotBlank() }
+                            ?: "SAF"
+                        SafFileBackend(context, uri, label)
+                    }
+                }
+            }
         }
     }
 

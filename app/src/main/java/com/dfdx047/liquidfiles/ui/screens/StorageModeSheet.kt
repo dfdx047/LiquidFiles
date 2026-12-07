@@ -40,6 +40,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.components.GlassButton
@@ -73,9 +76,12 @@ fun StorageModeSheet(
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenSafFolder: (uri: String) -> Unit = {},
+    onPickSafFolder: () -> Unit = onMountSaf,
 ) {
     val context = LocalContext.current
     val palette = LocalLiquidPalette.current
+    val settings by SettingsRepository.settings.collectAsState()
 
     ModalBottomSheet(
         onDismissRequest = { viewModel.hideSheet() },
@@ -195,6 +201,63 @@ fun StorageModeSheet(
                 text = "Montar pasta SAF",
                 onClick = onMountSaf,
                 icon = Icons.Rounded.Add,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            // ---------------------------------------------------- pastas de apps (SAF)
+            SectionLabel("PASTAS DE APPS (SAF)")
+
+            if (settings.safFolders.isEmpty()) {
+                Text(
+                    text = "Nenhuma pasta conectada. Conecte pastas do Termux, emuladores ou outros apps via SAF.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            } else {
+                settings.safFolders.forEach { folder ->
+                    val decodedSubtitle = runCatching {
+                        Uri.decode(folder.uri).substringAfterLast(':').ifBlank { folder.uri }
+                    }.getOrDefault(folder.uri)
+                    StorageRow(
+                        icon = Icons.Rounded.Folder,
+                        tint = Color(0xFF38BDF8),
+                        title = folder.label,
+                        subtitle = decodedSubtitle,
+                        onClick = {
+                            onOpenSafFolder(folder.uri)
+                            viewModel.hideSheet()
+                        },
+                        trailing = {
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable { SettingsRepository.removeSafFolder(folder.uri) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remover pasta SAF",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            GlassButton(
+                text = "+ Conectar pasta de app (Termux / Emuladores)",
+                onClick = {
+                    viewModel.hideSheet()
+                    onPickSafFolder()
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
 

@@ -2,6 +2,7 @@ package com.dfdx047.liquidfiles.data.tasks
 
 import com.dfdx047.liquidfiles.data.archive.CompressOptions
 import com.dfdx047.liquidfiles.data.archive.ExtractOptions
+import com.dfdx047.liquidfiles.data.backend.BackendMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,6 +85,12 @@ data class FileTask(
     val compressOptions: CompressOptions? = null,
     /** Opções de extração (preenchidas apenas em [TaskType.EXTRACT]). */
     val extractOptions: ExtractOptions? = null,
+    /** Backend explícito de origem (ex.: SAF onde o caminho não traz o treeUri). */
+    val sourceMode: BackendMode? = null,
+    val sourceSafRootId: String? = null,
+    /** Backend explícito de destino (ex.: SAF). */
+    val destMode: BackendMode? = null,
+    val destSafRootId: String? = null,
 )
 
 /**
@@ -118,6 +125,10 @@ object TaskQueueManager {
         destPath: String,
         compressOptions: CompressOptions? = null,
         extractOptions: ExtractOptions? = null,
+        sourceMode: BackendMode? = null,
+        sourceSafRootId: String? = null,
+        destMode: BackendMode? = null,
+        destSafRootId: String? = null,
     ): String {
         val id = UUID.randomUUID().toString()
         _tasks.update { list ->
@@ -129,6 +140,10 @@ object TaskQueueManager {
                 destPath = destPath,
                 compressOptions = compressOptions,
                 extractOptions = extractOptions,
+                sourceMode = sourceMode,
+                sourceSafRootId = sourceSafRootId,
+                destMode = destMode,
+                destSafRootId = destSafRootId,
             )
         }
         return id

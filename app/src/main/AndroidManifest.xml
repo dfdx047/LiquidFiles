@@ -77,6 +77,11 @@
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Etapa 5A: callback de status do PackageInstaller (APK/XAPK/APKS/APKM) -->
+        <receiver
+            android:name=".data.packages.PackageInstallReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

@@ -30,6 +30,9 @@ import com.dfdx047.liquidfiles.data.installer.ApkIconLoader
 import com.dfdx047.liquidfiles.data.installer.InstallMode
 import com.dfdx047.liquidfiles.data.installer.PackageInstallManager
 import com.dfdx047.liquidfiles.data.mimeForName
+import com.dfdx047.liquidfiles.data.packages.InspectedPackage
+import com.dfdx047.liquidfiles.data.packages.PackageInspector
+import com.dfdx047.liquidfiles.data.packages.XapkPacker
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
 import com.dfdx047.liquidfiles.data.tasks.LegacyTaskStatus
@@ -129,6 +132,8 @@ data class RootUiState(
     val message: String? = null,
     // v0.1-beta: editor embutido de texto/XML/Markdown/código
     val editor: EditorUi? = null,
+    // Etapa 5: inspetor de pacotes (.apk/.xapk/.apks/.apkm)
+    val inspectedPackage: InspectedPackage? = null,
 )
 
 /** Estado do leitor/editor embutido de Texto, XML, Markdown e código. */
@@ -546,8 +551,18 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val move = clipboard.isMove
         val type = if (move) TaskType.MOVE else TaskType.COPY
         val title = transferTitle(move, clipboard.sources.map { it.name })
+        val firstSrc = clipboard.sources.firstOrNull()
         uiState = uiState.copy(clipboard = null)
-        enqueueTransfer(type, title, srcPaths, dstTab.currentPath)
+        enqueueTransfer(
+            type = type,
+            title = title,
+            sourcePaths = srcPaths,
+            destPath = dstTab.currentPath,
+            sourceMode = firstSrc?.mode,
+            sourceSafRootId = firstSrc?.safRootId,
+            destMode = dstTab.mode,
+            destSafRootId = dstTab.safRootId,
+        )
         showMessage(
             if (move) "Na fila: mover ${srcPaths.size} " +
                 (if (srcPaths.size == 1) "item" else "itens")
@@ -564,8 +579,21 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         title: String,
         sourcePaths: List<String>,
         destPath: String,
+        sourceMode: BackendMode? = null,
+        sourceSafRootId: String? = null,
+        destMode: BackendMode? = null,
+        destSafRootId: String? = null,
     ) {
-        TaskQueueManager.enqueue(type, title, sourcePaths, destPath)
+        TaskQueueManager.enqueue(
+            type = type,
+            title = title,
+            sourcePaths = sourcePaths,
+            destPath = destPath,
+            sourceMode = sourceMode,
+            sourceSafRootId = sourceSafRootId,
+            destMode = destMode,
+            destSafRootId = destSafRootId,
+        )
         FileOperationService.start(getApplication())
     }
 
@@ -630,7 +658,16 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         updateTab(src.id) {
             it.copy(selectedPaths = it.selectedPaths - entries.map { e -> e.path }.toSet())
         }
-        enqueueTransfer(type, title, resolved.map { it.path }, dst.currentPath)
+        enqueueTransfer(
+            type = type,
+            title = title,
+            sourcePaths = resolved.map { it.path },
+            destPath = dst.currentPath,
+            sourceMode = src.mode,
+            sourceSafRootId = src.safRootId,
+            destMode = dst.mode,
+            destSafRootId = dst.safRootId,
+        )
         showMessage(
             if (move) "Na fila: mover para a outra aba" else "Na fila: copiar para a outra aba"
         )
@@ -1029,6 +1066,33 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         uiState = uiState.copy(safRoots = SafStore.roots(context))
     }
 
+    /** Etapa 5: abre uma pasta SAF (treeUri) diretamente na aba ativa do HorizontalPager. */
+    fun openSafFolder(treeUri: String) {
+        val cleanUri = treeUri.trim()
+        if (cleanUri.isEmpty()) return
+        val tab = activeTab
+        if (tab == null) {
+            addTab(BackendMode.SAF, cleanUri, "")
+            return
+        }
+        detachArchiveContext(tab)
+        updateTab(tab.id) {
+            it.copy(
+                mode = BackendMode.SAF,
+                safRootId = cleanUri,
+                pathStack = listOf(""),
+                items = emptyList(),
+                selectedPaths = emptySet(),
+                scrollIndex = 0,
+                scrollOffset = 0,
+                error = null,
+                archiveContextPath = null,
+                archiveInternalDir = "",
+            )
+        }
+        loadDirectory(tab.id)
+    }
+
     // ---------------------------------------------------------------- UI global
 
     fun showSheet() { uiState = uiState.copy(sheetOpen = true) }
@@ -1350,6 +1414,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         return dirEntries + files
     }
 
+    /** Cópia local temporária do pacote inspecionado (limpa ao fechar/sair). */
+    private var inspectedPackageTempFile: File? = null
+
     /** Limpeza final: cópias temporárias de arquivos compactados abertos. */
     override fun onCleared() {
         super.onCleared()
@@ -1357,6 +1424,150 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         synchronized(openArchiveCopies) {
             openArchiveCopies.values.forEach { copy -> runCatching { copy.delete() } }
             openArchiveCopies.clear()
+        }
+        runCatching { inspectedPackageTempFile?.delete() }
+        inspectedPackageTempFile = null
+    }
+
+    // ---------------------------------------------------------------- Etapa 5: inspetor & empacotador XAPK
+
+    /** Inspeciona um `.apk`, `.xapk`, `.apks` ou `.apkm` e abre o [PackageInspectorSheet]. */
+    fun inspectPackage(entry: BackendEntry) {
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) {
+            showMessage("Backend indisponível")
+            return
+        }
+        viewModelScope.launch {
+            uiState = uiState.copy(busyMessage = "Inspecionando ${entry.name}…")
+            var tempCopy: File? = null
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    try {
+                        val resolved = resolveLocalFile(backend, entry.path)
+                            ?: throw java.io.IOException("Não foi possível abrir ${entry.name}")
+                        if (resolved.isTempCopy) tempCopy = resolved.file
+                        PackageInspector.inspect(context, resolved.file.absolutePath)
+                    } finally {
+                        backend.close()
+                    }
+                }
+            }
+            uiState = uiState.copy(busyMessage = null)
+            result
+                .onSuccess { pkg ->
+                    runCatching { inspectedPackageTempFile?.delete() }
+                    inspectedPackageTempFile = tempCopy
+                    uiState = uiState.copy(inspectedPackage = pkg)
+                }
+                .onFailure { err ->
+                    runCatching { tempCopy?.delete() }
+                    showMessage(err.message ?: "Não foi possível inspecionar ${entry.name}")
+                }
+        }
+    }
+
+    /** Fecha o inspetor de pacotes e limpa eventual cópia temporária. */
+    fun dismissPackageInspector() {
+        runCatching { inspectedPackageTempFile?.delete() }
+        inspectedPackageTempFile = null
+        uiState = uiState.copy(inspectedPackage = null)
+    }
+
+    /**
+     * Empacota `.apk` e/ou `.obb` selecionados em um arquivo `.xapk` na pasta
+     * atual da aba ativa usando [XapkPacker.packAsXapk] em [Dispatchers.IO].
+     */
+    fun packAsXapk(entries: List<BackendEntry>) {
+        if (entries.isEmpty()) return
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) {
+            showMessage("Backend indisponível")
+            return
+        }
+        viewModelScope.launch {
+            uiState = uiState.copy(busyMessage = "Empacotando XAPK…")
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val tempCopies = mutableListOf<File>()
+                    try {
+                        val resolvedPaths = entries.map { entry ->
+                            if (entry.isDirectory && tab.mode == BackendMode.LOCAL && File(entry.path).isDirectory) {
+                                entry.path
+                            } else {
+                                val resolved = resolveLocalFile(backend, entry.path)
+                                    ?: throw java.io.IOException("Não foi possível ler ${entry.name}")
+                                if (resolved.isTempCopy) tempCopies += resolved.file
+                                resolved.file.absolutePath
+                            }
+                        }
+
+                        val baseName = if (entries.size == 1) {
+                            entries.first().name.substringBeforeLast('.').ifBlank { "pacote" }
+                        } else {
+                            entries.firstOrNull {
+                                val lower = it.name.lowercase()
+                                lower.endsWith(".apk") &&
+                                    lower != "base.apk" &&
+                                    !lower.startsWith("config.") &&
+                                    !lower.startsWith("split_config.")
+                            }?.name?.substringBeforeLast('.')
+                                ?: tab.currentPath.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
+                                ?: "pacote"
+                        }
+
+                        val canWriteDirect = tab.mode == BackendMode.LOCAL ||
+                            (File(tab.currentPath).isDirectory && File(tab.currentPath).canWrite())
+                        if (canWriteDirect) {
+                            val outDir = File(tab.currentPath)
+                            var outFile = File(outDir, "$baseName.xapk")
+                            var suffix = 1
+                            while (outFile.exists()) {
+                                outFile = File(outDir, "$baseName ($suffix).xapk")
+                                suffix++
+                            }
+                            XapkPacker.packAsXapk(context, resolvedPaths, outFile.absolutePath)
+                            outFile.name
+                        } else {
+                            val existingNames = runCatching {
+                                backend.list(tab.currentPath).map { it.name }.toSet()
+                            }.getOrDefault(emptySet())
+                            var candidate = "$baseName.xapk"
+                            var suffix = 1
+                            while (candidate in existingNames) {
+                                candidate = "$baseName ($suffix).xapk"
+                                suffix++
+                            }
+                            val tmpDir = File(context.cacheDir, "xapk_pack").apply { mkdirs() }
+                            val tmpOut = File(tmpDir, "${System.currentTimeMillis()}_$candidate")
+                            tempCopies += tmpOut
+                            XapkPacker.packAsXapk(context, resolvedPaths, tmpOut.absolutePath)
+                            val destPath = joinPath(tab.currentPath, candidate)
+                            val outStream = backend.openOutputStream(destPath)
+                                ?: throw java.io.IOException("Não foi possível criar $candidate na pasta atual")
+                            tmpOut.inputStream().use { input ->
+                                outStream.use { output -> input.copyTo(output, 64 * 1024) }
+                            }
+                            candidate
+                        }
+                    } finally {
+                        tempCopies.forEach { runCatching { it.delete() } }
+                        backend.close()
+                    }
+                }
+            }
+            uiState = uiState.copy(busyMessage = null)
+            clearSelection()
+            result
+                .onSuccess { outName ->
+                    showMessage("Pacote XAPK criado: $outName")
+                    reloadAllTabs()
+                }
+                .onFailure { err ->
+                    showMessage(err.message ?: "Falha ao empacotar como XAPK")
+                }
         }
     }
 

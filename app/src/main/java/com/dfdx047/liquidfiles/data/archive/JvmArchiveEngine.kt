@@ -1,5 +1,6 @@
 package com.dfdx047.liquidfiles.data.archive
 
+import com.dfdx047.liquidfiles.data.packages.PackageKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
@@ -76,6 +77,7 @@ class JvmArchiveEngine : ArchiveEngine {
     /** Resolve o formato pelo caminho; lança para desconhecidos e nativos. */
     private fun formatOrThrow(archivePath: String): ArchiveFormat {
         val format = ArchiveFormat.fromPath(archivePath)
+            ?: if (PackageKind.fromPath(archivePath) != null) ArchiveFormat.ZIP else null
             ?: throw IllegalArgumentException("Formato não suportado ou extensão desconhecida: $archivePath")
         if (format in NATIVE_ONLY_FORMATS) throw UnsupportedOperationException(nativeRequiredMessage(format))
         return format

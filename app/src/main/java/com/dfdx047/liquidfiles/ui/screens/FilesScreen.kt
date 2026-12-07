@@ -61,6 +61,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
@@ -142,6 +143,7 @@ import com.dfdx047.liquidfiles.data.installer.InstallMode
 import com.dfdx047.liquidfiles.data.isEditableTextName
 import com.dfdx047.liquidfiles.data.settings.AppSettings
 import com.dfdx047.liquidfiles.data.settings.FabStyle
+import com.dfdx047.liquidfiles.data.settings.SavedSafFolder
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
@@ -174,6 +176,7 @@ import com.dfdx047.liquidfiles.ui.dialogs.FileAction
 import com.dfdx047.liquidfiles.ui.dialogs.FileActionsSheet
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
+import com.dfdx047.liquidfiles.ui.dialogs.PackageInspectorSheet
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
@@ -197,6 +200,8 @@ fun FilesScreen(
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenTasks: () -> Unit,
+    onPickSafFolder: () -> Unit = {},
+    onOpenSafFolder: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val ui = viewModel.uiState
@@ -262,6 +267,7 @@ fun FilesScreen(
     val tabB = if (dualPanel) ui.tabs.firstOrNull { it.id != ui.activeTabId } else null
     val safRootNameB = tabB?.safRootId?.let { id ->
         ui.safRoots.firstOrNull { it.id == id }?.displayName
+            ?: settings.safFolders.firstOrNull { it.uri == id }?.label
     }
 
     // Abre já com a pasta inicial (Interno/Downloads/Última pasta) carregada,
@@ -276,7 +282,10 @@ fun FilesScreen(
     }
 
     val tab = ui.tabs.firstOrNull { it.id == ui.activeTabId }
-    val safRootName = tab?.safRootId?.let { id -> ui.safRoots.firstOrNull { it.id == id }?.displayName }
+    val safRootName = tab?.safRootId?.let { id ->
+        ui.safRoots.firstOrNull { it.id == id }?.displayName
+            ?: settings.safFolders.firstOrNull { it.uri == id }?.label
+    }
 
     // ------------------------------------------------------------ Etapa 2: abas laterais com swipe
     // HorizontalPager em tela cheia (1 página além do viewport), com scroll
@@ -307,6 +316,20 @@ fun FilesScreen(
                 else -> SortBy.NAME
             }
         )
+    }
+
+    fun handleItemClick(targetTab: BrowserTabState, entry: BackendEntry) {
+        if (targetTab.id != ui.activeTabId) viewModel.switchTab(targetTab.id)
+        when {
+            targetTab.selectionActive -> viewModel.toggleSelection(entry.path)
+            targetTab.archiveContextPath == null && !entry.isDirectory && isPackageName(entry.name) ->
+                viewModel.inspectPackage(entry)
+            ArchiveFormat.fromFileName(entry.name) != null ->
+                viewModel.openArchive(entry.path)
+            !entry.isDirectory && isEditableTextName(entry.name) ->
+                viewModel.openTextEditor(entry)
+            else -> viewModel.openEntry(entry)
+        }
     }
 
     // Botão físico/gesto de voltar — respeita a pilha da aba ATIVA (a página
@@ -377,6 +400,7 @@ fun FilesScreen(
                 tabs = ui.tabs,
                 activeId = ui.activeTabId,
                 safRoots = ui.safRoots,
+                safFolders = settings.safFolders,
                 compact = compact,
                 onSelect = { viewModel.switchTab(it) },
                 onClose = { viewModel.closeTab(it) },
@@ -445,18 +469,7 @@ fun FilesScreen(
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
                                 onItemMoreClick = { contextMenuEntry = it },
-                                onItemClick = { entry ->
-                                    if (tab.selectionActive) {
-                                        viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
-                                        viewModel.openArchive(entry.path)
-                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
-                                        // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
-                                        viewModel.openTextEditor(entry)
-                                    } else {
-                                        viewModel.openEntry(entry)
-                                    }
-                                },
+                                onItemClick = { entry -> handleItemClick(tab, entry) },
                                 onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
                                 onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
                                 onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
@@ -480,19 +493,7 @@ fun FilesScreen(
                                     viewModel.switchTab(tabB.id)
                                     contextMenuEntry = it
                                 },
-                                onItemClick = { entry ->
-                                    // Ações no painel secundário ativam a aba correspondente
-                                    viewModel.switchTab(tabB.id)
-                                    if (tabB.selectionActive) {
-                                        viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
-                                        viewModel.openArchive(entry.path)
-                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
-                                        viewModel.openTextEditor(entry)
-                                    } else {
-                                        viewModel.openEntry(entry)
-                                    }
-                                },
+                                onItemClick = { entry -> handleItemClick(tabB, entry) },
                                 onItemLongClick = { entry ->
                                     viewModel.switchTab(tabB.id)
                                     viewModel.toggleSelection(entry.path)
@@ -529,18 +530,7 @@ fun FilesScreen(
                                 scrollTracker = tracker,
                                 iconLoader = { viewModel.apkIconFor(it) },
                                 onItemMoreClick = { contextMenuEntry = it },
-                                onItemClick = { entry ->
-                                    if (tab.selectionActive) {
-                                        viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
-                                        viewModel.openArchive(entry.path)
-                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
-                                        // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
-                                        viewModel.openTextEditor(entry)
-                                    } else {
-                                        viewModel.openEntry(entry)
-                                    }
-                                },
+                                onItemClick = { entry -> handleItemClick(tab, entry) },
                                 onItemLongClick = { entry -> viewModel.toggleSelection(entry.path) },
                                 onDragBegin = { entry -> viewModel.beginDragSelection(entry.path) },
                                 onDragExtend = { paths -> viewModel.extendDragSelection(paths) },
@@ -563,18 +553,7 @@ fun FilesScreen(
                                     viewModel.switchTab(tabB.id)
                                     contextMenuEntry = it
                                 },
-                                onItemClick = { entry ->
-                                    viewModel.switchTab(tabB.id)
-                                    if (tabB.selectionActive) {
-                                        viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
-                                        viewModel.openArchive(entry.path)
-                                    } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
-                                        viewModel.openTextEditor(entry)
-                                    } else {
-                                        viewModel.openEntry(entry)
-                                    }
-                                },
+                                onItemClick = { entry -> handleItemClick(tabB, entry) },
                                 onItemLongClick = { entry ->
                                     viewModel.switchTab(tabB.id)
                                     viewModel.toggleSelection(entry.path)
@@ -629,21 +608,7 @@ fun FilesScreen(
                                 viewModel.switchTab(pageId)
                                 contextMenuEntry = it
                             },
-                            onItemClick = { entry ->
-                                viewModel.switchTab(pageId)
-                                if (pageTab.selectionActive) {
-                                    viewModel.toggleSelection(entry.path)
-                                } else if (ArchiveFormat.fromFileName(entry.name) != null) {
-                                    // Etapa 4: tocar em um compactado abre a navegação
-                                    // interna na aba ativa (substituía o menu rápido)
-                                    viewModel.openArchive(entry.path)
-                                } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
-                                    // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
-                                    viewModel.openTextEditor(entry)
-                                } else {
-                                    viewModel.openEntry(entry)
-                                }
-                            },
+                            onItemClick = { entry -> handleItemClick(pageTab, entry) },
                             onItemLongClick = { entry ->
                                 viewModel.switchTab(pageId)
                                 viewModel.toggleSelection(entry.path)
@@ -743,6 +708,16 @@ fun FilesScreen(
                             onClick = { compressDialogOpen = true },
                             size = 40.dp,
                         )
+                        if (selectedEntries.any { isApkOrObb(it) }) {
+                            GlassChip(
+                                text = "Empacotar como XAPK",
+                                icon = Icons.Rounded.Archive,
+                                onClick = {
+                                    viewModel.packAsXapk(selectedEntries)
+                                    viewModel.clearSelection()
+                                },
+                            )
+                        }
                         if (selectedEntries.any { isPackageName(it.name) }) {
                             GlassIconButton(
                                 icon = Icons.Rounded.Android,
@@ -842,6 +817,8 @@ fun FilesScreen(
             onOpenApps = onOpenApps,
             onOpenSettings = onOpenSettings,
             onOpenTrash = onOpenTrash,
+            onOpenSafFolder = onOpenSafFolder,
+            onPickSafFolder = onPickSafFolder,
         )
     }
 
@@ -908,6 +885,8 @@ fun FilesScreen(
                     FileAction.DELETE -> dialog = FilesDialog.Delete(listOf(entry))
                     FileAction.INSTALL ->
                         viewModel.installPackages(listOf(entry), InstallMode.AUTO)
+                    FileAction.PACK_AS_XAPK ->
+                        viewModel.packAsXapk(listOf(entry))
                     // Etapa 2: um toque envia direto para a pasta da outra aba
                     FileAction.COPY_TO_OTHER_TAB ->
                         viewModel.transferEntriesToOtherTab(listOf(entry), move = false)
@@ -916,6 +895,15 @@ fun FilesScreen(
                 }
             },
             onDismiss = { contextMenuEntry = null },
+        )
+    }
+
+    // Etapa 5: inspetor/instalador de pacotes (.apk, .xapk, .apks, .apkm)
+    ui.inspectedPackage?.let { inspected ->
+        PackageInspectorSheet(
+            pkg = inspected,
+            onDismiss = { viewModel.dismissPackageInspector() },
+            onInstallSuccess = { viewModel.reloadAllTabs() },
         )
     }
 
@@ -1471,6 +1459,7 @@ private fun TabStrip(
     tabs: List<BrowserTabState>,
     activeId: Int,
     safRoots: List<com.dfdx047.liquidfiles.data.backend.saf.SafRoot>,
+    safFolders: List<SavedSafFolder>,
     compact: Boolean,
     onSelect: (Int) -> Unit,
     onClose: (Int) -> Unit,
@@ -1490,7 +1479,10 @@ private fun TabStrip(
             items(tabs, key = { it.id }) { tab ->
                 val active = tab.id == activeId
                 val color = modeColor(tab.mode, MaterialTheme.colorScheme.primary)
-                val safName = tab.safRootId?.let { id -> safRoots.firstOrNull { it.id == id }?.displayName }
+                val safName = tab.safRootId?.let { id ->
+                    safRoots.firstOrNull { it.id == id }?.displayName
+                        ?: safFolders.firstOrNull { it.uri == id }?.label
+                }
                 Row(
                     modifier = Modifier
                         .then(
@@ -2118,6 +2110,13 @@ private val PACKAGE_EXTENSIONS = setOf("apk", "xapk", "apks", "apkm")
 private fun isPackageName(name: String): Boolean {
     val ext = name.substringAfterLast('.', "").lowercase()
     return ext in PACKAGE_EXTENSIONS
+}
+
+/** true para arquivos .apk ou .obb (elegíveis para empacotamento em XAPK). */
+private fun isApkOrObb(entry: BackendEntry): Boolean {
+    if (entry.isDirectory) return false
+    val lower = entry.name.lowercase()
+    return lower.endsWith(".apk") || lower.endsWith(".obb")
 }
 
 /** Nome padrão sugerido no diálogo de Compactar. */

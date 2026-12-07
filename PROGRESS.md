@@ -1,5 +1,12 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-07 — ETAPA 5 CONCLUÍDA: Inspetor/Instalador XAPK+APKS+APKM, XapkPacker e Pastas SAF de Apps
+
+- **5A — Pacotes**: `PackageModels.kt`, `PackageInspector.kt` (metadados APK + `manifest.json`/`info.json` + classificação de splits BASE/ABI/DPI/LANG/OTHER + conflito de ABI + OBBs), `XapkInstaller.kt` (`PackageInstaller.Session` + `PackageInstallReceiver` + OBB best-effort), `XapkPacker.kt` (`manifest.json` v2 + `icon.png` + APKs/OBBs) e `PackageInspectorSheet.kt` (Liquid Glass).
+- **5B — Pastas SAF de Apps**: `SavedSafFolder` + `addSafFolder`/`removeSafFolder` em `SettingsRepository.kt`; seção "PASTAS DE APPS (SAF)" em `StorageModeSheet.kt`; `OpenDocumentTree` persistente em `MainActivity.kt` e `openSafFolder` em `FileManagerViewModel.kt`, com suporte cross-backend (cópia/movimento entre SAF e Local) em `BackendRouter`, `SafFileBackend`, `TaskQueueManager` e `FileOperationService`.
+- **Wiring UI**: toque em `.apk`/`.xapk`/`.apks`/`.apkm` abre `PackageInspectorSheet` (mantendo "Extrair" em `⋮` via `JvmArchiveEngine`); ação **"Empacotar como XAPK"** em `FileActionsSheet` e na barra de seleção múltipla de `FilesScreen` para `.apk`/`.obb`.
+- Build JDK 17 (`--no-daemon`) `:app:assembleDebug` → **BUILD SUCCESSFUL** (`APK/debug/LiquidFiles-stage5-debug.apk`). Etapa 6: ainda não iniciada.
+
 ## 2026-12-07 — ETAPA 4 CONCLUÍDA: Motor de compactação/extração avançado + navegação interna em arquivos
 
 - **4A/4B — Motor**: contratos em `ArchiveModels.kt` (`ArchiveFormat` com 9 formatos, `CompressionLevel` STORE…ULTRA, `ArchiveEntryInfo`, `Compress/ExtractOptions`, `ArchiveProgress`, `SpacePlan`); `JvmArchiveEngine` (zip4j p/ ZIP+AES-256 e Split-ZIP; commons-compress/xz p/ 7z/TAR/GZ/BZ2/XZ; lz4-java p/ `.tar.lz4`); `ArchiveJournal` (retomada de extração) e `SpacePlanner` (espaço livre × necessário, Normal vs In-Place, risco FAT32).

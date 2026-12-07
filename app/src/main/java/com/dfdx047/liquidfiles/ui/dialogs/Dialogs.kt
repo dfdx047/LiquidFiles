@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -197,6 +198,8 @@ enum class FileAction {
     /** Etapa 4: extrai um arquivo compactado (visível só para formatos reconhecidos). */
     EXTRACT,
     RENAME, DETAILS, DELETE, INSTALL,
+    /** Etapa 5: empacota `.apk` e/ou `.obb` em um arquivo `.xapk`. */
+    PACK_AS_XAPK,
     /** Etapa 2: cópia direta para o currentPath da outra aba (um toque). */
     COPY_TO_OTHER_TAB,
     /** Etapa 2: movimento direto para o currentPath da outra aba (um toque). */
@@ -268,9 +271,18 @@ fun FileActionsSheet(
                 onAction(FileAction.COMPRESS)
                 onDismiss()
             }
-            if (ArchiveFormat.fromFileName(entry.name) != null) {
+            if (ArchiveFormat.fromFileName(entry.name) != null || isPackage) {
                 ActionRow(Icons.Rounded.Unarchive, "Extrair", "Extrair para uma pasta (senha, verificação e journal)") {
                     onAction(FileAction.EXTRACT)
+                    onDismiss()
+                }
+            }
+            val isApkOrObb = !entry.isDirectory &&
+                (entry.name.endsWith(".apk", ignoreCase = true) ||
+                    entry.name.endsWith(".obb", ignoreCase = true))
+            if (isApkOrObb) {
+                ActionRow(Icons.Rounded.Archive, "Empacotar como XAPK", "Gera pacote .xapk com manifest.json") {
+                    onAction(FileAction.PACK_AS_XAPK)
                     onDismiss()
                 }
             }

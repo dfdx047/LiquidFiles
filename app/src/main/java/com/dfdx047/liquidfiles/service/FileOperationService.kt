@@ -184,9 +184,17 @@ class FileOperationService : Service() {
             created += backend
             return backend
         }
+        fun ownedBackendFor(mode: BackendMode, safRootId: String?): FileBackend? {
+            val backend = runCatching { router.backendFor(mode, safRootId) }.getOrNull() ?: return null
+            created += backend
+            return backend
+        }
         try {
-            val destBackend = ownedBackendFor(task.destPath)
-                ?: error("Backend de destino indisponível (${task.destPath})")
+            val destBackend = (if (task.destMode != null) {
+                ownedBackendFor(task.destMode, task.destSafRootId)
+            } else {
+                ownedBackendFor(task.destPath)
+            }) ?: error("Backend de destino indisponível (${task.destPath})")
             val destStat = destBackend.stat(task.destPath)
             if (destStat != null && !destStat.isDirectory) {
                 error("O destino ${task.destPath} existe e não é uma pasta")
@@ -196,7 +204,11 @@ class FileOperationService : Service() {
             }
 
             val sources = task.sourcePaths.mapNotNull { path ->
-                val backend = ownedBackendFor(path) ?: return@mapNotNull null
+                val backend = if (task.sourceMode != null) {
+                    ownedBackendFor(task.sourceMode, task.sourceSafRootId)
+                } else {
+                    ownedBackendFor(path)
+                } ?: return@mapNotNull null
                 backend.stat(path)?.let { backend to it }
             }
             if (sources.isEmpty()) error("Nenhuma fonte existente (${task.sourcePaths.joinToString()})")
@@ -227,7 +239,7 @@ class FileOperationService : Service() {
         move: Boolean,
     ) {
         ensureRunning(task.id, ctx)
-        var targetPath = joinPath(dstDir, src.name)
+        var targetPath = joinPathFor(dstBackend, dstDir, src.name)
 
         // ---- conflito: já existe algo no caminho de destino?
         val existing = dstBackend.stat(targetPath)
@@ -487,11 +499,15 @@ class FileOperationService : Service() {
             candidate = "$base ($i)$ext"
             i++
         }
-        return joinPath(dir, candidate)
+        return joinPathFor(backend, dir, candidate)
     }
 
-    private fun joinPath(dir: String, name: String): String =
-        if (dir.isEmpty() || dir == "/") "/$name" else "$dir/$name"
+    private fun joinPathFor(backend: FileBackend, dir: String, name: String): String =
+        if (backend.mode == BackendMode.SAF) {
+            if (dir.isEmpty()) name else "${dir.trimEnd('/')}/$name"
+        } else {
+            if (dir.isEmpty() || dir == "/") "/$name" else "${dir.trimEnd('/')}/$name"
+        }
 
     private fun stopSelfSafely() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

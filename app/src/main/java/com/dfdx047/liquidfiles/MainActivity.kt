@@ -1,7 +1,9 @@
 package com.dfdx047.liquidfiles
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -31,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.data.backend.FileOpener
@@ -126,6 +129,36 @@ private fun LiquidRoot() {
 
         if (granted) {
             val viewModel: FileManagerViewModel = viewModel()
+            // Etapa 5B: conector SAF para pastas de outros apps (Termux / emuladores)
+            val safFolderLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocumentTree()
+            ) { uri ->
+                if (uri != null) {
+                    val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(uri, rwFlags)
+                    }.onFailure {
+                        runCatching {
+                            context.contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                            )
+                        }
+                    }
+                    val label = runCatching { DocumentFile.fromTreeUri(context, uri)?.name }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: runCatching {
+                            Uri.decode(uri.lastPathSegment.orEmpty())
+                                .substringAfterLast(':')
+                                .substringAfterLast('/')
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: "Pasta SAF"
+                    SettingsRepository.addSafFolder(uri.toString(), label)
+                    viewModel.openSafFolder(uri.toString())
+                }
+            }
             FilesScreen(
                 viewModel = viewModel,
                 onPermissionRevoked = { granted = false },
@@ -133,6 +166,8 @@ private fun LiquidRoot() {
                 onOpenSettings = { showSettings = true },
                 onOpenTrash = { showTrash = true },
                 onOpenTasks = { showTasks = true },
+                onPickSafFolder = { safFolderLauncher.launch(null) },
+                onOpenSafFolder = { treeUri -> viewModel.openSafFolder(treeUri) },
             )
 
             // Lixeira Inteligente em overlay de tela cheia: restaurar um item
