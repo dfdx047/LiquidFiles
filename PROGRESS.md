@@ -1,5 +1,13 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-07 — RELEASE v0.3.0-beta (Atualização): Biblioteca, Rede Local SMB/FTP e UI Refinada
+
+- **Onda 1 (UI e Preferências)**: remoção do botão duplicado Lista/Grade na TopBar (mantido no menu `⋮`), **Modo Compacto** real na lista e na grade, **Nível de Detalhes** (`Mínimo`, `Padrão`, `Completo`) em Configurações e no menu `⋮`, e ajuste dinâmico de altura de Toast/banners acima do `FloatingMenu` e barras flutuantes.
+- **Onda 2 (Central de Biblioteca)**: `AppsScreen`/`AppsViewModel` e `LibraryRepository` unificando **Apps**, **Imagens**, **Vídeos** (`VideoThumbnail` em cache) e **Documentos** via MediaStore com busca, ordenação, alternância Lista/Grade, compartilhamento, Lixeira, SHA-256 e atalho para abrir a pasta no navegador.
+- **Onda 3 (Camada de Rede Local)**: `BackendMode.SMB` (`SmbFileBackend` via SMBJ) e `BackendMode.FTP` (`FtpFileBackend` FTP/FTPS via Apache Commons Net), `NetworkStore`, `LanScanner` e `LocalNetworkServerService` (servidor FTP embutido em Kotlin puro sobre `ServerSocket`).
+- **Onda 4 (UI de Rede Local & Integração)**: `NetworkScreen` em Liquid Glass (servidor FTP Wi-Fi com cópia rápida e opções, conexões salvas com diálogo e **Testar Conexão**, e scanner LAN), integrado em `StorageModeSheet`, `FilesScreen` (selos/breadcrumbs) e `MainActivity`.
+- **Tradução PT-BR / EN / ES**: todas as telas, diálogos, notificações e enums recém-adicionados traduzidos integralmente.
+
 ## 2026-12-07 — RELEASE v0.3.0-beta: Auditoria completa (Ondas 1–5), ADB Universal e i18n PT-BR/EN/ES
 
 - **Ondas 1–5 (Auditoria)**: endurecimento de `RootShell`/`BackendRouter` (escape e symlinks), provedor embutido ADB Direto TCP/TLS (`AdbProtocolClient`, `AdbWirelessPairing` TLS 1.3 + SPAKE2 + mDNS, `AdbConnectDialog`), fila e instalador unificados no `TaskQueueManager`/`FileOperationService`/`XapkInstaller`, cancelamento seguro no `JvmArchiveEngine`, `SafStore` unificado no `SettingsRepository`, `PureBlack` OLED + `LiquidGlass`/`TextEditorScreen` otimizados e remoção de classes/preferências legadas.

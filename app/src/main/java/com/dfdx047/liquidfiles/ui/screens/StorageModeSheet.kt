@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Task
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +73,7 @@ import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.service.LocalNetworkServerService
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.components.GlassButton
@@ -103,6 +105,7 @@ fun StorageModeSheet(
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenTasks: () -> Unit = {},
+    onOpenNetwork: () -> Unit = {},
     onOpenSafFolder: (uri: String) -> Unit = {},
     onPickSafFolder: () -> Unit = { viewModel.hideSheet(); onMountSaf() },
 ) {
@@ -110,6 +113,7 @@ fun StorageModeSheet(
     val palette = LocalLiquidPalette.current
     val settings by SettingsRepository.settings.collectAsState()
     val directAdb by DirectAdbTcpProvider.state.collectAsState()
+    val ftpServer by LocalNetworkServerService.state.collectAsState()
     var showAdbDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -354,6 +358,51 @@ fun StorageModeSheet(
                 onClick = {
                     viewModel.openAndroidPrivilegedTab("obb")
                     viewModel.hideSheet()
+                },
+            )
+
+            StorageRow(
+                icon = Icons.Rounded.Wifi,
+                tint = Color(0xFF34D399),
+                title = s("Rede Local (SMB / FTP)", "Local Network (SMB / FTP)", "Red local (SMB / FTP)"),
+                subtitle = if (ftpServer.running && ftpServer.url.isNotBlank()) {
+                    s(
+                        "${ftpServer.url} · Servidor ativo",
+                        "${ftpServer.url} · Server active",
+                        "${ftpServer.url} · Servidor activo",
+                    )
+                } else {
+                    s(
+                        "Conectar a PC/NAS ou compartilhar aparelho via Wi-Fi",
+                        "Connect to PC/NAS or share device over Wi-Fi",
+                        "Conectar a PC/NAS o compartir por Wi-Fi",
+                    )
+                },
+                onClick = {
+                    onOpenNetwork()
+                    viewModel.hideSheet()
+                },
+                trailing = if (ftpServer.running) {
+                    {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .background(Color(0xFF34D399), CircleShape),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = TextSecondary.copy(alpha = 0.5f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
                 },
             )
 

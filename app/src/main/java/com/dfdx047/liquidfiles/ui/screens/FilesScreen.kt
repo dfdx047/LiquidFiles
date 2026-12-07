@@ -161,6 +161,8 @@ import com.dfdx047.liquidfiles.data.backend.ExternalVolume
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.isEditableTextName
+import com.dfdx047.liquidfiles.data.network.NetworkServer
+import com.dfdx047.liquidfiles.data.network.NetworkStore
 import com.dfdx047.liquidfiles.data.settings.AppSettings
 import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
@@ -227,6 +229,7 @@ fun FilesScreen(
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenTasks: () -> Unit,
+    onOpenNetwork: () -> Unit = {},
     onPickSafFolder: () -> Unit = {},
     onOpenSafFolder: (String) -> Unit = {},
     onOpenImageViewer: (images: List<BackendEntry>, index: Int) -> Unit = { _, _ -> },
@@ -268,6 +271,7 @@ fun FilesScreen(
 
     // Fase 4: personalizações de UI/UX (opacidade, barra superior, painel duplo, FAB)
     val settings by SettingsRepository.settings.collectAsState()
+    val networkServers by NetworkStore.servers.collectAsState()
 
     // Etapa 3: fila de tarefas em segundo plano — pílula discreta na top bar
     val queueTasks by TaskQueueManager.tasks.collectAsState()
@@ -321,6 +325,7 @@ fun FilesScreen(
     val safRootName = tab?.safRootId?.let { id ->
         ui.safRoots.firstOrNull { it.id == id }?.displayName
             ?: settings.safFolders.firstOrNull { it.uri == id }?.label
+            ?: networkServers.firstOrNull { it.id == id }?.name
     }
 
     // ------------------------------------------------------------ Etapa 2: abas laterais com swipe
@@ -491,6 +496,7 @@ fun FilesScreen(
                     activeId = ui.activeTabId,
                     safRoots = ui.safRoots,
                     safFolders = settings.safFolders,
+                    networkServers = networkServers,
                     compact = compact,
                     onSelect = { viewModel.switchTab(it) },
                     onClose = { viewModel.closeTab(it) },
@@ -551,6 +557,7 @@ fun FilesScreen(
                     val panelSafName = panelTab.safRootId?.let { id ->
                         ui.safRoots.firstOrNull { it.id == id }?.displayName
                             ?: settings.safFolders.firstOrNull { it.uri == id }?.label
+                            ?: networkServers.firstOrNull { it.id == id }?.name
                     }
                     val panelId = panelTab.id
                     DualPanelSurface(
@@ -867,6 +874,7 @@ fun FilesScreen(
             onOpenSettings = onOpenSettings,
             onOpenTrash = onOpenTrash,
             onOpenTasks = onOpenTasks,
+            onOpenNetwork = onOpenNetwork,
             onOpenSafFolder = onOpenSafFolder,
             onPickSafFolder = onPickSafFolder,
         )
@@ -1819,6 +1827,7 @@ private fun TabStrip(
     activeId: Int,
     safRoots: List<com.dfdx047.liquidfiles.data.backend.saf.SafRoot>,
     safFolders: List<SavedSafFolder>,
+    networkServers: List<NetworkServer>,
     compact: Boolean,
     onSelect: (Int) -> Unit,
     onClose: (Int) -> Unit,
@@ -1841,6 +1850,7 @@ private fun TabStrip(
                 val safName = tab.safRootId?.let { id ->
                     safRoots.firstOrNull { it.id == id }?.displayName
                         ?: safFolders.firstOrNull { it.uri == id }?.label
+                        ?: networkServers.firstOrNull { it.id == id }?.name
                 }
                 Row(
                     modifier = Modifier

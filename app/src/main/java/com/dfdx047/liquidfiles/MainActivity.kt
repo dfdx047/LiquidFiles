@@ -56,6 +56,7 @@ import com.dfdx047.liquidfiles.ui.dialogs.ConflictDialog
 import com.dfdx047.liquidfiles.ui.screens.AppsScreen
 import com.dfdx047.liquidfiles.ui.screens.FilesScreen
 import com.dfdx047.liquidfiles.ui.screens.ImageViewerScreen
+import com.dfdx047.liquidfiles.ui.screens.NetworkScreen
 import com.dfdx047.liquidfiles.ui.screens.SettingsScreen
 import com.dfdx047.liquidfiles.ui.screens.TasksScreen
 import com.dfdx047.liquidfiles.ui.screens.TextEditorScreen
@@ -114,6 +115,8 @@ private fun LiquidRoot() {
     var showTrash by remember { mutableStateOf(false) }
     // Etapa 3: fila de tarefas em overlay de tela cheia
     var showTasks by remember { mutableStateOf(false) }
+    // Rede Local (SMB / FTP / FTPS + Servidor FTP embutido + Scanner LAN)
+    var showNetwork by remember { mutableStateOf(false) }
     // Etapa 6: visualizador de imagens em tela cheia + editor de texto/código
     var imageViewerState by remember { mutableStateOf<ImageViewerState?>(null) }
     var textEditorEntry by remember { mutableStateOf<TextEditorRequest?>(null) }
@@ -156,6 +159,7 @@ private fun LiquidRoot() {
             enabled = showSettings ||
                 imageViewerState != null ||
                 textEditorEntry != null ||
+                showNetwork ||
                 showApps ||
                 showTasks ||
                 showTrash
@@ -164,6 +168,7 @@ private fun LiquidRoot() {
                 showSettings -> showSettings = false
                 imageViewerState != null -> imageViewerState = null
                 textEditorEntry != null -> textEditorEntry = null
+                showNetwork -> showNetwork = false
                 showApps -> showApps = false
                 showTasks -> showTasks = false
                 else -> showTrash = false
@@ -221,6 +226,7 @@ private fun LiquidRoot() {
                 onOpenSettings = { showSettings = true },
                 onOpenTrash = { showTrash = true },
                 onOpenTasks = { showTasks = true },
+                onOpenNetwork = { showNetwork = true },
                 onPickSafFolder = { safFolderLauncher.launch(null) },
                 onOpenSafFolder = { treeUri -> viewModel.openSafFolder(treeUri) },
                 onOpenImageViewer = { images, index ->
@@ -299,6 +305,26 @@ private fun LiquidRoot() {
                         onOpenFolder = { path ->
                             showApps = false
                             viewModel.openAbsolute(path)
+                        },
+                    )
+                }
+            }
+
+            // Rede Local em overlay (antes dos visualizadores para abrir arquivos remotos direto)
+            AnimatedVisibility(
+                visible = showNetwork,
+                enter = overlayEnter,
+                exit = overlayExit,
+            ) {
+                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                    NetworkScreen(
+                        onClose = { showNetwork = false },
+                        onConnectServer = { server ->
+                            showNetwork = false
+                            viewModel.openNetworkServer(server)
+                        },
+                        onDeleteServer = { serverId ->
+                            viewModel.onNetworkServerDeleted(serverId)
                         },
                     )
                 }
