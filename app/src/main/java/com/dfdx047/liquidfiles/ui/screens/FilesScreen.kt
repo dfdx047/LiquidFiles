@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -161,6 +162,7 @@ import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.isEditableTextName
 import com.dfdx047.liquidfiles.data.settings.AppSettings
+import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SavedSafFolder
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
@@ -198,7 +200,9 @@ import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.dialogs.PackageInspectorSheet
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
+import com.dfdx047.liquidfiles.ui.i18n.AppLang
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.localizedShortLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
@@ -426,6 +430,7 @@ fun FilesScreen(
                     compact = compact || settings.topBarCompact,
                     searchExpanded = searchExpanded || (tab?.query?.isNotEmpty() == true),
                     isGridView = settings.isGridView,
+                    detailLevel = settings.detailLevel,
                     onBack = { viewModel.goBack() },
                     onJump = { viewModel.jumpTo(it) },
                     onToggleSearch = {
@@ -437,6 +442,7 @@ fun FilesScreen(
                         }
                     },
                     onToggleGrid = { SettingsRepository.setGridView(!settings.isGridView) },
+                    onSetDetailLevel = { SettingsRepository.setDetailLevel(it) },
                     onSetSortBy = { viewModel.setSortBy(it) },
                     onToggleDirection = { viewModel.toggleAscending() },
                     onToggleHidden = { viewModel.toggleHidden() },
@@ -555,6 +561,8 @@ fun FilesScreen(
                             currentPath = "${panelTab.currentPath}|${panelTab.archiveContextPath.orEmpty()}|${panelTab.archiveInternalDir}",
                             loading = panelTab.isLoading,
                             isGridView = settings.isGridView,
+                            compactMode = settings.topBarCompact,
+                            detailLevel = settings.detailLevel,
                             tabError = panelTab.error,
                             onRequestArchivePassword = panelTab.archiveContextPath?.let { path ->
                                 {
@@ -630,6 +638,8 @@ fun FilesScreen(
                             currentPath = "${pageTab.currentPath}|${pageTab.archiveContextPath.orEmpty()}|${pageTab.archiveInternalDir}",
                             loading = pageTab.isLoading,
                             isGridView = settings.isGridView,
+                            compactMode = settings.topBarCompact,
+                            detailLevel = settings.detailLevel,
                             tabError = pageTab.error,
                             onRequestArchivePassword = pageTab.archiveContextPath?.let { path ->
                                 {
@@ -671,6 +681,21 @@ fun FilesScreen(
 
         // ------------------------------------------------------------ barras flutuantes
         // Opacidade controlada em Configurações ("Opacidade da barra de tarefas")
+        val floatingMenuVisible = (tab?.selectionActive != true) &&
+            ui.clipboard == null &&
+            (!settings.fabHideOnScroll || tracker.visible)
+        val targetBottomClearance = when {
+            !floatingMenuVisible -> 14.dp
+            settings.fabStyle == FabStyle.BARRA_BASE -> 80.dp
+            settings.fabStyle == FabStyle.CAPSULA -> 76.dp
+            settings.fabStyle == FabStyle.FAB_CIRCULAR -> 78.dp
+            else -> 76.dp
+        }
+        val bottomClearance by animateDpAsState(
+            targetValue = targetBottomClearance,
+            animationSpec = tween(180),
+            label = "bottomClearance",
+        )
         CompositionLocalProvider(LocalGlassOpacity provides settings.bottomBarOpacity) {
             Column(
                 modifier = Modifier
@@ -680,10 +705,10 @@ fun FilesScreen(
                         start = 14.dp,
                         end = 14.dp,
                         top = 10.dp,
-                        // Barra acoplada na base: sobe as pílulas para não sobrepor
-                        bottom = if (settings.fabStyle == FabStyle.BARRA_BASE) 78.dp else 10.dp,
+                        bottom = bottomClearance,
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
             AnimatedVisibility(
                 visible = ui.message != null,
@@ -692,7 +717,6 @@ fun FilesScreen(
             ) {
                 ui.message?.let { msg ->
                     GlassPill(
-                        modifier = Modifier.padding(bottom = 8.dp),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
                     ) {
                         Text(
@@ -1014,10 +1038,12 @@ private fun TopBar(
     compact: Boolean,
     searchExpanded: Boolean,
     isGridView: Boolean,
+    detailLevel: DetailLevel,
     onBack: () -> Unit,
     onJump: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onToggleGrid: () -> Unit,
+    onSetDetailLevel: (DetailLevel) -> Unit,
     onSetSortBy: (SortBy) -> Unit,
     onToggleDirection: () -> Unit,
     onToggleHidden: () -> Unit,
@@ -1150,18 +1176,6 @@ private fun TopBar(
             tint = if (searchExpanded) palette.accent else TextPrimary,
         )
 
-        GlassIconButton(
-            icon = if (isGridView) Icons.Rounded.ViewList else Icons.Rounded.GridView,
-            contentDescription = if (isGridView) {
-                s("Modo Lista", "List View", "Vista de lista")
-            } else {
-                s("Modo Grade", "Grid View", "Vista de cuadrícula")
-            },
-            onClick = onToggleGrid,
-            size = btnSize,
-            tint = if (isGridView) palette.accent else TextPrimary,
-        )
-
         Box {
             GlassIconButton(
                 icon = Icons.Rounded.MoreVert,
@@ -1261,6 +1275,31 @@ private fun TopBar(
                                 onToggleGrid()
                             },
                         )
+
+                        Text(
+                            text = s("NÍVEL DE DETALHES", "DETAIL LEVEL", "NIVEL DE DETALLES"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 4.dp),
+                        )
+                        val lang = LocalAppLang.current
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            DetailLevel.entries.forEach { level ->
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    GlassChip(
+                                        text = level.localizedShortLabel(lang),
+                                        selected = detailLevel == level,
+                                        onClick = { onSetDetailLevel(level) },
+                                    )
+                                }
+                            }
+                        }
 
                         LiquidPopupMenuItem(
                             icon = Icons.Rounded.SelectAll,
@@ -1987,6 +2026,8 @@ private fun FileList(
     currentPath: String = "",
     loading: Boolean,
     isGridView: Boolean = false,
+    compactMode: Boolean = false,
+    detailLevel: DetailLevel = DetailLevel.STANDARD,
     tabError: String? = null,
     onRequestArchivePassword: (() -> Unit)? = null,
     scrollTracker: AutoHideTracker,
@@ -2081,25 +2122,27 @@ private fun FileList(
             }
 
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 104.dp),
+                columns = GridCells.Adaptive(minSize = if (compactMode) 88.dp else 104.dp),
                 state = gridState,
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(scrollTracker)
                     .frostedScrollEdge(gridState),
                 contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
+                    start = if (compactMode) 8.dp else 12.dp,
+                    end = if (compactMode) 8.dp else 12.dp,
                     top = 6.dp,
                     bottom = bottomListPadding,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 10.dp),
             ) {
                 gridItemsIndexed(items, key = { _, entry -> entry.path }) { _, entry ->
                     FileGridItem(
                         entry = entry,
                         selected = entry.path in selection,
+                        compactMode = compactMode,
+                        detailLevel = detailLevel,
                         iconLoader = iconLoader,
                         onMoreClick = { onItemMoreClick(entry) },
                         onTap = { onItemClick(entry) },
@@ -2240,8 +2283,13 @@ private fun FileList(
                     // Esmaecimento em vidro fosco nas bordas (tema ativo)
                     .frostedScrollEdge(listState)
                     .onSizeChanged { listHeightPx = it.height },
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = bottomListPadding),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(
+                    start = if (compactMode) 10.dp else 14.dp,
+                    end = if (compactMode) 10.dp else 14.dp,
+                    top = 4.dp,
+                    bottom = bottomListPadding,
+                ),
+                verticalArrangement = Arrangement.spacedBy(if (compactMode) 1.dp else 2.dp),
                 state = listState,
                 // v0.1.1.2: rolagem manual desligada durante o arraste de seleção
                 userScrollEnabled = !dragging,
@@ -2252,6 +2300,8 @@ private fun FileList(
                         index = index,
                         listState = listState,
                         selected = entry.path in selection,
+                        compactMode = compactMode,
+                        detailLevel = detailLevel,
                         iconLoader = iconLoader,
                         onMoreClick = { onItemMoreClick(entry) },
                         onTap = { onItemClick(entry) },
@@ -2267,12 +2317,15 @@ private fun FileList(
 private fun FileGridItem(
     entry: BackendEntry,
     selected: Boolean,
+    compactMode: Boolean,
+    detailLevel: DetailLevel,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onMoreClick: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val iconColor = kindColor(entry.kind)
+    val cardRadius = if (compactMode) 16.dp else 20.dp
     val apkIcon by androidx.compose.runtime.produceState<android.graphics.drawable.Drawable?>(
         initialValue = null,
         entry.path,
@@ -2289,10 +2342,10 @@ private fun FileGridItem(
             .then(
                 if (selected) {
                     Modifier
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
-                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(cardRadius))
+                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(cardRadius))
                 } else {
-                    Modifier.liquidGlass(RoundedCornerShape(20.dp))
+                    Modifier.liquidGlass(RoundedCornerShape(cardRadius))
                 },
             )
             .pointerInput(entry.path) {
@@ -2301,14 +2354,14 @@ private fun FileGridItem(
                     onLongPress = { onLongPress() },
                 )
             }
-            .padding(8.dp),
+            .padding(if (compactMode) 5.dp else 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.18f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(if (compactMode) 11.dp else 14.dp))
                 .background(
                     if (!entry.isDirectory && isViewableImageName(entry.name)) {
                         Color.Transparent
@@ -2322,7 +2375,7 @@ private fun FileGridItem(
                 MediaThumbnail(
                     entry = entry,
                     thumbnailSizePx = 256,
-                    fallbackIconSize = 32.dp,
+                    fallbackIconSize = if (compactMode) 24.dp else 32.dp,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -2332,15 +2385,15 @@ private fun FileGridItem(
                         bitmap = apkBitmap,
                         contentDescription = null,
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(11.dp)),
+                            .size(if (compactMode) 34.dp else 46.dp)
+                            .clip(RoundedCornerShape(9.dp)),
                     )
                 } else {
                     Icon(
                         imageVector = kindIcon(entry.kind),
                         contentDescription = null,
                         tint = iconColor,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(if (compactMode) 26.dp else 36.dp),
                     )
                 }
             }
@@ -2367,7 +2420,7 @@ private fun FileGridItem(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
-                    .size(26.dp)
+                    .size(if (compactMode) 22.dp else 26.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.35f))
                     .clickable(onClick = onMoreClick),
@@ -2381,39 +2434,53 @@ private fun FileGridItem(
                         "Opciones de ${entry.name}",
                     ),
                     tint = Color.White,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(if (compactMode) 12.dp else 14.dp),
                 )
             }
         }
 
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(if (compactMode) 4.dp else 7.dp))
 
         Text(
             text = entry.name,
             color = TextPrimary,
-            style = MaterialTheme.typography.labelMedium,
+            style = if (compactMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp),
+                .height(if (compactMode) 28.dp else 34.dp),
         )
 
-        val metaText = when {
-            entry.isDirectory -> s("Pasta", "Folder", "Carpeta")
-            entry.size >= 0 -> formatSize(entry.size)
-            else -> ""
-        }
-        if (metaText.isNotEmpty()) {
-            Text(
-                text = metaText,
-                color = TextSecondary,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (detailLevel != DetailLevel.MINIMAL) {
+            val lang = LocalAppLang.current
+            val extTag = if (!entry.isDirectory) {
+                entry.name.substringAfterLast('.', "").uppercase(java.util.Locale.ROOT).takeIf { it.isNotBlank() && it.length <= 6 }
+            } else null
+            val metaText = when {
+                detailLevel == DetailLevel.FULL -> buildList {
+                    if (entry.isDirectory) add(tr("Pasta", "Folder", "Carpeta", lang))
+                    else if (entry.size >= 0) add(formatSize(entry.size))
+                    if (entry.lastModified > 0L) add(formatDate(entry.lastModified))
+                    if (extTag != null) add(extTag)
+                    entry.modeString?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }.joinToString(" · ")
+                entry.isDirectory -> tr("Pasta", "Folder", "Carpeta", lang)
+                entry.size >= 0 -> formatSize(entry.size)
+                else -> ""
+            }
+            if (metaText.isNotEmpty()) {
+                Text(
+                    text = metaText,
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (detailLevel == DetailLevel.FULL) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -2424,12 +2491,16 @@ private fun FileRow(
     index: Int,
     listState: androidx.compose.foundation.lazy.LazyListState,
     selected: Boolean,
+    compactMode: Boolean,
+    detailLevel: DetailLevel,
     iconLoader: suspend (BackendEntry) -> android.graphics.drawable.Drawable?,
     onMoreClick: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val iconColor = kindColor(entry.kind)
+    val thumbSize = if (compactMode) 30.dp else 42.dp
+    val iconBoxSize = if (compactMode) 30.dp else 40.dp
     // Fase 2: ícone real de APK/XAPK carregado de forma assíncrona (com cache)
     val apkIcon by androidx.compose.runtime.produceState<android.graphics.drawable.Drawable?>(
         initialValue = null,
@@ -2454,34 +2525,37 @@ private fun FileRow(
             .background(
                 if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
                 else Color.Transparent,
-                RoundedCornerShape(18.dp),
+                RoundedCornerShape(if (compactMode) 14.dp else 18.dp),
             )
             .border(
                 width = 1.dp,
                 color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                 else Color.Transparent,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(if (compactMode) 14.dp else 18.dp),
             )
             .pointerInput(entry.path) {
                 detectTapGestures(
                     onTap = { onTap() },
                 )
             }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(
+                horizontal = if (compactMode) 8.dp else 12.dp,
+                vertical = if (compactMode) 4.dp else 9.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!entry.isDirectory && isViewableImageName(entry.name)) {
             MediaThumbnail(
                 entry = entry,
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+                    .size(thumbSize)
+                    .clip(RoundedCornerShape(if (compactMode) 9.dp else 12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(if (compactMode) 9.dp else 12.dp)),
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(iconBoxSize)
                     .background(iconColor.copy(alpha = 0.14f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -2491,7 +2565,7 @@ private fun FileRow(
                         bitmap = apkBitmap,
                         contentDescription = null,
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(if (compactMode) 22.dp else 28.dp)
                             .clip(RoundedCornerShape(7.dp)),
                     )
                 } else {
@@ -2499,7 +2573,7 @@ private fun FileRow(
                         imageVector = kindIcon(entry.kind),
                         contentDescription = null,
                         tint = iconColor,
-                        modifier = Modifier.size(21.dp),
+                        modifier = Modifier.size(if (compactMode) 17.dp else 21.dp),
                     )
                 }
             }
@@ -2507,7 +2581,7 @@ private fun FileRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = if (compactMode) 9.dp else 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (entry.isSymlink) {
@@ -2523,28 +2597,55 @@ private fun FileRow(
                 Text(
                     text = entry.name,
                     color = TextPrimary,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                    style = if (compactMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = when {
+            if (detailLevel != DetailLevel.MINIMAL) {
+                val lang = LocalAppLang.current
+                val subtitle = when {
                     entry.isSymlink && entry.symlinkTarget != null -> "→ ${entry.symlinkTarget}"
-                    entry.isDirectory -> s("Pasta", "Folder", "Carpeta")
+                    detailLevel == DetailLevel.FULL -> buildList {
+                        if (entry.isDirectory) {
+                            add(tr("Pasta", "Folder", "Carpeta", lang))
+                        } else {
+                            if (entry.size >= 0) add(formatSize(entry.size))
+                            val ext = entry.name.substringAfterLast('.', "").uppercase(java.util.Locale.ROOT)
+                            if (ext.isNotBlank() && ext.length <= 6) add(ext)
+                        }
+                        if (entry.lastModified > 0L) add(formatDate(entry.lastModified))
+                        entry.modeString?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    }.joinToString(" · ")
+                    entry.isDirectory -> tr("Pasta", "Folder", "Carpeta", lang)
                     entry.size >= 0 -> "${formatSize(entry.size)} · ${formatDate(entry.lastModified)}"
-                    else -> s("Arquivo", "File", "Archivo")
-                },
-                color = TextSecondary,
-                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                    else -> tr("Arquivo", "File", "Archivo", lang)
+                }
+                Text(
+                    text = subtitle,
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (detailLevel == DetailLevel.FULL) {
+                    val parent = shortParentPath(entry.path, lang)
+                    if (parent.isNotEmpty()) {
+                        Text(
+                            text = parent,
+                            color = TextSecondary.copy(alpha = 0.72f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
         // v0.1-beta: menu de contexto (⋮) — abrir, abrir como texto, compactar…
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(if (compactMode) 28.dp else 34.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onMoreClick),
             contentAlignment = Alignment.Center,
@@ -2675,4 +2776,10 @@ private fun android.graphics.drawable.Drawable.toImageBitmap(): androidx.compose
     setBounds(0, 0, w, h)
     draw(canvas)
     return bmp.asImageBitmap()
+}
+
+private fun shortParentPath(path: String, lang: AppLang): String {
+    val parent = path.substringBeforeLast('/', "").trim()
+    if (parent.isBlank() || parent == "/") return ""
+    return parent.replace("/storage/emulated/0", tr("Interno", "Internal", "Interno", lang))
 }

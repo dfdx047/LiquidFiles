@@ -44,6 +44,13 @@ enum class FabStyle(val rotulo: String, val descricao: String) {
     FAB_CIRCULAR("Botão Circular Expansível", "FAB que expande os atalhos sob demanda."),
 }
 
+/** Nível de detalhes exibido nos itens de arquivo (lista, grade e biblioteca). */
+enum class DetailLevel(val rotulo: String) {
+    MINIMAL("Mínimo"),
+    STANDARD("Padrão"),
+    FULL("Completo"),
+}
+
 /** Pasta de outro app conectada via SAF (ex.: Termux, emuladores). */
 @Serializable
 data class SavedSafFolder(
@@ -95,6 +102,8 @@ data class AppSettings(
     val showStorageCardTop: Boolean = false,
     /** Mostrar barra de atalhos de categoria (Downloads/Documentos/Imagens/Músicas) no topo. */
     val showCategoryShortcutsTop: Boolean = false,
+    /** Nível de detalhes exibido na listagem de arquivos. */
+    val detailLevel: DetailLevel = DetailLevel.STANDARD,
 )
 
 /**
@@ -126,6 +135,7 @@ object SettingsRepository {
     private const val KEY_MULTI_TAB = "multi_tab_enabled"
     private const val KEY_SHOW_STORAGE_CARD_TOP = "show_storage_card_top"
     private const val KEY_SHOW_CATEGORY_SHORTCUTS_TOP = "show_category_shortcuts_top"
+    private const val KEY_DETAIL_LEVEL = "detail_level"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -176,6 +186,9 @@ object SettingsRepository {
             multiTabEnabled = p.getBoolean(KEY_MULTI_TAB, false),
             showStorageCardTop = p.getBoolean(KEY_SHOW_STORAGE_CARD_TOP, false),
             showCategoryShortcutsTop = p.getBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, false),
+            detailLevel = enumOr(DetailLevel.STANDARD) {
+                DetailLevel.valueOf(p.getString(KEY_DETAIL_LEVEL, null) ?: "")
+            },
         )
         migrateLegacySafStore(appCtx, p)
     }
@@ -252,6 +265,8 @@ object SettingsRepository {
     fun setShowCategoryShortcutsTop(enabled: Boolean) =
         update { copy(showCategoryShortcutsTop = enabled) }
 
+    fun setDetailLevel(level: DetailLevel) = update { copy(detailLevel = level) }
+
     /** Salva ou atualiza uma pasta SAF conectada (ex.: Termux / Emuladores). */
     fun addSafFolder(uri: String, label: String) {
         val cleanUri = uri.trim()
@@ -313,6 +328,7 @@ object SettingsRepository {
             ?.putBoolean(KEY_MULTI_TAB, next.multiTabEnabled)
             ?.putBoolean(KEY_SHOW_STORAGE_CARD_TOP, next.showStorageCardTop)
             ?.putBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, next.showCategoryShortcutsTop)
+            ?.putString(KEY_DETAIL_LEVEL, next.detailLevel.name)
             ?.apply()
     }
 

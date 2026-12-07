@@ -50,6 +50,9 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewHeadline
+import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +82,7 @@ import androidx.compose.runtime.collectAsState
 import com.dfdx047.liquidfiles.BuildConfig
 import com.dfdx047.liquidfiles.data.settings.AccentColor
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
+import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
@@ -482,23 +486,48 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     }
                 }
 
-                // ------------------------------------------------ Barra superior
-                SectionLabel(s("BARRA SUPERIOR", "TOP BAR", "BARRA SUPERIOR"))
+                // ------------------------------------------------ Visualização e layout
+                SectionLabel(s("VISUALIZAÇÃO E LAYOUT", "VIEW & LAYOUT", "VISTA Y DISEÑO"))
 
                 SwitchRow(
                     title = s(
-                        "Modo compacto da barra superior",
-                        "Compact top bar mode",
-                        "Modo compacto de la barra superior",
+                        "Modo compacto",
+                        "Compact mode",
+                        "Modo compacto",
                     ),
                     subtitle = s(
-                        "Reduz paddings e alturas — ideal em modo horizontal.",
-                        "Reduces padding and height — ideal in landscape mode.",
-                        "Reduce márgenes y altura — ideal en modo horizontal.",
+                        "Reduz altura das linhas, paddings e ícones para caberem mais arquivos na tela.",
+                        "Reduces row height, padding, and icon sizes to fit more files on screen.",
+                        "Reduce la altura de las filas, márgenes e iconos para ver más archivos.",
                     ),
                     checked = settings.topBarCompact,
                     onCheckedChange = { SettingsRepository.setTopBarCompact(it) },
                 )
+
+                val langForDetails = LocalAppLang.current
+                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                    Column {
+                        Text(
+                            text = s("Nível de detalhes", "Detail level", "Nivel de detalles"),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        DetailLevel.entries.forEach { level ->
+                            StartupOptionRow(
+                                icon = when (level) {
+                                    DetailLevel.MINIMAL -> Icons.Rounded.ViewHeadline
+                                    DetailLevel.STANDARD -> Icons.Rounded.ViewStream
+                                    DetailLevel.FULL -> Icons.Rounded.ViewAgenda
+                                },
+                                title = level.localizedLabel(langForDetails),
+                                subtitle = level.localizedDescription(langForDetails),
+                                selected = settings.detailLevel == level,
+                                onClick = { SettingsRepository.setDetailLevel(level) },
+                            )
+                        }
+                    }
+                }
 
                 SwitchRow(
                     title = s(

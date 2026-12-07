@@ -6,6 +6,7 @@ import com.dfdx047.liquidfiles.data.apps.AppFilter
 import com.dfdx047.liquidfiles.data.archive.CompressionLevel
 import com.dfdx047.liquidfiles.data.settings.AccentColor
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
+import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
@@ -80,6 +81,39 @@ fun StartupFolder.localizedLabel(lang: AppLang): String = when (this) {
     StartupFolder.INTERNAL -> tr("Armazenamento Interno", "Internal Storage", "Almacenamiento Interno", lang)
     StartupFolder.DOWNLOADS -> tr("Downloads", "Downloads", "Descargas", lang)
     StartupFolder.LAST_OPENED -> tr("Última pasta aberta", "Last opened folder", "Última carpeta abierta", lang)
+}
+
+fun DetailLevel.localizedLabel(lang: AppLang): String = when (this) {
+    DetailLevel.MINIMAL -> tr("Mínimo", "Minimal", "Mínimo", lang)
+    DetailLevel.STANDARD -> tr("Padrão", "Standard", "Estándar", lang)
+    DetailLevel.FULL -> tr("Completo", "Full", "Completo", lang)
+}
+
+fun DetailLevel.localizedShortLabel(lang: AppLang): String = when (this) {
+    DetailLevel.MINIMAL -> tr("Mín.", "Min", "Mín.", lang)
+    DetailLevel.STANDARD -> tr("Padrão", "Std", "Est.", lang)
+    DetailLevel.FULL -> tr("Compl.", "Full", "Compl.", lang)
+}
+
+fun DetailLevel.localizedDescription(lang: AppLang): String = when (this) {
+    DetailLevel.MINIMAL -> tr(
+        "Apenas ícone e nome do arquivo.",
+        "Icon and filename only.",
+        "Solo icono y nombre de archivo.",
+        lang,
+    )
+    DetailLevel.STANDARD -> tr(
+        "Nome, tamanho e data de modificação.",
+        "Name, size, and modification date.",
+        "Nombre, tamaño y fecha de modificación.",
+        lang,
+    )
+    DetailLevel.FULL -> tr(
+        "Nome, tamanho, data, tipo, permissões e caminho.",
+        "Name, size, date, type, permissions, and path.",
+        "Nombre, tamaño, fecha, tipo, permisos y ruta.",
+        lang,
+    )
 }
 
 fun CompressionLevel.localizedLabel(lang: AppLang): String = when (this) {
