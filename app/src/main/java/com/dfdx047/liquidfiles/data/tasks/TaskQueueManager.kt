@@ -1,5 +1,7 @@
 package com.dfdx047.liquidfiles.data.tasks
 
+import com.dfdx047.liquidfiles.data.archive.CompressOptions
+import com.dfdx047.liquidfiles.data.archive.ExtractOptions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +80,10 @@ data class FileTask(
     val status: TaskStatus = TaskStatus.QUEUED,
     val error: String? = null,
     val conflict: ConflictInfo? = null,
+    /** Opções de compactação (preenchidas apenas em [TaskType.COMPRESS]). */
+    val compressOptions: CompressOptions? = null,
+    /** Opções de extração (preenchidas apenas em [TaskType.EXTRACT]). */
+    val extractOptions: ExtractOptions? = null,
 )
 
 /**
@@ -110,6 +116,8 @@ object TaskQueueManager {
         title: String,
         sourcePaths: List<String>,
         destPath: String,
+        compressOptions: CompressOptions? = null,
+        extractOptions: ExtractOptions? = null,
     ): String {
         val id = UUID.randomUUID().toString()
         _tasks.update { list ->
@@ -119,6 +127,8 @@ object TaskQueueManager {
                 title = title,
                 sourcePaths = sourcePaths,
                 destPath = destPath,
+                compressOptions = compressOptions,
+                extractOptions = extractOptions,
             )
         }
         return id

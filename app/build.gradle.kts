@@ -91,6 +91,7 @@ dependencies {
     // Fase 2 — motor de compactação/extração multi-formato (Maven Central)
     implementation("org.apache.commons:commons-compress:1.27.1")   // 7z, tar, tar.gz, tar.bz2, tar.xz, zip
     implementation("org.tukaani:xz:1.10")                           // LZMA2/XZ (exigido pelo 7z e tar.xz)
+    implementation("org.lz4:lz4-java:1.8.0")                        // LZ4 (.tar.lz4) — Etapa 4A
     implementation("net.lingala.zip4j:zip4j:2.11.5")                // ZIP com senha AES-256
 
     // Etapa 1 — base para as próximas etapas (lixeira, miniaturas, rotas tipadas)

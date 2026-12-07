@@ -133,7 +133,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.dfdx047.liquidfiles.data.StoragePermission
-import com.dfdx047.liquidfiles.data.archive.ArchiveFormats
+import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.formatDate
@@ -164,21 +164,17 @@ import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.isWideLayout
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
-import com.dfdx047.liquidfiles.ui.dialogs.ArchiveAction
-import com.dfdx047.liquidfiles.ui.dialogs.ArchiveActionsSheet
 import com.dfdx047.liquidfiles.ui.dialogs.CompressDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFileDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFolderDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DeleteDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
-import com.dfdx047.liquidfiles.ui.dialogs.ExtractTargetDialog
+import com.dfdx047.liquidfiles.ui.dialogs.ExtractDialog
 import com.dfdx047.liquidfiles.ui.dialogs.FileAction
 import com.dfdx047.liquidfiles.ui.dialogs.FileActionsSheet
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
-import com.dfdx047.liquidfiles.ui.dialogs.InPlaceConfirmDialog
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
-import com.dfdx047.liquidfiles.ui.dialogs.TestResultDialog
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
@@ -206,10 +202,9 @@ fun FilesScreen(
     val ui = viewModel.uiState
     var dialog by remember { mutableStateOf<FilesDialog?>(null) }
 
-    // Fase 2: menu rápido de arquivos compactados + diálogos
-    var archiveMenuEntry by remember { mutableStateOf<BackendEntry?>(null) }
+    // Etapa 4: diálogos de compactação/extração + menu de contexto
     var compressDialogOpen by remember { mutableStateOf(false) }
-    var extractTargetEntry by remember { mutableStateOf<BackendEntry?>(null) }
+    var extractDialogEntry by remember { mutableStateOf<BackendEntry?>(null) }
 
     // v0.1-beta: menu de contexto + compactação de item único + editor embutido
     var contextMenuEntry by remember { mutableStateOf<BackendEntry?>(null) }
@@ -453,8 +448,8 @@ fun FilesScreen(
                                 onItemClick = { entry ->
                                     if (tab.selectionActive) {
                                         viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormats.isSupported(entry.name)) {
-                                        archiveMenuEntry = entry
+                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
+                                        viewModel.openArchive(entry.path)
                                     } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
                                         // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
                                         viewModel.openTextEditor(entry)
@@ -490,8 +485,8 @@ fun FilesScreen(
                                     viewModel.switchTab(tabB.id)
                                     if (tabB.selectionActive) {
                                         viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormats.isSupported(entry.name)) {
-                                        archiveMenuEntry = entry
+                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
+                                        viewModel.openArchive(entry.path)
                                     } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
                                         viewModel.openTextEditor(entry)
                                     } else {
@@ -537,8 +532,8 @@ fun FilesScreen(
                                 onItemClick = { entry ->
                                     if (tab.selectionActive) {
                                         viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormats.isSupported(entry.name)) {
-                                        archiveMenuEntry = entry
+                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
+                                        viewModel.openArchive(entry.path)
                                     } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
                                         // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
                                         viewModel.openTextEditor(entry)
@@ -572,8 +567,8 @@ fun FilesScreen(
                                     viewModel.switchTab(tabB.id)
                                     if (tabB.selectionActive) {
                                         viewModel.toggleSelection(entry.path)
-                                    } else if (ArchiveFormats.isSupported(entry.name)) {
-                                        archiveMenuEntry = entry
+                                    } else if (ArchiveFormat.fromFileName(entry.name) != null) {
+                                        viewModel.openArchive(entry.path)
                                     } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
                                         viewModel.openTextEditor(entry)
                                     } else {
@@ -638,9 +633,10 @@ fun FilesScreen(
                                 viewModel.switchTab(pageId)
                                 if (pageTab.selectionActive) {
                                     viewModel.toggleSelection(entry.path)
-                                } else if (ArchiveFormats.isSupported(entry.name)) {
-                                    // Tocar em .zip/.7z/.tar*/.apk/.xapk/.apks abre o menu rápido
-                                    archiveMenuEntry = entry
+                                } else if (ArchiveFormat.fromFileName(entry.name) != null) {
+                                    // Etapa 4: tocar em um compactado abre a navegação
+                                    // interna na aba ativa (substituía o menu rápido)
+                                    viewModel.openArchive(entry.path)
                                 } else if (!entry.isDirectory && isEditableTextName(entry.name)) {
                                     // v0.1-beta: texto/XML/Markdown/código abrem no editor embutido
                                     viewModel.openTextEditor(entry)
@@ -849,94 +845,48 @@ fun FilesScreen(
         )
     }
 
-    // ------------------------------------------------------------ diálogos Fase 2
+    // ------------------------------------------------------------ diálogos Etapa 4
 
-    archiveMenuEntry?.let { entry ->
-        val isZip = entry.name.lowercase().endsWith(".zip")
-        ArchiveActionsSheet(
-            fileName = entry.name,
-            isZip = isZip,
-            isPackage = isPackageName(entry.name),
-            canInstallSilent = viewModel.canInstallSilent(),
-            onAction = { action ->
-                when (action) {
-                    ArchiveAction.Browse -> viewModel.openArchiveBrowser(entry)
-                    ArchiveAction.ExtractHere -> viewModel.extractHere(entry)
-                    ArchiveAction.ExtractToFolder -> viewModel.extractToFolder(entry)
-                    ArchiveAction.ExtractTo -> extractTargetEntry = entry
-                    ArchiveAction.ExtractInPlace -> viewModel.prepareInPlace(entry)
-                    ArchiveAction.TestIntegrity -> viewModel.testArchive(entry)
-                    ArchiveAction.Install -> viewModel.installPackages(listOf(entry), InstallMode.AUTO)
-                    ArchiveAction.InstallSilent -> viewModel.installPackages(listOf(entry), InstallMode.SILENT)
-                }
-            },
-            onDismiss = { archiveMenuEntry = null },
-        )
-    }
-
-    extractTargetEntry?.let { entry ->
-        ExtractTargetDialog(
-            defaultPath = tab?.currentPath ?: "/storage/emulated/0",
-            onDismiss = { extractTargetEntry = null },
-            onConfirm = { path ->
-                extractTargetEntry = null
-                viewModel.extractToPath(entry, path)
+    // Extrair (menu de contexto ⋮ → "Extrair"): destino, senha, in-place,
+    // verificação e journal — enfileira no TaskQueueManager + FileOperationService.
+    extractDialogEntry?.let { entry ->
+        ExtractDialog(
+            archivePath = entry.path,
+            defaultDestDir = tab?.currentPath ?: "/storage/emulated/0",
+            onDismiss = { extractDialogEntry = null },
+            onConfirm = { options ->
+                extractDialogEntry = null
+                viewModel.enqueueExtract(entry.path, options)
             },
         )
     }
 
-    ui.inPlace?.let { ip ->
-        InPlaceConfirmDialog(
-            fileName = ip.entry.name,
-            requiredBytes = ip.requiredBytes,
-            freeBytes = ip.freeBytes,
-            onDismiss = { viewModel.cancelInPlaceDialog() },
-            onConfirm = { viewModel.confirmInPlace() },
-        )
-    }
-
-    ui.testResult?.let { tr ->
-        TestResultDialog(
-            result = tr.result,
-            fileName = tr.entry.name,
-            onDismiss = { viewModel.clearTestResult() },
-        )
-    }
-
-    ui.archiveBrowser?.let { browser ->
-        ArchiveBrowserSheet(
-            state = browser,
-            onEnter = { dir -> viewModel.archiveBrowseTo(dir) },
-            onJumpTo = { dir -> viewModel.archiveBrowseTo(dir) },
-            onToggle = { name -> viewModel.toggleArchiveEntry(name) },
-            onExtractSelected = { viewModel.extractBrowserSelection() },
-            onExtractAll = { viewModel.extractBrowserAll() },
-            onDismiss = { viewModel.closeArchiveBrowser() },
-        )
-    }
-
+    // Compactar (barra de seleção múltipla): nova assinatura
+    // (sourcePaths, defaultDir, defaultName, onDismiss, onConfirm).
     if (compressDialogOpen) {
         CompressDialog(
-            itemCount = selectedEntries.size,
+            sourcePaths = selectedEntries.map { it.path },
+            defaultDir = tab?.currentPath ?: "",
             defaultName = defaultArchiveName(selectedEntries, tab?.currentPath ?: ""),
             onDismiss = { compressDialogOpen = false },
-            onConfirm = { name, format, level, password ->
+            onConfirm = { outputPath, options ->
                 compressDialogOpen = false
-                viewModel.compressEntries(selectedEntries, format, level, password, name)
+                viewModel.enqueueCompress(selectedEntries, outputPath, options)
                 viewModel.clearSelection()
             },
         )
     }
 
-    // v0.1-beta: Compactar um único arquivo/pasta (menu de contexto ⋮)
+    // Compactar um único arquivo/pasta (menu de contexto ⋮)
     compressSingleEntry?.let { entry ->
         CompressDialog(
-            itemCount = 1,
+            sourcePaths = listOf(entry.path),
+            defaultDir = tab?.currentPath ?: "",
             defaultName = defaultArchiveName(listOf(entry), tab?.currentPath ?: ""),
             onDismiss = { compressSingleEntry = null },
-            onConfirm = { name, format, level, password ->
+            onConfirm = { outputPath, options ->
                 compressSingleEntry = null
-                viewModel.compressEntries(listOf(entry), format, level, password, name)
+                viewModel.enqueueCompress(listOf(entry), outputPath, options)
             },
         )
     }
@@ -952,6 +902,7 @@ fun FilesScreen(
                     FileAction.OPEN -> viewModel.openEntry(entry)
                     FileAction.OPEN_AS_TEXT -> viewModel.openTextEditor(entry)
                     FileAction.COMPRESS -> compressSingleEntry = entry
+                    FileAction.EXTRACT -> extractDialogEntry = entry
                     FileAction.RENAME -> dialog = FilesDialog.Rename(entry)
                     FileAction.DETAILS -> dialog = FilesDialog.Details(entry, supportsMetadata)
                     FileAction.DELETE -> dialog = FilesDialog.Delete(listOf(entry))

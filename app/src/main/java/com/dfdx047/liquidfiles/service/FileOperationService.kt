@@ -14,6 +14,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.dfdx047.liquidfiles.R
+import com.dfdx047.liquidfiles.data.archive.ArchiveProgress
+import com.dfdx047.liquidfiles.data.archive.ArchiveProgressListener
+import com.dfdx047.liquidfiles.data.archive.JvmArchiveEngine
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
@@ -42,15 +45,16 @@ import java.util.Locale
  *  - COPY/MOVE/DELETE com progresso contínuo (bytes, velocidade B/s e item
  *    atual) espelhado numa notificação persistente com barra de progresso e
  *    ação "Cancelar";
+ *  - EXTRACT/COMPRESS delegados ao [JvmArchiveEngine] (Etapa 4C): o
+ *    [ArchiveProgressListener] do motor espelha progresso na fila (e, via
+ *    collector, na notificação) e aborta a operação quando a tarefa é
+ *    cancelada;
  *  - pausa/retomada e cancelamento limpo verificados no loop de cópia
  *    (cancelamento remove o arquivo parcial inacabado);
  *  - conflitos no destino pausam a tarefa em [TaskStatus.WAITING_CONFLICT]
  *    até [TaskQueueManager.resolveConflict] (REPLACE/SKIP/KEEP_BOTH/MERGE,
  *    com opção "aplicar a todos" da mesma tarefa);
  *  - [stopSelf] automático quando não sobram tarefas ativas/na fila.
- *
- * EXTRACT/COMPRESS já têm tipo na fila, mas o motor de compactação/extração
- * só será integrado na Etapa 3B (por ora a tarefa falha com mensagem clara).
  */
 class FileOperationService : Service() {
 
@@ -166,8 +170,8 @@ class FileOperationService : Service() {
             TaskType.COPY -> transferSources(task, ctx, move = false)
             TaskType.MOVE -> transferSources(task, ctx, move = true)
             TaskType.DELETE -> deleteSources(task, ctx)
-            TaskType.EXTRACT, TaskType.COMPRESS ->
-                error("Motor de extração/compactação ainda não integrado à fila (Etapa 3B)")
+            TaskType.EXTRACT -> extractArchive(task, ctx)
+            TaskType.COMPRESS -> compressArchive(task, ctx)
         }
     }
 
@@ -328,6 +332,41 @@ class FileOperationService : Service() {
             ctx.speed = 0L
             publishProgress(task.id, ctx, null, force = true)
         }
+    }
+
+    // ------------------------------------------------- EXTRACT / COMPRESS
+
+    /**
+     * Extrai o arquivo de [task.sourcePaths] com o [JvmArchiveEngine], usando
+     * as [FileTask.extractOptions] (destino, senha, in-place, verificação
+     * prévia e retomada por journal). O progresso do motor é espelhado na
+     * fila pela [ArchiveProgressBridge]; o cancelamento aborta a operação.
+     */
+    private suspend fun extractArchive(task: FileTask, ctx: TaskContext) {
+        val options = task.extractOptions
+            ?: error("Tarefa de extração sem ExtractOptions (${task.id})")
+        val archivePath = task.sourcePaths.firstOrNull()
+            ?: error("Tarefa de extração sem arquivo de origem (${task.id})")
+        ensureRunning(task.id, ctx)
+        JvmArchiveEngine().extract(archivePath, options, ArchiveProgressBridge(task.id))
+        ensureRunning(task.id, ctx)
+    }
+
+    /**
+     * Compacta [task.sourcePaths] em [task.destPath] com o [JvmArchiveEngine],
+     * usando as [FileTask.compressOptions] (formato, nível, senha e flags).
+     */
+    private suspend fun compressArchive(task: FileTask, ctx: TaskContext) {
+        val options = task.compressOptions
+            ?: error("Tarefa de compactação sem CompressOptions (${task.id})")
+        ensureRunning(task.id, ctx)
+        JvmArchiveEngine().compress(
+            task.sourcePaths,
+            task.destPath,
+            options,
+            ArchiveProgressBridge(task.id),
+        )
+        ensureRunning(task.id, ctx)
     }
 
     // ---------------------------------------------------------------- DELETE
@@ -547,6 +586,52 @@ class FileOperationService : Service() {
     // ---------------------------------------------------------------- companion
 
     private class TaskCancelledException : Exception("Tarefa cancelada")
+
+    /**
+     * Callback de progresso do motor de archives → fila de tarefas (Etapa 4C):
+     * espelha `progress`, `bytesProcessed`, `totalBytes`, `speedBytesPerSec` e
+     * `currentItemName` no [TaskQueueManager] — o collector do serviço reflete
+     * tudo na notificação persistente — e aborta a operação do motor lançando
+     * [TaskCancelledException] quando a tarefa é cancelada (o callback é
+     * chamado de dentro dos loops de E/S do motor, então lançar aqui é a forma
+     * de respeitar o cancelamento no meio da operação).
+     */
+    private class ArchiveProgressBridge(private val taskId: String) : ArchiveProgressListener {
+
+        private var lastBytes = 0L
+        private var lastSampleAt = 0L
+        private var speed = 0L
+
+        override fun onProgress(progress: ArchiveProgress) {
+            val status = TaskQueueManager.taskById(taskId)?.status
+            if (status == null || status == TaskStatus.CANCELLED) {
+                throw TaskCancelledException()
+            }
+            val now = System.currentTimeMillis()
+            if (lastSampleAt == 0L) {
+                lastSampleAt = now
+                lastBytes = progress.bytesProcessed
+            }
+            val elapsed = now - lastSampleAt
+            if (elapsed >= 500L) {
+                speed = ((progress.bytesProcessed - lastBytes) * 1000L / elapsed)
+                    .coerceAtLeast(0L)
+                lastBytes = progress.bytesProcessed
+                lastSampleAt = now
+            }
+            TaskQueueManager.updateTask(taskId) { t ->
+                t.copy(
+                    bytesProcessed = progress.bytesProcessed.coerceAtLeast(0L),
+                    totalBytes = progress.totalBytes.coerceAtLeast(0L),
+                    speedBytesPerSec = speed,
+                    currentItemName = progress.currentFile ?: t.currentItemName,
+                    // Total desconhecido (ex.: TAR sem listagem prévia): mantém o
+                    // progresso anterior em vez de zerar a barra.
+                    progress = if (progress.totalBytes > 0L) progress.fraction else t.progress,
+                )
+            }
+        }
+    }
 
     /** Estado mutável de progresso de UMA execução de tarefa. */
     private class TaskContext {

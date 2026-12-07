@@ -10,14 +10,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.dfdx047.liquidfiles.data.archive.ArchiveEntry
-import com.dfdx047.liquidfiles.data.archive.ArchiveEngine
-import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
-import com.dfdx047.liquidfiles.data.archive.ArchiveFormats
-import com.dfdx047.liquidfiles.data.archive.ArchiveTestResult
-import com.dfdx047.liquidfiles.data.archive.CompressLevel
-import com.dfdx047.liquidfiles.data.archive.CompressSource
-import com.dfdx047.liquidfiles.data.archive.HatchZipExtractor
+import com.dfdx047.liquidfiles.data.archive.ArchiveEntryInfo
+import com.dfdx047.liquidfiles.data.archive.CompressOptions
+import com.dfdx047.liquidfiles.data.archive.ExtractOptions
+import com.dfdx047.liquidfiles.data.archive.JvmArchiveEngine
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
@@ -48,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class SortBy { NAME, DATE, SIZE }
 
@@ -79,9 +76,15 @@ data class BrowserTabState(
     val scrollOffset: Int = 0,
     /** Etapa 2: erro de listagem da aba (null = sem erro). */
     val error: String? = null,
+    /** Etapa 4: arquivo compactado aberto como pasta virtual (null = fora de um arquivo). */
+    val archiveContextPath: String? = null,
+    /** Etapa 4: subpasta virtual atual dentro do arquivo aberto ("" = raiz interna). */
+    val archiveInternalDir: String = "",
 ) {
     val currentPath: String get() = pathStack.lastOrNull() ?: ""
-    val canGoBack: Boolean get() = pathStack.size > 1
+
+    /** Há para onde voltar: pilha de pastas ou um arquivo compactado aberto (sair dele). */
+    val canGoBack: Boolean get() = pathStack.size > 1 || archiveContextPath != null
     val selectionActive: Boolean get() = selectedPaths.isNotEmpty()
 }
 
@@ -124,36 +127,8 @@ data class RootUiState(
     val sheetOpen: Boolean = false,
     val busyMessage: String? = null,
     val message: String? = null,
-    // Fase 2
-    val archiveBrowser: ArchiveBrowserUi? = null,
-    val inPlace: InPlaceUi? = null,
-    val testResult: TestResultUi? = null,
     // v0.1-beta: editor embutido de texto/XML/Markdown/código
     val editor: EditorUi? = null,
-)
-
-/** Estado do navegador interno de arquivos compactados ("Exibir"). */
-data class ArchiveBrowserUi(
-    val entry: BackendEntry,
-    val format: ArchiveFormat,
-    val entries: List<ArchiveEntry> = emptyList(),
-    val currentDir: String = "",
-    val selection: Set<String> = emptySet(),
-    val loading: Boolean = false,
-    val error: String? = null,
-)
-
-/** Confirmação do modo In-Place (HatchZip) com espaço necessário × livre. */
-data class InPlaceUi(
-    val entry: BackendEntry,
-    val requiredBytes: Long,
-    val freeBytes: Long,
-)
-
-/** Resultado do teste de integridade de um arquivo compactado. */
-data class TestResultUi(
-    val entry: BackendEntry,
-    val result: ArchiveTestResult,
 )
 
 /** Estado do leitor/editor embutido de Texto, XML, Markdown e código. */
@@ -310,6 +285,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTab(id: Int) {
+        // Etapa 4: descarta senha e cópia temporária do arquivo aberto na aba.
+        archivePasswords.remove(id)
+        synchronized(openArchiveCopies) {
+            openArchiveCopies.remove(id)?.let { copy -> runCatching { copy.delete() } }
+        }
         val remaining = uiState.tabs.filter { it.id != id }
         if (remaining.isEmpty()) {
             uiState = uiState.copy(tabs = emptyList(), activeTabId = -1)
@@ -337,8 +317,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun navigateTo(child: String) {
         val tab = activeTab ?: return
+        val hadArchive = tab.archiveContextPath != null
+        detachArchiveContext(tab) // navegação real assume: sai do arquivo compactado
         val joined = joinPath(tab.currentPath, child)
-        if (joined == tab.currentPath) return
+        if (joined == tab.currentPath) {
+            if (hadArchive) loadDirectory(tab.id)
+            return
+        }
         updateTab(tab.id) { it.copy(pathStack = it.pathStack + joined, selectedPaths = emptySet()) }
         rememberLocalPath(tab, joined)
         loadDirectory(tab.id)
@@ -347,7 +332,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Navega para um caminho absoluto (atalhos rápidos, breadcrumbs de sistemas distintos). */
     fun openAbsolute(path: String) {
         val tab = activeTab ?: return
-        if (path == tab.currentPath) return
+        val hadArchive = tab.archiveContextPath != null
+        detachArchiveContext(tab)
+        if (path == tab.currentPath) {
+            if (hadArchive) loadDirectory(tab.id)
+            return
+        }
         updateTab(tab.id) { it.copy(pathStack = it.pathStack + path, selectedPaths = emptySet()) }
         rememberLocalPath(tab, path)
         loadDirectory(tab.id)
@@ -355,8 +345,13 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun jumpTo(path: String) {
         val tab = activeTab ?: return
+        val hadArchive = tab.archiveContextPath != null
+        detachArchiveContext(tab)
         val idx = tab.pathStack.indexOf(path)
-        if (idx < 0 || path == tab.currentPath) return
+        if (idx < 0 || path == tab.currentPath) {
+            if (hadArchive) loadDirectory(tab.id)
+            return
+        }
         updateTab(tab.id) { it.copy(pathStack = it.pathStack.take(idx + 1), selectedPaths = emptySet()) }
         rememberLocalPath(tab, path)
         loadDirectory(tab.id)
@@ -364,6 +359,16 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun goBack(): Boolean {
         val tab = activeTab ?: return false
+        // Etapa 4: dentro de um arquivo compactado, Voltar sobe um nível na
+        // árvore virtual; na raiz interna, sai do arquivo e recarrega a pasta real.
+        if (tab.archiveContextPath != null) {
+            if (tab.archiveInternalDir.isNotEmpty()) {
+                navigateArchiveTo(tab.archiveInternalDir.substringBeforeLast('/', ""))
+            } else {
+                exitArchive()
+            }
+            return true
+        }
         if (!tab.canGoBack) return false
         updateTab(tab.id) { it.copy(pathStack = it.pathStack.dropLast(1), selectedPaths = emptySet()) }
         rememberLocalPath(tab, uiState.tabs.first { it.id == tab.id }.currentPath)
@@ -375,6 +380,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadDirectory(tabId: Int) {
         val tab = findTab(tabId) ?: return
+        // Etapa 4: com um arquivo compactado aberto, a listagem é a árvore
+        // virtual do arquivo (não a pasta real).
+        if (tab.archiveContextPath != null) {
+            loadArchiveDirectory(tabId, tab.archiveContextPath, tab.archiveInternalDir)
+            return
+        }
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
             updateTab(tabId) { it.copy(items = emptyList(), isLoading = false) }
@@ -1088,268 +1099,265 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Abre o arquivo compactado como pasta (navegador interno "Exibir"). */
-    fun openArchiveBrowser(entry: BackendEntry) {
-        val tab = activeTab ?: return
-        val format = ArchiveFormats.detect(entry.name) ?: return
-        uiState = uiState.copy(archiveBrowser = ArchiveBrowserUi(entry, format, loading = true))
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) {
-            uiState = uiState.copy(archiveBrowser = uiState.archiveBrowser?.copy(loading = false, error = "Backend indisponível"))
-            return
-        }
-        viewModelScope.launch {
-            val resolved = withContext(Dispatchers.IO) {
-                runCatching { ArchiveEngine.resolveToLocal(context, backend, entry.path) }.getOrNull()
-            }
-            if (resolved == null) {
-                backend.close()
-                uiState = uiState.copy(
-                    archiveBrowser = uiState.archiveBrowser?.copy(loading = false, error = "Não foi possível ler o arquivo"),
-                )
-                return@launch
-            }
-            val entries = withContext(Dispatchers.IO) {
-                runCatching { ArchiveEngine.listEntries(resolved, format, null) }.getOrNull()
-            }
-            resolved.release()
-            backend.close()
-            uiState = uiState.copy(
-                archiveBrowser = if (entries != null) {
-                    ArchiveBrowserUi(entry, format, entries = entries)
-                } else {
-                    uiState.archiveBrowser?.copy(loading = false, error = "Arquivo corrompido ou com senha")
-                },
-            )
-        }
-    }
+    // ---------------------------------------------------------------- Etapa 4: compactação/extração (fila)
 
-    fun archiveBrowseTo(dir: String) {
-        val state = uiState.archiveBrowser ?: return
-        uiState = uiState.copy(archiveBrowser = state.copy(currentDir = dir, selection = emptySet()))
-    }
-
-    fun toggleArchiveEntry(name: String) {
-        val state = uiState.archiveBrowser ?: return
-        val sel = if (name in state.selection) state.selection - name else state.selection + name
-        uiState = uiState.copy(archiveBrowser = state.copy(selection = sel))
-    }
-
-    fun closeArchiveBrowser() {
-        uiState = uiState.copy(archiveBrowser = null)
-    }
-
-    /** Extrai do navegador: seleção atual (ou tudo) para a pasta atual da aba. */
-    fun extractBrowserSelection() {
-        val state = uiState.archiveBrowser ?: return
-        val tab = activeTab ?: return
-        if (state.selection.isEmpty()) return
-        extractTask(state.entry, tab.currentPath, state.selection)
-    }
-
-    fun extractBrowserAll() {
-        val state = uiState.archiveBrowser ?: return
-        val tab = activeTab ?: return
-        extractTask(state.entry, tab.currentPath, null)
-    }
-
-    fun extractHere(entry: BackendEntry) {
-        val tab = activeTab ?: return
-        extractTask(entry, tab.currentPath, null)
-    }
-
-    /** "Extrair para <nome_da_pasta>/": cria pasta com o nome do arquivo ao lado dele. */
-    fun extractToFolder(entry: BackendEntry) {
-        val tab = activeTab ?: return
-        val folderName = entry.name.substringBeforeLast('.').ifBlank { entry.name }
-        extractTask(entry, joinPath(tab.currentPath, folderName), null)
-    }
-
-    /** "Extrair para…": destino escolhido pelo usuário. */
-    fun extractToPath(entry: BackendEntry, path: String) {
-        extractTask(entry, path, null)
-    }
-
-    private fun extractTask(entry: BackendEntry, destDir: String, selectedNames: Set<String>?, title: String? = null) {
-        val tab = activeTab ?: return
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
-        val format = ArchiveFormats.detect(entry.name)
-        if (format == null) { showMessage("Formato não suportado"); return }
-        val tabId = tab.id
-        val id = TaskManager.submit(
-            kind = TaskKind.EXTRACT,
-            title = title ?: if (selectedNames == null) "Extrair ${entry.name}" else "Extrair ${selectedNames.size} item(ns) de ${entry.name}",
-            detail = destDir,
-        ) {
-            val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
-            try {
-                ArchiveEngine.extract(
-                    resolved = resolved,
-                    format = format,
-                    backend = backend,
-                    destDir = destDir,
-                    selectedNames = selectedNames,
-                    password = null,
-                    report = { d, t, cur -> report(d, t, cur) },
-                    isCancelled = { cancelled },
-                )
-            } finally {
-                resolved.release()
-            }
-        }
-        watchTask(id) {
-            loadDirectory(tabId)
-            refreshStorage()
-        }
-    }
-
-    /** Prepara o modo In-Place: calcula espaço necessário × livre e abre a confirmação. */
-    fun prepareInPlace(entry: BackendEntry) {
-        val tab = activeTab ?: return
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
-        viewModelScope.launch {
-            uiState = uiState.copy(busyMessage = "Analisando ZIP…")
-            val resolved = withContext(Dispatchers.IO) {
-                runCatching { ArchiveEngine.resolveToLocal(context, backend, entry.path) }.getOrNull()
-            }
-            if (resolved == null) {
-                backend.close()
-                uiState = uiState.copy(busyMessage = null)
-                showMessage("Não foi possível ler o arquivo")
-                return@launch
-            }
-            val required = withContext(Dispatchers.IO) { HatchZipExtractor.requiredBytes(resolved) }
-            resolved.release()
-            backend.close()
-            val free = HatchZipExtractor.freeSpaceAt(tab.currentPath)
-            uiState = uiState.copy(busyMessage = null, inPlace = InPlaceUi(entry, required, free))
-        }
-    }
-
-    fun cancelInPlaceDialog() {
-        uiState = uiState.copy(inPlace = null)
-    }
-
-    /** Confirma e roda a extração In-Place (HatchZip) na fila de tarefas. */
-    fun confirmInPlace() {
-        val ui = uiState.inPlace ?: return
-        val tab = activeTab ?: return
-        uiState = uiState.copy(inPlace = null)
-        val entry = ui.entry
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
-        val destDir = tab.currentPath
-        val tabId = tab.id
-        val id = TaskManager.submit(
-            kind = TaskKind.EXTRACT_IN_PLACE,
-            title = "Extrair In-Place ${entry.name}",
-            detail = destDir,
-        ) {
-            val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
-            if (resolved.isTempCopy) {
-                resolved.release()
-                throw java.io.IOException("Modo In-Place requer o arquivo em acesso local direto")
-            }
-            try {
-                HatchZipExtractor.extractInPlace(
-                    zipFile = resolved.file,
-                    destDir = destDir,
-                    report = { d, t, cur -> report(d, t, cur) },
-                    isCancelled = { cancelled },
-                )
-            } finally {
-                resolved.release()
-            }
-        }
-        watchTask(id) {
-            loadDirectory(tabId)
-            refreshStorage()
-        }
-    }
-
-    /** Testa a integridade (CRC/estrutura) e mostra o resultado em diálogo. */
-    fun testArchive(entry: BackendEntry) {
-        val tab = activeTab ?: return
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
-        val format = ArchiveFormats.detect(entry.name) ?: run { showMessage("Formato não suportado"); return }
-        val holder = java.util.concurrent.atomic.AtomicReference<ArchiveTestResult?>(null)
-        val id = TaskManager.submit(
-            kind = TaskKind.TEST,
-            title = "Testar ${entry.name}",
-        ) {
-            val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
-            try {
-                holder.set(
-                    ArchiveEngine.testIntegrity(
-                        resolved = resolved,
-                        format = format,
-                        password = null,
-                        report = { d, t, cur -> report(d, t, cur) },
-                        isCancelled = { cancelled },
-                    )
-                )
-            } finally {
-                resolved.release()
-            }
-        }
-        watchTask(id) {
-            val r = holder.get()
-            if (r != null) uiState = uiState.copy(testResult = TestResultUi(entry, r))
-        }
-    }
-
-    fun clearTestResult() {
-        uiState = uiState.copy(testResult = null)
-    }
-
-    /** Compacta a seleção em novo arquivo na pasta atual (fila de tarefas). */
-    fun compressEntries(
-        entries: List<BackendEntry>,
-        format: ArchiveFormat,
-        level: CompressLevel,
-        password: String?,
-        archiveName: String,
-    ) {
+    /**
+     * Enfileira a compactação de [entries] em [outputPath] conforme [options]:
+     * fila do [TaskQueueManager] + serviço foreground ([FileOperationService]);
+     * a conclusão recarrega as abas via [observeTaskQueue].
+     */
+    fun enqueueCompress(entries: List<BackendEntry>, outputPath: String, options: CompressOptions) {
         if (entries.isEmpty()) return
-        val tab = activeTab ?: return
-        val backend = router.backendFor(tab.mode, tab.safRootId)
-        if (backend == null) { showMessage("Backend indisponível"); return }
-        val sources = entries.map { CompressSource(backend, it.path, it.name, it.isDirectory, it.size) }
-        val destName = withArchiveExtension(archiveName, format)
-        val destDir = tab.currentPath
-        val tabId = tab.id
-        val id = TaskManager.submit(
-            kind = TaskKind.COMPRESS,
-            title = "Compactar → $destName",
-            detail = "${entries.size} item(ns)",
-        ) {
-            ArchiveEngine.compress(
-                context = context,
-                sources = sources,
-                format = format,
-                level = level,
-                password = password?.toCharArray(),
-                destBackend = backend,
-                destDir = destDir,
-                destName = destName,
-                report = { d, t, cur -> report(d, t, cur) },
-                isCancelled = { cancelled },
+        val name = File(outputPath).name
+        TaskQueueManager.enqueue(
+            type = TaskType.COMPRESS,
+            title = if (entries.size == 1) "Compactar ${entries.first().name} → $name"
+            else "Compactar ${entries.size} itens → $name",
+            sourcePaths = entries.map { it.path },
+            destPath = outputPath,
+            compressOptions = options,
+        )
+        FileOperationService.start(getApplication())
+        showMessage(
+            if (entries.size == 1) "Na fila: compactar ${entries.first().name}"
+            else "Na fila: compactar ${entries.size} itens"
+        )
+    }
+
+    /**
+     * Enfileira a extração do arquivo compactado em [archivePath] conforme
+     * [options] (destino, senha, in-place, verificação prévia e retomada por
+     * journal): fila do [TaskQueueManager] + [FileOperationService].
+     */
+    fun enqueueExtract(archivePath: String, options: ExtractOptions) {
+        val name = File(archivePath).name
+        val dest = if (options.inPlace) archivePath.substringBeforeLast('/', "") else options.destDir
+        TaskQueueManager.enqueue(
+            type = TaskType.EXTRACT,
+            title = "Extrair $name",
+            sourcePaths = listOf(archivePath),
+            destPath = dest,
+            extractOptions = options,
+        )
+        FileOperationService.start(getApplication())
+        showMessage("Na fila: extrair $name")
+    }
+
+    // ---------------------------------------------------------------- Etapa 4: navegação em arquivos compactados
+
+    /** Motor JVM usado para listar/navegar em arquivos compactados. */
+    private val archiveEngine = JvmArchiveEngine()
+
+    /** Senha do arquivo compactado aberto, por aba (tabId → senha). */
+    private val archivePasswords = mutableMapOf<Int, String>()
+
+    /** Cópia local temporária do arquivo aberto, por aba (limpa ao sair/fechar/matar). */
+    private val openArchiveCopies = mutableMapOf<Int, File>()
+
+    /** Arquivo local entregue ao motor + se é cópia temporária (apagar ao usar). */
+    private data class ResolvedLocal(val file: File, val isTempCopy: Boolean)
+
+    /**
+     * Entrega um [File] local para [path]: direto quando o backend lê o caminho
+     * no disco (LOCAL, ou ROOT/SHIZUKU em /storage legível); caso contrário
+     * copia para o cache via openInputStream (SAF e afins).
+     */
+    private suspend fun resolveLocalFile(
+        backend: com.dfdx047.liquidfiles.data.backend.FileBackend,
+        path: String,
+    ): ResolvedLocal? = withContext(Dispatchers.IO) {
+        val f = File(path)
+        val direct = f.isFile && (
+            backend.mode == BackendMode.LOCAL ||
+                ((backend.mode == BackendMode.ROOT || backend.mode == BackendMode.SHIZUKU) &&
+                    path.startsWith("/storage/") && f.canRead())
             )
-            Unit
+        if (direct) return@withContext ResolvedLocal(f, isTempCopy = false)
+        val input = backend.openInputStream(path) ?: return@withContext null
+        val dir = File(context.cacheDir, "archive_cache").apply { mkdirs() }
+        val safe = path.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_").take(100)
+        val tmp = File(dir, "${System.currentTimeMillis()}_$safe")
+        input.use { i -> tmp.outputStream().use { o -> i.copyTo(o, 64 * 1024) } }
+        ResolvedLocal(tmp, isTempCopy = true)
+    }
+
+    /** Abre o arquivo compactado [path] como pasta virtual na aba ativa. */
+    fun openArchive(path: String, password: String? = null) {
+        val tab = activeTab ?: return
+        if (tab.archiveContextPath != null && tab.archiveContextPath != path) {
+            // Trocando de arquivo: descarta a cópia temporária do anterior.
+            synchronized(openArchiveCopies) {
+                openArchiveCopies.remove(tab.id)?.let { copy -> runCatching { copy.delete() } }
+            }
         }
-        watchTask(id) {
-            loadDirectory(tabId)
-            refreshStorage()
+        if (password != null) archivePasswords[tab.id] = password
+        updateTab(tab.id) {
+            it.copy(
+                archiveContextPath = path,
+                archiveInternalDir = "",
+                selectedPaths = emptySet(),
+                error = null,
+            )
+        }
+        loadDirectory(tab.id) // com contexto de arquivo, carrega a árvore virtual
+    }
+
+    /** Navega para uma subpasta virtual dentro do arquivo compactado aberto. */
+    fun navigateArchiveTo(dir: String) {
+        val tab = activeTab ?: return
+        if (tab.archiveContextPath == null) return
+        updateTab(tab.id) { it.copy(archiveInternalDir = dir, selectedPaths = emptySet(), error = null) }
+        loadDirectory(tab.id)
+    }
+
+    /** Sai do arquivo compactado e recarrega a pasta real onde ele está. */
+    fun exitArchive() {
+        val tab = activeTab ?: return
+        if (tab.archiveContextPath == null) return
+        detachArchiveContext(tab)
+        loadDirectory(tab.id)
+    }
+
+    /**
+     * Limpa o contexto de arquivo compactado da aba (senha + cópia temporária)
+     * sem recarregar — a navegação real assume (Voltar na raiz interna,
+     * breadcrumbs, fechar aba).
+     */
+    private fun detachArchiveContext(tab: BrowserTabState) {
+        if (tab.archiveContextPath == null) return
+        archivePasswords.remove(tab.id)
+        synchronized(openArchiveCopies) {
+            openArchiveCopies.remove(tab.id)?.let { copy -> runCatching { copy.delete() } }
+        }
+        updateTab(tab.id) {
+            it.copy(archiveContextPath = null, archiveInternalDir = "", selectedPaths = emptySet(), error = null)
         }
     }
 
-    private fun withArchiveExtension(name: String, format: ArchiveFormat): String {
-        val clean = name.trim().ifBlank { "Arquivo" }
-        return if (clean.endsWith(".${format.extension}", ignoreCase = true)) clean
-        else "$clean.${format.extension}"
+    /**
+     * Carrega a listagem VIRTUAL do arquivo compactado: filhos diretos de
+     * [internalDir] (criando pastas implícitas quando o arquivo não as declara),
+     * com o filtro de ocultos e a ordenação da pasta real.
+     */
+    private fun loadArchiveDirectory(tabId: Int, archivePath: String, internalDir: String) {
+        val tab = findTab(tabId) ?: return
+        val sortBy = tab.sortBy
+        val ascending = tab.ascending
+        val showHidden = tab.showHidden
+        val password = archivePasswords[tabId]
+        updateTab(tabId) { it.copy(isLoading = true, error = null) }
+        viewModelScope.launch {
+            val backend = router.backendFor(tab.mode, tab.safRootId)
+            if (backend == null) {
+                updateTab(tabId) {
+                    it.copy(items = emptyList(), isLoading = false, error = "Privilégio indisponível para esta aba")
+                }
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val local = localFileForOpenArchive(tabId, backend, archivePath)
+                    archiveEngine.listEntries(local.absolutePath, password)
+                }
+            }
+            backend.close()
+            // A aba pode ter saído do arquivo (ou navegado) enquanto listava.
+            val current = findTab(tabId) ?: return@launch
+            if (current.archiveContextPath != archivePath) return@launch
+            result
+                .onSuccess { infos ->
+                    val items = virtualChildren(infos, internalDir)
+                        .filter { showHidden || !it.name.startsWith(".") }
+                        .sortedWith(
+                            compareByDescending<BackendEntry> { it.isDirectory }
+                                .thenComparator { a, b ->
+                                    val cmp = when (sortBy) {
+                                        SortBy.NAME -> a.name.compareTo(b.name, ignoreCase = true)
+                                        SortBy.DATE -> b.lastModified.compareTo(a.lastModified)
+                                        SortBy.SIZE -> b.size.compareTo(a.size)
+                                    }
+                                    if (ascending) cmp else -cmp
+                                }
+                        )
+                    updateTab(tabId) { t ->
+                        if (t.archiveContextPath != archivePath) t
+                        else t.copy(items = items, isLoading = false)
+                    }
+                }
+                .onFailure { err ->
+                    val message = when {
+                        err is SecurityException -> "Senha necessária ou incorreta"
+                        else -> "Arquivo corrompido ou formato não suportado"
+                    }
+                    updateTab(tabId) { t ->
+                        if (t.archiveContextPath != archivePath) t
+                        else t.copy(items = emptyList(), isLoading = false, error = message)
+                    }
+                }
+        }
+    }
+
+    /** Cópia local do arquivo aberto (reaproveitada entre subpastas virtuais). */
+    private suspend fun localFileForOpenArchive(
+        tabId: Int,
+        backend: com.dfdx047.liquidfiles.data.backend.FileBackend,
+        archivePath: String,
+    ): File {
+        synchronized(openArchiveCopies) {
+            openArchiveCopies[tabId]?.takeIf { it.isFile }?.let { return it }
+        }
+        val resolved = resolveLocalFile(backend, archivePath)
+            ?: throw java.io.IOException("Não foi possível ler o arquivo")
+        if (resolved.isTempCopy) {
+            synchronized(openArchiveCopies) {
+                openArchiveCopies[tabId]?.let { old -> runCatching { old.delete() } }
+                openArchiveCopies[tabId] = resolved.file
+            }
+        }
+        return resolved.file
+    }
+
+    /**
+     * Filtra as entradas do arquivo para os filhos diretos de [internalDir]:
+     * pastas (explícitas ou implícitas em caminhos mais profundos) e arquivos.
+     * O [BackendEntry.path] virtual é o caminho completo dentro do arquivo.
+     */
+    private fun virtualChildren(infos: List<ArchiveEntryInfo>, internalDir: String): List<BackendEntry> {
+        val prefix = if (internalDir.isEmpty()) "" else internalDir.trim('/') + "/"
+        val dirs = sortedSetOf<String>()
+        val files = mutableListOf<BackendEntry>()
+        infos.forEach { info ->
+            val path = info.path.trimStart('/')
+            if (!path.startsWith(prefix)) return@forEach
+            val rel = path.removePrefix(prefix)
+            if (rel.isEmpty()) return@forEach
+            val slash = rel.indexOf('/')
+            when {
+                slash >= 0 -> dirs += rel.substring(0, slash) // pasta implícita
+                info.isDirectory -> dirs += rel                // pasta declarada no arquivo
+                else -> files += BackendEntry(
+                    name = info.name,
+                    path = info.path,
+                    isDirectory = false,
+                    size = info.sizeBytes,
+                    lastModified = info.lastModified,
+                )
+            }
+        }
+        val dirEntries = dirs.map { d ->
+            BackendEntry(name = d, path = prefix + d, isDirectory = true, size = -1, lastModified = -1)
+        }
+        return dirEntries + files
+    }
+
+    /** Limpeza final: cópias temporárias de arquivos compactados abertos. */
+    override fun onCleared() {
+        super.onCleared()
+        archivePasswords.clear()
+        synchronized(openArchiveCopies) {
+            openArchiveCopies.values.forEach { copy -> runCatching { copy.delete() } }
+            openArchiveCopies.clear()
+        }
     }
 
     // ---------------------------------------------------------------- Fase 2: instalação de pacotes
@@ -1368,7 +1376,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             items.forEachIndexed { index, entry ->
                 ensureNotCancelled()
                 detail(entry.name)
-                val resolved = ArchiveEngine.resolveToLocal(context, backend, entry.path)
+                val resolved = resolveLocalFile(backend, entry.path)
+                    ?: throw java.io.IOException("Não foi possível ler ${entry.name}")
                 try {
                     val outcome = PackageInstallManager.installFile(
                         context = context,
@@ -1381,7 +1390,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     outcomes.add(outcome)
                 } finally {
-                    resolved.release()
+                    if (resolved.isTempCopy) runCatching { resolved.file.delete() }
                 }
                 report((index + 1) * 100L, items.size * 100L, entry.name)
             }

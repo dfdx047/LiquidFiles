@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileBackend
@@ -191,7 +193,10 @@ fun CreateFileDialog(
 
 /** Ações do menu de contexto de um arquivo/pasta. */
 enum class FileAction {
-    OPEN, OPEN_AS_TEXT, COMPRESS, RENAME, DETAILS, DELETE, INSTALL,
+    OPEN, OPEN_AS_TEXT, COMPRESS,
+    /** Etapa 4: extrai um arquivo compactado (visível só para formatos reconhecidos). */
+    EXTRACT,
+    RENAME, DETAILS, DELETE, INSTALL,
     /** Etapa 2: cópia direta para o currentPath da outra aba (um toque). */
     COPY_TO_OTHER_TAB,
     /** Etapa 2: movimento direto para o currentPath da outra aba (um toque). */
@@ -200,9 +205,10 @@ enum class FileAction {
 
 /**
  * Menu de contexto (gaveta) de um único arquivo ou pasta: Abrir, Abrir como
- * texto (editor embutido), Compactar, Copiar/Mover para a outra aba (quando
- * houver 2+ abas abertas), Renomear, Detalhes, Excluir e Instalar (quando o
- * item for um pacote .apk/.xapk/.apks/.apkm).
+ * texto (editor embutido), Compactar, Extrair (somente para arquivos
+ * compactados reconhecidos), Copiar/Mover para a outra aba (quando houver
+ * 2+ abas abertas), Renomear, Detalhes, Excluir e Instalar (quando o item
+ * for um pacote .apk/.xapk/.apks/.apkm).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -258,9 +264,15 @@ fun FileActionsSheet(
                     onDismiss()
                 }
             }
-            ActionRow(Icons.Rounded.FolderZip, "Compactar", "Criar ZIP/7Z/TAR/TAR.GZ/TAR.BZ2/TAR.XZ na pasta atual") {
+            ActionRow(Icons.Rounded.FolderZip, "Compactar", "Criar ZIP, 7Z, TAR, TAR.GZ ou TAR.LZ4") {
                 onAction(FileAction.COMPRESS)
                 onDismiss()
+            }
+            if (ArchiveFormat.fromFileName(entry.name) != null) {
+                ActionRow(Icons.Rounded.Unarchive, "Extrair", "Extrair para uma pasta (senha, verificação e journal)") {
+                    onAction(FileAction.EXTRACT)
+                    onDismiss()
+                }
             }
             if (hasOtherTab) {
                 ActionRow(Icons.Rounded.ContentCopy, "Copiar para a outra aba", "Copia direto para a pasta atual da outra aba") {

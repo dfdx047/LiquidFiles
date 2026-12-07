@@ -45,17 +45,17 @@ object HatchZipExtractor {
         runCatching { android.os.StatFs(path).availableBytes }.getOrDefault(-1)
 
     /** Soma dos tamanhos descompactados (espaço que a extração vai consumir). */
-    suspend fun requiredBytes(resolved: ResolvedArchive): Long = withContext(Dispatchers.IO) {
-        ArchiveEngine.listEntries(resolved, ArchiveFormat.ZIP)
+    suspend fun requiredBytes(zipFile: File): Long = withContext(Dispatchers.IO) {
+        JvmArchiveEngine().listEntries(zipFile.absolutePath)
             .filter { !it.isDirectory }
-            .sumOf { it.size.coerceAtLeast(0) }
+            .sumOf { it.sizeBytes.coerceAtLeast(0L) }
     }
 
     /** Extrai o ZIP in-place e o remove ao final. Retorna o nº de arquivos extraídos. */
     suspend fun extractInPlace(
         zipFile: File,
         destDir: String,
-        report: ArchiveReport,
+        report: (doneBytes: Long, totalBytes: Long, currentFile: String) -> Unit,
         isCancelled: () -> Boolean,
     ): Int = withContext(Dispatchers.IO) {
         if (!zipFile.canWrite()) throw IOException("Sem permissão de escrita no arquivo ZIP")
@@ -73,7 +73,7 @@ object HatchZipExtractor {
                 throw IOException("Destino inválido: $destDir")
             }
             for (d in dirs) {
-                val clean = ArchiveEngine.sanitizeEntryName(d.name.trimEnd('/')) ?: continue
+                val clean = sanitizeEntryName(d.name.trimEnd('/')) ?: continue
                 File(dest, clean).mkdirs()
             }
 
@@ -84,7 +84,7 @@ object HatchZipExtractor {
                 if (entry.flags and 0x1 != 0 || entry.method == 99) {
                     throw IOException("ZIP com senha/AES não é suportado no modo In-Place (${entry.name})")
                 }
-                val clean = ArchiveEngine.sanitizeEntryName(entry.name) ?: continue
+                val clean = sanitizeEntryName(entry.name) ?: continue
                 val outFile = File(dest, clean)
                 outFile.parentFile?.mkdirs()
 
@@ -131,6 +131,14 @@ object HatchZipExtractor {
     }
 
     // ------------------------------------------------------------ parsing ZIP
+
+    /** Impede zip-slip: rejeita caminhos absolutos e travessias "..". */
+    private fun sanitizeEntryName(raw: String): String? {
+        val normalized = raw.replace('\\', '/').trimStart('/')
+        if (normalized.isEmpty()) return null
+        if (normalized.split("/").any { it == ".." }) return null
+        return normalized.trimEnd('/')
+    }
 
     private fun readFully(channel: FileChannel, buf: ByteBuffer) {
         while (buf.hasRemaining()) {

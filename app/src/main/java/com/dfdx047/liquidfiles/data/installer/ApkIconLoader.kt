@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.util.LruCache
+import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.FileBackend
-import com.dfdx047.liquidfiles.data.archive.ArchiveEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,18 +58,27 @@ object ApkIconLoader {
         val cached = File(dir, key)
         if (cached.isFile && cached.length() == stat.size) return@withContext cached
         evictIfNeeded(dir)
-        val resolved = runCatching { ArchiveEngine.resolveToLocal(context, backend, path) }.getOrNull()
-            ?: return@withContext null
         try {
-            resolved.file.inputStream().use { i ->
-                cached.outputStream().use { o -> i.copyTo(o, 1 shl 16) }
+            // ROOT/SHIZUKU em /storage lê direto via File (mesma semântica do
+            // antigo resolveToLocal); demais backends passam pelo stream.
+            val direct = File(path)
+            val canReadDirect = direct.isFile && direct.canRead() &&
+                (backend.mode == BackendMode.ROOT || backend.mode == BackendMode.SHIZUKU) &&
+                path.startsWith("/storage/")
+            if (canReadDirect) {
+                direct.inputStream().use { i ->
+                    cached.outputStream().use { o -> i.copyTo(o, 1 shl 16) }
+                }
+            } else {
+                val input = backend.openInputStream(path) ?: return@withContext null
+                input.use { i ->
+                    cached.outputStream().use { o -> i.copyTo(o, 1 shl 16) }
+                }
             }
             cached
         } catch (_: Exception) {
             runCatching { cached.delete() }
             null
-        } finally {
-            resolved.release()
         }
     }
 

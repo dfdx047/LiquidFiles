@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles.ui.dialogs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,32 +15,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.RestoreFromTrash
-import androidx.compose.material.icons.rounded.Science
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,124 +45,24 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
-import com.dfdx047.liquidfiles.data.archive.ArchiveFormats
-import com.dfdx047.liquidfiles.data.archive.ArchiveTestResult
-import com.dfdx047.liquidfiles.data.archive.CompressLevel
+import com.dfdx047.liquidfiles.data.archive.ArchiveJournal
+import com.dfdx047.liquidfiles.data.archive.ArchiveJournalState
+import com.dfdx047.liquidfiles.data.archive.CompressOptions
+import com.dfdx047.liquidfiles.data.archive.CompressionLevel
+import com.dfdx047.liquidfiles.data.archive.ExtractOptions
+import com.dfdx047.liquidfiles.data.archive.JvmArchiveEngine
+import com.dfdx047.liquidfiles.data.archive.SpacePlan
+import com.dfdx047.liquidfiles.data.archive.SpacePlanner
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
-
-/** Ações possíveis do menu rápido de um arquivo compactado. */
-sealed interface ArchiveAction {
-    data object Browse : ArchiveAction
-    data object ExtractHere : ArchiveAction
-    data object ExtractToFolder : ArchiveAction
-    data object ExtractTo : ArchiveAction
-    data object ExtractInPlace : ArchiveAction
-    data object TestIntegrity : ArchiveAction
-    data object Install : ArchiveAction
-    data object InstallSilent : ArchiveAction
-}
-
-/**
- * Menu rápido Liquid Glass exibido ao tocar em um arquivo compactado
- * (.zip, .7z, .tar, .apk, .xapk, .apks…): Exibir, Extrair aqui, Extrair para
- * uma pasta homônima, Extrair para um destino…, Extrair In-Place (HatchZip),
- * Testar integridade e, para pacotes, Instalar / Instalar silencioso.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ArchiveActionsSheet(
-    fileName: String,
-    isZip: Boolean,
-    isPackage: Boolean,
-    canInstallSilent: Boolean,
-    onAction: (ArchiveAction) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xF20B1020),
-        scrimColor = Color.Black.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Box(
-                Modifier
-                    .padding(top = 10.dp)
-                    .size(width = 44.dp, height = 5.dp)
-                    .background(Color.White.copy(alpha = 0.25f), CircleShape),
-            )
-        },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 30.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Text(
-                text = fileName,
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-            )
-            Text(
-                text = "Arquivo compactado",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.height(16.dp))
-
-            ActionRow(Icons.Rounded.FolderOpen, "Exibir", "Navegar dentro do arquivo e extrair itens") {
-                onAction(ArchiveAction.Browse)
-                onDismiss()
-            }
-            ActionRow(Icons.Rounded.FolderZip, "Extrair aqui", "Extrair tudo na pasta atual") {
-                onAction(ArchiveAction.ExtractHere)
-                onDismiss()
-            }
-            ActionRow(Icons.Rounded.Folder, "Extrair para \"$fileName\"/", "Cria a pasta com o nome do arquivo") {
-                onAction(ArchiveAction.ExtractToFolder)
-                onDismiss()
-            }
-            ActionRow(Icons.Rounded.FolderOpen, "Extrair para…", "Escolher a pasta de destino") {
-                onAction(ArchiveAction.ExtractTo)
-                onDismiss()
-            }
-            if (isZip) {
-                ActionRow(
-                    Icons.Rounded.RestoreFromTrash,
-                    "Extrair In-Place (Modo HatchZip)",
-                    "Extrai e encolhe o ZIP no disco em tempo real",
-                ) {
-                    onAction(ArchiveAction.ExtractInPlace)
-                    onDismiss()
-                }
-            }
-            ActionRow(Icons.Rounded.Science, "Testar integridade", "Verifica CRC e estrutura do arquivo") {
-                onAction(ArchiveAction.TestIntegrity)
-                onDismiss()
-            }
-            if (isPackage) {
-                ActionRow(Icons.Rounded.Android, "Instalar", "Instala via PackageInstaller (ou Root/Shizuku)") {
-                    onAction(ArchiveAction.Install)
-                    onDismiss()
-                }
-                if (canInstallSilent) {
-                    ActionRow(Icons.Rounded.Shield, "Instalar silencioso", "Instalação rápida via Root/Shizuku") {
-                        onAction(ArchiveAction.InstallSilent)
-                        onDismiss()
-                    }
-                }
-            }
-        }
-    }
-}
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
@@ -192,36 +87,68 @@ internal fun ActionRow(icon: ImageVector, title: String, subtitle: String, onCli
     }
 }
 
+// ---------------------------------------------------------------------------
+// Etapa 4C — Compactar / Extrair (motor JvmArchiveEngine + fila de tarefas)
+// ---------------------------------------------------------------------------
+
 /**
- * Diálogo de Compactar: formato (ZIP/7z/TAR/TAR.GZ/TAR.BZ2/TAR.XZ), nível
- * (Armazenar/Rápido/Normal/Máximo) e senha opcional (AES-256 no ZIP).
+ * Diálogo de Compactar (Etapa 4C): seletor de formato
+ * (ZIP/SEVEN_Z/TAR/TAR_GZ/TAR_LZ4), nível de compressão (STORE…ULTRA), nome
+ * do arquivo de saída, senha opcional (AES-256 no ZIP) com a opção
+ * "Encriptar nomes dos arquivos", além de "Criar um arquivo separado para
+ * cada item selecionado" e "Apagar arquivos de origem após comprimir".
+ *
+ * [onConfirm] recebe o caminho final de saída (diretório padrão + nome com a
+ * extensão do formato escolhido) e as [CompressOptions] prontas para a fila.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompressDialog(
-    itemCount: Int,
+    sourcePaths: List<String>,
+    defaultDir: String,
     defaultName: String,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, format: ArchiveFormat, level: CompressLevel, password: String?) -> Unit,
+    onConfirm: (outputPath: String, options: CompressOptions) -> Unit,
 ) {
     var name by remember { mutableStateOf(defaultName) }
     var format by remember { mutableStateOf(ArchiveFormat.ZIP) }
-    var level by remember { mutableStateOf(CompressLevel.NORMAL) }
+    var level by remember { mutableStateOf(CompressionLevel.NORMAL) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    val supportsPassword = ArchiveFormats.supportsPassword(format)
+    var encryptNames by remember { mutableStateOf(false) }
+    var separatePerItem by remember { mutableStateOf(false) }
+    var deleteSource by remember { mutableStateOf(false) }
+
+    val trimmedName = name.trim()
+    val extension = format.extensions.first()
+    val finalName = when {
+        trimmedName.isBlank() -> ""
+        trimmedName.endsWith(".$extension", ignoreCase = true) -> trimmedName
+        else -> "$trimmedName.$extension"
+    }
+    val outputPath = when {
+        finalName.isBlank() -> ""
+        defaultDir.isBlank() -> finalName
+        else -> defaultDir.trimEnd('/') + "/" + finalName
+    }
 
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Compactar $itemCount ${if (itemCount == 1) "item" else "itens"}",
+        title = "Compactar ${sourcePaths.size} ${if (sourcePaths.size == 1) "item" else "itens"}",
         confirmText = "Compactar",
-        confirmEnabled = name.isNotBlank(),
+        confirmEnabled = outputPath.isNotBlank(),
         onConfirm = {
             onConfirm(
-                name.trim(),
-                format,
-                level,
-                if (supportsPassword && password.isNotBlank()) password else null,
+                outputPath,
+                CompressOptions(
+                    format = format,
+                    level = level,
+                    // Senha com AES-256 somente no ZIP (outros formatos ignoram).
+                    password = if (format == ArchiveFormat.ZIP && password.isNotBlank()) password else null,
+                    encryptFileNames = encryptNames,
+                    separateArchivePerItem = separatePerItem,
+                    deleteSourceAfter = deleteSource,
+                ),
             )
         },
     ) {
@@ -229,7 +156,7 @@ fun CompressDialog(
             GlassTextField(
                 value = name,
                 onValueChange = { name = it },
-                placeholder = "Nome do arquivo",
+                placeholder = "Nome do arquivo de saída",
             )
             Spacer(Modifier.height(12.dp))
 
@@ -241,7 +168,7 @@ fun CompressDialog(
             ) {
                 listOf(
                     ArchiveFormat.ZIP, ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR,
-                    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ,
+                    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_LZ4,
                 ).forEach { f ->
                     GlassChip(
                         text = f.label,
@@ -254,20 +181,33 @@ fun CompressDialog(
             Spacer(Modifier.height(12.dp))
             Text("Nível de compressão", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CompressLevel.entries.forEach { l ->
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CompressionLevel.entries.forEach { l ->
                     GlassChip(
-                        text = l.label,
+                        text = l.name,
                         onClick = { level = l },
                         selected = level == l,
                     )
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = level.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary.copy(alpha = 0.8f),
+            )
 
             if (format == ArchiveFormat.ZIP) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                    Icon(
+                        Icons.Rounded.Lock, null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Senha (AES-256, opcional)",
@@ -282,6 +222,12 @@ fun CompressDialog(
                     onValueChange = { password = it },
                     onToggleVisible = { showPassword = !showPassword },
                 )
+                Spacer(Modifier.height(8.dp))
+                ArchiveCheckRow(
+                    checked = encryptNames,
+                    onToggle = { encryptNames = !encryptNames },
+                    label = "Encriptar nomes dos arquivos",
+                )
             } else {
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -290,7 +236,81 @@ fun CompressDialog(
                     color = TextSecondary.copy(alpha = 0.7f),
                 )
             }
+
+            Spacer(Modifier.height(14.dp))
+            ArchiveCheckRow(
+                checked = separatePerItem,
+                onToggle = { separatePerItem = !separatePerItem },
+                label = "Criar um arquivo separado para cada item selecionado",
+            )
+            if (separatePerItem) {
+                Text(
+                    text = "Um arquivo por item, com o nome de cada item + a extensão " +
+                        "do formato (em colisão de nomes, sufixos .001, .002…).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 40.dp, top = 2.dp, bottom = 2.dp),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            ArchiveCheckRow(
+                checked = deleteSource,
+                onToggle = { deleteSource = !deleteSource },
+                label = "Apagar arquivos de origem após comprimir",
+            )
+            if (deleteSource) {
+                Text(
+                    text = "As origens só serão apagadas depois que TODA a compactação " +
+                        "concluir sem erros.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFBBF24).copy(alpha = 0.85f),
+                    modifier = Modifier.padding(start = 40.dp, top = 2.dp),
+                )
+            }
         }
+    }
+}
+
+/** Linha de verificação no estilo dos checkboxes Liquid Glass do app. */
+@Composable
+private fun ArchiveCheckRow(checked: Boolean, onToggle: () -> Unit, label: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                    else Color.White.copy(alpha = 0.07f)
+                )
+                .border(
+                    1.dp,
+                    if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.18f),
+                    RoundedCornerShape(8.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = Color(0xFF04222B),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary,
+        )
     }
 }
 
@@ -333,135 +353,281 @@ private fun PasswordGlassField(
     }
 }
 
-/** Diálogo "Extrair para…": caminho de destino + atalhos rápidos. */
+/**
+ * Diálogo de Extração (Etapa 4C): planeja o espaço com
+ * [SpacePlanner.planExtraction] em `Dispatchers.IO` (espaço livre ×
+ * necessário no Modo Normal vs Modo In-Place, com [SpacePlan.warningMessage]
+ * quando houver), oferece switches de **Extração In-Place** e **Verificar
+ * integridade antes (Verify First)**, senha opcional para arquivos
+ * criptografados e, quando [ArchiveJournal.findJournal] encontra um journal
+ * existente, um banner com **Continuar (Resume)** e **Limpar journal**.
+ *
+ * [onConfirm] recebe as [ExtractOptions] prontas para a fila; quem chama
+ * decide o fechamento do diálogo.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ExtractTargetDialog(
-    defaultPath: String,
+fun ExtractDialog(
+    archivePath: String,
+    defaultDestDir: String,
     onDismiss: () -> Unit,
-    onConfirm: (path: String) -> Unit,
+    onConfirm: (ExtractOptions) -> Unit,
 ) {
-    var path by remember { mutableStateOf(defaultPath) }
+    var destDir by remember { mutableStateOf(defaultDestDir) }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var inPlace by remember { mutableStateOf(false) }
+    var verifyFirst by remember { mutableStateOf(true) }
+    var plan by remember { mutableStateOf<SpacePlan?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var journal by remember(archivePath) {
+        mutableStateOf<ArchiveJournalState?>(ArchiveJournal.findJournal(archivePath))
+    }
+
+    // ---- planejamento de espaço (lista entradas + StatFs) em Dispatchers.IO
+    val listPassword = password.trim().ifEmpty { null }
+    LaunchedEffect(archivePath, destDir, inPlace, listPassword) {
+        // Debounce: evita recalcular o plano a cada tecla digitada.
+        delay(300)
+        loading = true
+        loadError = null
+        plan = null
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                val entries = JvmArchiveEngine().listEntries(archivePath, listPassword)
+                val effectiveDest = if (inPlace) {
+                    File(archivePath).parentFile?.absolutePath ?: destDir
+                } else {
+                    destDir
+                }
+                SpacePlanner.planExtraction(archivePath, effectiveDest, entries)
+            }
+        }
+        result.onSuccess { plan = it }
+            .onFailure { loadError = it.message ?: "Falha ao ler o arquivo compactado" }
+        loading = false
+    }
+
+    fun buildOptions(resume: Boolean): ExtractOptions {
+        val trimmed = destDir.trim()
+        val effectiveDest = if (inPlace) {
+            File(archivePath).parentFile?.absolutePath ?: trimmed
+        } else {
+            trimmed
+        }
+        return ExtractOptions(
+            destDir = effectiveDest,
+            password = listPassword,
+            inPlace = inPlace,
+            verifyFirst = verifyFirst,
+            resumeFromJournal = resume,
+        )
+    }
+
+    val spaceOk = plan == null ||
+        (if (inPlace) plan!!.canExtractInPlace else plan!!.canExtractNormal)
+
     GlassDialog(
         onDismiss = onDismiss,
-        title = "Extrair para…",
+        title = "Extrair ${File(archivePath).name}",
         confirmText = "Extrair",
-        confirmEnabled = path.isNotBlank(),
-        onConfirm = { onConfirm(path.trim()) },
+        confirmEnabled = !loading && loadError == null &&
+            destDir.isNotBlank() && spaceOk,
+        onConfirm = { onConfirm(buildOptions(resume = false)) },
     ) {
         DialogScrollContent {
+            // ---- banner de journal existente (resume / limpar)
+            journal?.let { j ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                ) {
+                    Text(
+                        text = "Extração interrompida encontrada",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFFFBBF24),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "${j.completedEntries.size} de ${j.totalEntries} entradas " +
+                            "concluídas (destino: ${j.destDir}).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassButton(
+                            text = "Continuar (Resume)",
+                            onClick = {
+                                // Alinha o destino ao journal para o motor reutilizá-lo.
+                                destDir = j.destDir
+                                onConfirm(buildOptions(resume = true))
+                            },
+                        )
+                        GlassButton(
+                            text = "Limpar journal",
+                            onClick = {
+                                ArchiveJournal.clear(archivePath)
+                                journal = null
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            // ---- destino
+            Text("Pasta de destino", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Spacer(Modifier.height(6.dp))
             GlassTextField(
-                value = path,
-                onValueChange = { path = it },
+                value = destDir,
+                onValueChange = { destDir = it },
                 placeholder = "Caminho de destino",
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassChip(text = "Interno", onClick = { path = "/storage/emulated/0" })
-                GlassChip(text = "Downloads", onClick = { path = "/storage/emulated/0/Download" })
-                GlassChip(text = "Documentos", onClick = { path = "/storage/emulated/0/Documents" })
+                GlassChip(text = "Interno", onClick = { destDir = "/storage/emulated/0" })
+                GlassChip(text = "Downloads", onClick = { destDir = "/storage/emulated/0/Download" })
+                GlassChip(text = "Documentos", onClick = { destDir = "/storage/emulated/0/Documents" })
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ---- plano de espaço
+            when {
+                loading -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Planejando espaço…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+
+                loadError != null -> Text(
+                    text = loadError ?: "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFF8A96),
+                )
+
+                plan != null -> {
+                    val p = plan!!
+                    DetailRow(
+                        label = "Espaço livre no destino",
+                        value = formatSize(p.availableBytes),
+                    )
+                    DetailRow(
+                        label = "Modo Normal — necessário",
+                        value = formatSize(p.requiredNormalBytes) +
+                            (if (p.canExtractNormal) "  ✓ cabe" else "  ✗ NÃO cabe"),
+                    )
+                    DetailRow(
+                        label = "Modo In-Place — necessário",
+                        value = formatSize(p.requiredInPlaceBytes) +
+                            (if (p.canExtractInPlace) "  ✓ cabe" else "  ✗ NÃO cabe"),
+                    )
+                    p.warningMessage?.let { warning ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = warning,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFBBF24),
+                        )
+                    }
+                    if (!spaceOk) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (inPlace) {
+                                "Espaço insuficiente até para o modo In-Place."
+                            } else {
+                                "Espaço insuficiente no destino (ative o modo In-Place " +
+                                    "ou libere espaço)."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFF8A96),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ---- switches
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = inPlace,
+                    onCheckedChange = { inPlace = it },
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                        uncheckedBorderColor = Color.White.copy(alpha = 0.25f),
+                    ),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "Extração In-Place",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "Extrai na pasta do próprio arquivo e o remove ao concluir.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
             }
             Spacer(Modifier.height(6.dp))
-            Text(
-                text = "A pasta será criada se não existir.",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary.copy(alpha = 0.7f),
-            )
-        }
-    }
-}
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = verifyFirst,
+                    onCheckedChange = { verifyFirst = it },
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                        uncheckedBorderColor = Color.White.copy(alpha = 0.25f),
+                    ),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "Verificar integridade antes (Verify First)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "Passada de CRC antes de gravar qualquer arquivo.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
 
-/** Confirmação do modo In-Place (HatchZip): espaço livre × espaço necessário. */
-@Composable
-fun InPlaceConfirmDialog(
-    fileName: String,
-    requiredBytes: Long,
-    freeBytes: Long,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val enough = freeBytes < 0 || freeBytes >= requiredBytes
-    GlassDialog(
-        onDismiss = onDismiss,
-        title = "Extrair In-Place?",
-        confirmText = "Extrair e remover ZIP",
-        confirmEnabled = enough,
-        danger = true,
-        onConfirm = onConfirm,
-    ) {
-        Column {
+            Spacer(Modifier.height(12.dp))
+
+            // ---- senha opcional
             Text(
-                text = "\"$fileName\" será extraído para a pasta atual e o ZIP será " +
-                    "encolhido em tempo real até ser removido do disco.",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Senha (apenas se o arquivo tiver entradas criptografadas)",
+                style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
             )
-            Spacer(Modifier.height(10.dp))
-            DetailRow(label = "Espaço necessário", value = formatSize(requiredBytes))
-            DetailRow(
-                label = "Espaço livre",
-                value = if (freeBytes >= 0) formatSize(freeBytes) else "desconhecido",
+            Spacer(Modifier.height(6.dp))
+            PasswordGlassField(
+                value = password,
+                visible = showPassword,
+                onValueChange = { password = it },
+                onToggleVisible = { showPassword = !showPassword },
             )
-            if (!enough) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Espaço insuficiente para esta operação.",
-                    color = Color(0xFFFF6B7A),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
-    }
-}
-
-/** Resultado do teste de integridade. */
-@Composable
-fun TestResultDialog(
-    result: ArchiveTestResult,
-    fileName: String,
-    onDismiss: () -> Unit,
-) {
-    GlassDialog(
-        onDismiss = onDismiss,
-        title = "Testar integridade",
-        confirmText = "Fechar",
-        dismissText = "",
-        onConfirm = onDismiss,
-    ) {
-        Column {
-            Text(
-                text = fileName,
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-            )
-            Spacer(Modifier.height(10.dp))
-            if (result.ok) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.Science, null,
-                        tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Arquivo íntegro", color = Color(0xFF4ADE80), style = MaterialTheme.typography.bodyLarge)
-                }
-                Spacer(Modifier.height(6.dp))
-                DetailRow(label = "Entradas", value = "${result.entries}")
-                DetailRow(label = "Bytes verificados", value = formatSize(result.bytes))
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.Science, null,
-                        tint = Color(0xFFFF6B7A), modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "Arquivo corrompido ou ilegível",
-                        color = Color(0xFFFF6B7A),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                DetailRow(label = "Erro", value = result.error ?: "desconhecido")
-            }
         }
     }
 }

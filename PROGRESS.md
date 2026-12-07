@@ -1,5 +1,14 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-07 — ETAPA 4 CONCLUÍDA: Motor de compactação/extração avançado + navegação interna em arquivos
+
+- **4A/4B — Motor**: contratos em `ArchiveModels.kt` (`ArchiveFormat` com 9 formatos, `CompressionLevel` STORE…ULTRA, `ArchiveEntryInfo`, `Compress/ExtractOptions`, `ArchiveProgress`, `SpacePlan`); `JvmArchiveEngine` (zip4j p/ ZIP+AES-256 e Split-ZIP; commons-compress/xz p/ 7z/TAR/GZ/BZ2/XZ; lz4-java p/ `.tar.lz4`); `ArchiveJournal` (retomada de extração) e `SpacePlanner` (espaço livre × necessário, Normal vs In-Place, risco FAT32).
+- **4C — Fila/serviço**: `TaskQueueManager` com `TaskType.COMPRESS/EXTRACT` + `compressOptions/extractOptions`; `FileOperationService` delega ao `JvmArchiveEngine` com progresso; `viewModel.enqueueCompress/enqueueExtract`.
+- **4C — UI**: `CompressDialog` (formato/nível/senha AES/nomes/1-arquivo-por-item/apagar origem) e `ExtractDialog` (plano de espaço, In-Place, Verify First, senha, banner de journal Resume/Limpar) reescritos para as novas assinaturas; `FileActionsSheet` ganhou `FileAction.EXTRACT` ("Extrair", visível só p/ formatos reconhecidos).
+- **4D — Wiring**: os 2 `CompressDialog` (seleção múltipla + item único) na nova assinatura → `enqueueCompress`; toque em compactado → `openArchive` (navegação interna na aba ativa, substitui o menu rápido da Fase 2); `ExtractDialog` → `enqueueExtract`.
+- **Limpeza**: removido o estado/dialogs mortos da Fase 2 (`ArchiveBrowserUi`/`InPlaceUi`/`TestResultUi`, `ArchiveActionsSheet`, `ExtractTargetDialog`, `InPlaceConfirmDialog`, `TestResultDialog`, `ArchiveBrowserSheet`) e apagado `ArchiveFormat.kt` (colidia com `ArchiveModels.kt`).
+- Build JDK 17 (`--no-daemon`) `:app:assembleDebug` → **BUILD SUCCESSFUL** (APK debug ~72 MB). Etapa 5 (miniaturas/rotas tipadas): ainda não iniciada.
+
 ## 2026-12-06 — ETAPA 3 CONCLUÍDA: Fila de Tarefas + Foreground Service + Conflitos + SHA-256
 
 - **3A — Núcleo**: `TaskQueueManager` (fila reativa: `TaskType` COPY/MOVE/DELETE/EXTRACT/COMPRESS, `TaskStatus` com pausa/conflito, `ConflictInfo`/`FileTask`, gates via `CompletableDeferred` + decisão "aplicar a todos"); `FileOperationService` (foreground `dataSync`, canal `liquidfiles_tasks`, notificação persistente com progresso/velocidade/arquivo atual + ação "Cancelar"; worker em `Dispatchers.IO` com velocidade B/s, pausa/retomada, cancelamento limpo — remove parcial inacabado — e conflitos REPLACE/SKIP/KEEP_BOTH/MERGE recursivo; `stopSelf` automático quando a fila esvazia).
