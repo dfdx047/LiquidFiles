@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.dfdx047.liquidfiles.data.backend.root.RootFileBackend
+import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafStore
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuFileBackend
@@ -62,7 +63,11 @@ class BackendRouter(private val context: Context) {
             "/storage/emulated/0/Android/obb",
         )
         if (androidDataPrefixes.any { normalized == it || normalized.startsWith("$it/") }) {
-            return if (ShizukuManager.isReady()) BackendMode.SHIZUKU else BackendMode.LOCAL
+            return when {
+                ShizukuManager.isReady() -> BackendMode.SHIZUKU
+                RootShell.isRootActive() -> BackendMode.ROOT
+                else -> BackendMode.LOCAL
+            }
         }
         val rootOnly = listOf("/", "/data", "/system", "/vendor", "/proc", "/sys", "/dev", "/sbin")
         if (rootOnly.any { normalized == it } ||

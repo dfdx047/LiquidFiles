@@ -1,7 +1,6 @@
 package com.dfdx047.liquidfiles.data.backend.root
 
 import com.dfdx047.liquidfiles.data.backend.ShellResult
-import java.io.BufferedReader
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.InputStream
@@ -38,8 +37,36 @@ object RootShell {
     private var readerThread: Thread? = null
 
     @Volatile private var currentId: String? = null
+    @Volatile private var mountMasterSupported: Boolean? = null
+    @Volatile private var rootActiveCache: Boolean = false
     private val pending = ConcurrentHashMap<String, PendingExec>()
     private val stderrTail = StringBuilder()
+
+    /** Retorna true se o shell root já foi confirmado ativo nesta sessão. */
+    fun isRootActive(): Boolean = rootActiveCache || (process?.isAlive == true)
+
+    private fun supportsMountMaster(): Boolean {
+        mountMasterSupported?.let { return it }
+        val ok = runCatching {
+            val p = ProcessBuilder("su", "--mount-master", "-c", "echo __LF_MM_OK")
+                .redirectErrorStream(true)
+                .start()
+            val finished = p.waitFor(3, TimeUnit.SECONDS)
+            if (!finished) {
+                p.destroy()
+                false
+            } else {
+                val out = p.inputStream.bufferedReader().readText()
+                p.exitValue() == 0 && out.contains("__LF_MM_OK")
+            }
+        }.getOrDefault(false)
+        mountMasterSupported = ok
+        return ok
+    }
+
+    private fun suCommand(vararg args: String): List<String> =
+        if (supportsMountMaster()) listOf("su", "--mount-master") + args
+        else listOf("su") + args
 
     // ------------------------------------------------------------- ciclo de vida
 
@@ -48,22 +75,32 @@ object RootShell {
         val p = process
         if (p != null && p.isAlive) return true
         return try {
-            // v0.1.1: `su --mount-master` primeiro — no Magisk/KernelSU/APatch
-            // ele publica os namespaces corretos e enxerga /data e /storage;
-            // fallback automático para `su` puro quando o flag não existe
-            val np = runCatching {
-                ProcessBuilder("su", "--mount-master")
-                    .redirectErrorStream(false)
-                    .start()
-            }.getOrElse {
-                ProcessBuilder("su")
-                    .redirectErrorStream(false)
-                    .start()
-            }
+            val np = ProcessBuilder(suCommand())
+                .redirectErrorStream(false)
+                .start()
             startReader(np)
-            process = np
-            writer = np.outputStream.bufferedWriter()
-            true
+            val w = np.outputStream.bufferedWriter()
+            val probeId = "probe_${System.nanoTime().toString(36)}"
+            val pe = PendingExec()
+            pending[probeId] = pe
+            currentId = probeId
+            w.write("id -u\necho $MARKER$probeId:$?\n")
+            w.flush()
+            val ok = pe.latch.await(4, TimeUnit.SECONDS) &&
+                pe.code == 0 &&
+                pe.lines.any { it.trim() == "0" }
+            currentId = null
+            pending.remove(probeId)
+            if (!ok) {
+                runCatching { w.close() }
+                runCatching { np.destroy() }
+                false
+            } else {
+                process = np
+                writer = w
+                rootActiveCache = true
+                true
+            }
         } catch (_: Exception) {
             false
         }
@@ -144,16 +181,18 @@ object RootShell {
             val pe = PendingExec()
             pending[id] = pe
             currentId = id
+            synchronized(stderrTail) { stderrTail.setLength(0) }
             return try {
                 w.write(cmd)
-                w.write("\necho $MARKER")
+                if (!cmd.endsWith("\n")) w.write("\n")
+                w.write("echo $MARKER")
                 w.write(id)
                 w.write(":$?\n")
                 w.flush()
                 val done = pe.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
                 currentId = null
                 pending.remove(id)
-                if (!done) {
+                if (!done || (pe.code == -1 && !p.isAlive)) {
                     closeShell()
                     execDetached(cmd, timeoutMs)
                 } else {
@@ -171,7 +210,7 @@ object RootShell {
 
     /** Processo `su -c` avulso — robusto, usado como fallback e para streams. */
     fun execDetached(cmd: String, timeoutMs: Long = 20000): ShellResult? = try {
-        val p = ProcessBuilder("su", "-c", cmd).start()
+        val p = ProcessBuilder(suCommand("-c", cmd)).start()
         val outLines = mutableListOf<String>()
         val errBuilder = StringBuilder()
         val tOut = Thread {
@@ -197,7 +236,11 @@ object RootShell {
         } else {
             tOut.join(500)
             tErr.join(500)
-            ShellResult(code = p.exitValue(), out = outLines, err = errBuilder.toString())
+            val code = p.exitValue()
+            if (code == 0 && cmd == "id -u" && outLines.joinToString("").trim() == "0") {
+                rootActiveCache = true
+            }
+            ShellResult(code = code, out = outLines, err = errBuilder.toString())
         }
     } catch (_: Exception) {
         null
@@ -206,23 +249,23 @@ object RootShell {
     // ------------------------------------------------------------- streams
 
     /**
-     * Stream de leitura via `su -c "cat -- <path>"` (uid root). O processo é
-     * destruído quando o stream é fechado.
+     * Stream de leitura via `su --mount-master -c "cat -- <path>"` (uid root).
+     * O processo é destruído quando o stream é fechado.
      */
     fun openReadProcessStream(path: String): InputStream? = try {
-        val p = ProcessBuilder("su", "-c", "cat -- ${shq(path)}").start()
+        val p = ProcessBuilder(suCommand("-c", "cat -- ${shq(path)}")).start()
         ProcessCloseInputStream(p, p.inputStream)
     } catch (_: Exception) {
         null
     }
 
     /**
-     * Stream de escrita via `su -c "cat > <path>"`. Fechar o stream encerra o
-     * `cat` e faz o flush no destino.
+     * Stream de escrita via `su --mount-master -c "cat > <path>"`. Fechar o
+     * stream encerra o `cat` e faz o flush no destino.
      */
     fun openWriteProcessStream(path: String, append: Boolean): OutputStream? = try {
         val redirect = if (append) ">>" else ">"
-        val p = ProcessBuilder("su", "-c", "cat $redirect ${shq(path)}").start()
+        val p = ProcessBuilder(suCommand("-c", "cat $redirect ${shq(path)}")).start()
         ProcessCloseOutputStream(p, p.outputStream)
     } catch (_: Exception) {
         null
@@ -255,20 +298,27 @@ object RootShell {
      *  - UNAVAILABLE: sem binário su
      */
     fun checkStatus(timeoutMs: Long = 6000): RootStatus {
-        val res = execDetached("id -u", timeoutMs) ?: return if (suBinaryExists()) RootStatus.AVAILABLE else RootStatus.UNAVAILABLE
+        val res = execDetached("id -u", timeoutMs)
+            ?: return if (suBinaryExists()) RootStatus.AVAILABLE else RootStatus.UNAVAILABLE
         val out = res.outText.trim()
-        if (res.isSuccess && out == "0") return RootStatus.ACTIVE
+        if (res.isSuccess && out == "0") {
+            rootActiveCache = true
+            return RootStatus.ACTIVE
+        }
         return if (suBinaryExists()) RootStatus.AVAILABLE else RootStatus.UNAVAILABLE
     }
 
     /** Dispara o pedido de root (Magisk/KernelSU mostra o diálogo na primeira vez). */
     fun requestAccess(timeoutMs: Long = 30000): RootStatus {
         closeShell()
+        mountMasterSupported = null
         val res = execDetached("id -u", timeoutMs)
         return if (res != null && res.isSuccess && res.outText.trim() == "0") {
+            rootActiveCache = true
             ensureShell()
             RootStatus.ACTIVE
         } else {
+            rootActiveCache = false
             checkStatus(timeoutMs)
         }
     }

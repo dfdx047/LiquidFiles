@@ -8,10 +8,10 @@
 -keep interface rikka.shizuku.** { *; }
 -dontwarn rikka.shizuku.**
 
-# Serviço AIDL de arquivos via Shizuku (Stub/asInterface via Binder)
--keep class com.dfdx047.liquidfiles.IShizukuFileService** { *; }
+# Serviço AIDL de arquivos via Shizuku (Stub/asInterface e UserService via reflection)
 -keep class com.dfdx047.liquidfiles.shizuku.** { *; }
 -keep interface com.dfdx047.liquidfiles.shizuku.** { *; }
+-keep class com.dfdx047.liquidfiles.data.backend.shizuku.LiquidFilesUserService { *; }
 
 # ---------- ZIP com senha AES-256 (zip4j — usa reflection p/ cifras) ----------
 -keep class net.lingala.zip4j.** { *; }

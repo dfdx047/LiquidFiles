@@ -1016,23 +1016,33 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         uiState = uiState.copy(shizukuState = ShizukuManager.currentState())
     }
 
-    /** Abre /Android/data ou /Android/obb preferencialmente via Shizuku. */
+    /** Abre /Android/data ou /Android/obb via Shizuku/Sui ou fallback Root. */
     fun openAndroidPrivilegedTab(sub: String) {
-        when (ShizukuManager.currentState().status) {
+        val target = "/storage/emulated/0/Android/$sub"
+        val st = ShizukuManager.currentState()
+        when (st.status) {
             ShizukuStatus.CONNECTED -> {
                 ShizukuManager.bindFileService()
-                addTab(BackendMode.SHIZUKU, null, "/storage/emulated/0/$sub")
-                showMessage("Aberto via Shizuku (${if (ShizukuManager.currentState().isRootPrivilege) "root" else "ADB"})")
+                addTab(BackendMode.SHIZUKU, null, target)
+                showMessage("Aberto via Shizuku (${if (st.isRootPrivilege) "root" else "ADB"})")
             }
-            ShizukuStatus.NEED_PERMISSION -> {
-                ShizukuManager.requestPermission()
-                showMessage("Conceda a permissão no app Shizuku…")
+            else -> if (uiState.rootStatus == RootStatus.ACTIVE || RootShell.isRootActive()) {
+                addTab(BackendMode.ROOT, null, target)
+                showMessage("Aberto via Root (/Android/$sub)")
+            } else {
+                when (st.status) {
+                    ShizukuStatus.NEED_PERMISSION -> {
+                        ShizukuManager.requestPermission()
+                        showMessage("Conceda a permissão no Shizuku…")
+                    }
+                    ShizukuStatus.NOT_RUNNING -> {
+                        ShizukuManager.openShizukuApp()
+                        showMessage("Inicie o servidor no app Shizuku (abrindo o app…)")
+                    }
+                    ShizukuStatus.NOT_INSTALLED -> showMessage("Shizuku/ADB ou Root não ativo")
+                    ShizukuStatus.CONNECTED -> Unit
+                }
             }
-            ShizukuStatus.NOT_RUNNING -> {
-                ShizukuManager.openShizukuApp()
-                showMessage("Inicie o servidor no app Shizuku (abrindo o app…)")
-            }
-            ShizukuStatus.NOT_INSTALLED -> showMessage("Shizuku não instalado")
         }
     }
 
@@ -1154,8 +1164,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- Fase 2: arquivos compactados
 
-    /** true quando há Root/Shizuku pronto para instalação silenciosa. */
-    fun canInstallSilent(): Boolean = ShizukuManager.isReady()
+    /** true quando há Root ou Shizuku pronto para instalação silenciosa. */
+    fun canInstallSilent(): Boolean = ShizukuManager.isReady() || RootShell.isRootActive()
 
     /** Ícone real de um APK/XAPK da listagem (assíncrono, com cache em memória). */
     suspend fun apkIconFor(entry: BackendEntry): android.graphics.drawable.Drawable? {
