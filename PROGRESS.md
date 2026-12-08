@@ -1,5 +1,11 @@
 # PROGRESS.md — LiquidFiles
 
+## Próxima Rodada — Feedback do Usuário (pós v0.5.0-beta)
+
+- **Taskbar transparente no modo Solid**: investigar por que a preferência de taskbar/barra transparente não está aplicando no tema sólido.
+- **Personalização de atalhos e armazenamentos**: permitir adicionar e remover atalhos personalizados de pastas e seções de armazenamentos.
+- **Botão Voltar ao mover/copiar**: enquanto houver arquivos no clipboard (`mover`/`copiar`), o botão Voltar deve subir uma pasta na navegação em vez de cancelar a operação (manter apenas botão explícito de Cancelar).
+
 ## 2026-12-08 — Nuvem Modular (Drive / OneDrive / Dropbox / WebDAV / S3), Sheet Enxuta & Inspeção Instantânea
 
 - **Armazenamento em Nuvem (`data/cloud/`)**: arquitetura modular com `CloudProviderClient` + `CloudFileBackend` (`BackendMode.CLOUD`), suporte a **Google Drive** (REST v3 + lixeira), **OneDrive** (Microsoft Graph + upload session), **Dropbox** (API v2 + sessions), **WebDAV** (`PROPFIND`/`MKCOL`/`MOVE`/`PUT` streaming com presets Nextcloud, Koofr, pCloud, Custom) e **S3 Compatível** (AWS Signature v4 leve + Multipart Upload para R2/B2/MinIO/Wasabi/S3).

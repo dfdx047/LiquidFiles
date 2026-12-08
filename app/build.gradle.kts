@@ -148,9 +148,10 @@ dependencies {
     implementation("com.hierynomus:smbj:0.13.0")
     implementation("commons-net:commons-net:3.11.1")
 
-    // Armazenamento em Nuvem (OkHttp REST/WebDAV/S3 + Custom Tabs OAuth 2.0 PKCE)
+    // Armazenamento em Nuvem (OkHttp REST/WebDAV/S3 + Custom Tabs OAuth 2.0 PKCE + Google Drive nativo)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.browser:browser:1.8.0")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

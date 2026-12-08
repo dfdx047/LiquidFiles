@@ -27,6 +27,7 @@ object CloudAccountStore {
     private const val KEY_ALIAS = "liquidfiles_cloud_aes_v1"
     private const val PREFS_NAME = "liquidfiles_cloud_secure"
     private const val KEY_ENCRYPTED_PAYLOAD = "accounts_enc_v1"
+    private const val KEY_ENCRYPTED_CLIENT_IDS = "oauth_client_ids_enc_v1"
     private const val GCM_TAG_BITS = 128
     private const val GCM_IV_BYTES = 12
 
@@ -163,4 +164,29 @@ object CloudAccountStore {
 
     private fun encode(list: List<CloudAccount>): String =
         runCatching { json.encodeToString(list) }.getOrDefault("[]")
+
+    @Synchronized
+    fun getCustomClientId(context: Context, provider: CloudProvider): String {
+        init(context)
+        val encrypted = prefs?.getString(KEY_ENCRYPTED_CLIENT_IDS, null) ?: return ""
+        val raw = runCatching { decrypt(encrypted) }.getOrNull() ?: return ""
+        val map = runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+        return map[provider.name]?.trim().orEmpty()
+    }
+
+    @Synchronized
+    fun saveCustomClientId(context: Context, provider: CloudProvider, clientId: String) {
+        init(context)
+        val encrypted = prefs?.getString(KEY_ENCRYPTED_CLIENT_IDS, null)
+        val current = if (encrypted.isNullOrBlank()) {
+            emptyMap()
+        } else {
+            val raw = runCatching { decrypt(encrypted) }.getOrNull()
+            runCatching { json.decodeFromString<Map<String, String>>(raw.orEmpty()) }.getOrDefault(emptyMap())
+        }.toMutableMap()
+        val trimmed = clientId.trim()
+        if (trimmed.isBlank()) current.remove(provider.name) else current[provider.name] = trimmed
+        val encoded = runCatching { json.encodeToString(current) }.getOrDefault("{}")
+        prefs?.edit()?.putString(KEY_ENCRYPTED_CLIENT_IDS, encrypt(encoded))?.apply()
+    }
 }

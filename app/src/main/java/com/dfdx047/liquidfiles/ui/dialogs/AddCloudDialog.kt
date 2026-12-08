@@ -1,5 +1,14 @@
 package com.dfdx047.liquidfiles.ui.dialogs
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,9 +33,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderShared
@@ -64,6 +75,7 @@ import com.dfdx047.liquidfiles.data.cloud.CloudAccountStore
 import com.dfdx047.liquidfiles.data.cloud.CloudConnectionResult
 import com.dfdx047.liquidfiles.data.cloud.CloudOAuthManager
 import com.dfdx047.liquidfiles.data.cloud.CloudProvider
+import com.dfdx047.liquidfiles.data.cloud.GoogleDriveNativeAuth
 import com.dfdx047.liquidfiles.data.cloud.OAuthOutcome
 import com.dfdx047.liquidfiles.data.cloud.S3Client
 import com.dfdx047.liquidfiles.data.cloud.WebDavClient
@@ -80,6 +92,7 @@ import kotlinx.coroutines.launch
 
 private enum class AddCloudStep {
     PICKER,
+    OAUTH_SETUP,
     WEBDAV,
     S3,
 }
@@ -103,6 +116,120 @@ fun AddCloudDialog(
     var feedback by remember { mutableStateOf<CloudConnectionResult?>(null) }
     var waitingOAuth by remember { mutableStateOf<CloudProvider?>(null) }
     var testing by remember { mutableStateOf(false) }
+
+    // Configuração rápida in-app para OAuth quando Client ID não está embutido
+    var setupProvider by remember { mutableStateOf(CloudProvider.GOOGLE_DRIVE) }
+    var setupClientIdDraft by remember { mutableStateOf("") }
+    var setupNativeHint by remember { mutableStateOf<String?>(null) }
+    val appSha1 = remember { GoogleDriveNativeAuth.appSigningSha1(context) }
+
+    val googleConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            when (val parsed = GoogleDriveNativeAuth.parseConsentResult(context, result.data)) {
+                is GoogleDriveNativeAuth.NativeAuthStep.Authorized -> {
+                    scope.launch {
+                        when (val outcome = GoogleDriveNativeAuth.completeSignIn(context, parsed.accessToken)) {
+                            is OAuthOutcome.Success -> {
+                                waitingOAuth = null
+                                onConnected(outcome.account)
+                            }
+                            is OAuthOutcome.Error -> {
+                                waitingOAuth = null
+                                feedback = CloudConnectionResult(false, outcome.message)
+                            }
+                        }
+                    }
+                }
+                is GoogleDriveNativeAuth.NativeAuthStep.Failed -> {
+                    waitingOAuth = null
+                    feedback = CloudConnectionResult(false, parsed.message)
+                }
+                else -> waitingOAuth = null
+            }
+        } else {
+            waitingOAuth = null
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        feedback = CloudConnectionResult(
+            true,
+            tr("Copiado: $text", "Copied: $text", "Copiado: $text"),
+        )
+    }
+
+    fun openOAuthSetup(provider: CloudProvider, nativeHint: String? = null) {
+        setupProvider = provider
+        setupClientIdDraft = CloudAccountStore.getCustomClientId(context, provider)
+        setupNativeHint = nativeHint
+        feedback = null
+        step = AddCloudStep.OAUTH_SETUP
+    }
+
+    fun launchOAuthOrSetup(provider: CloudProvider) {
+        feedback = null
+        val clientId = CloudOAuthManager.clientIdFor(context, provider)
+        if (clientId.isNotBlank()) {
+            waitingOAuth = provider
+            val err = CloudOAuthManager.startOAuth(context, provider)
+            if (err != null) {
+                waitingOAuth = null
+                feedback = CloudConnectionResult(false, err)
+            }
+        } else {
+            openOAuthSetup(provider)
+        }
+    }
+
+    fun launchGoogleDriveAuto() {
+        feedback = null
+        if (!GoogleDriveNativeAuth.isAvailable(context)) {
+            launchOAuthOrSetup(CloudProvider.GOOGLE_DRIVE)
+            return
+        }
+        waitingOAuth = CloudProvider.GOOGLE_DRIVE
+        scope.launch {
+            when (val res = GoogleDriveNativeAuth.requestAuthorization(context)) {
+                is GoogleDriveNativeAuth.NativeAuthStep.NeedsConsent -> {
+                    googleConsentLauncher.launch(IntentSenderRequest.Builder(res.intentSender).build())
+                }
+                is GoogleDriveNativeAuth.NativeAuthStep.Authorized -> {
+                    when (val outcome = GoogleDriveNativeAuth.completeSignIn(context, res.accessToken)) {
+                        is OAuthOutcome.Success -> {
+                            waitingOAuth = null
+                            onConnected(outcome.account)
+                        }
+                        is OAuthOutcome.Error -> {
+                            waitingOAuth = null
+                            feedback = CloudConnectionResult(false, outcome.message)
+                        }
+                    }
+                }
+                is GoogleDriveNativeAuth.NativeAuthStep.Failed -> {
+                    waitingOAuth = null
+                    val hasFallbackClientId = CloudOAuthManager.clientIdFor(context, CloudProvider.GOOGLE_DRIVE).isNotBlank()
+                    if (hasFallbackClientId) {
+                        launchOAuthOrSetup(CloudProvider.GOOGLE_DRIVE)
+                    } else if (res.isDeveloperError) {
+                        openOAuthSetup(
+                            CloudProvider.GOOGLE_DRIVE,
+                            nativeHint = tr(
+                                "Para ativar o login nativo em 1 toque, registre o pacote + SHA-1 abaixo no Google Cloud Console (OAuth Android) — ou cole um Client ID OAuth.",
+                                "To enable 1-tap native sign-in, register package + SHA-1 below in Google Cloud Console (Android OAuth) — or paste an OAuth Client ID.",
+                                "Para activar el inicio nativo en 1 toque, registra el paquete + SHA-1 en Google Cloud Console (OAuth Android) o pega un Client ID.",
+                            ),
+                        )
+                    } else {
+                        feedback = CloudConnectionResult(false, res.message)
+                    }
+                }
+            }
+        }
+    }
 
     // Campos WebDAV
     var selectedPreset by remember { mutableStateOf(WebDavPreset.NEXTCLOUD) }
@@ -155,12 +282,19 @@ fun AddCloudDialog(
 
     val title = when (step) {
         AddCloudStep.PICKER -> s("Conectar Nuvem", "Connect Cloud", "Conectar Nube")
+        AddCloudStep.OAUTH_SETUP -> when (setupProvider) {
+            CloudProvider.GOOGLE_DRIVE -> "Google Drive"
+            CloudProvider.ONEDRIVE -> "OneDrive"
+            CloudProvider.DROPBOX -> "Dropbox"
+            else -> s("Configurar OAuth", "Configure OAuth", "Configurar OAuth")
+        }
         AddCloudStep.WEBDAV -> "WebDAV"
         AddCloudStep.S3 -> s("S3 Compatível", "S3 Compatible", "S3 Compatible")
     }
 
     val canSaveForm = when (step) {
         AddCloudStep.PICKER -> false
+        AddCloudStep.OAUTH_SETUP -> setupClientIdDraft.isNotBlank()
         AddCloudStep.WEBDAV -> webdavUrl.isNotBlank()
         AddCloudStep.S3 -> s3Bucket.isNotBlank() && s3AccessKey.isNotBlank() && s3SecretKey.isNotBlank()
     }
@@ -170,6 +304,7 @@ fun AddCloudDialog(
         title = title,
         confirmText = when (step) {
             AddCloudStep.PICKER -> s("Fechar", "Close", "Cerrar")
+            AddCloudStep.OAUTH_SETUP -> s("Salvar e Conectar", "Save & Connect", "Guardar y Conectar")
             AddCloudStep.WEBDAV, AddCloudStep.S3 -> s("Salvar", "Save", "Guardar")
         },
         confirmEnabled = if (step == AddCloudStep.PICKER) true else canSaveForm && !testing,
@@ -177,6 +312,16 @@ fun AddCloudDialog(
         onConfirm = {
             when (step) {
                 AddCloudStep.PICKER -> onDismiss()
+                AddCloudStep.OAUTH_SETUP -> {
+                    CloudAccountStore.saveCustomClientId(context, setupProvider, setupClientIdDraft)
+                    step = AddCloudStep.PICKER
+                    waitingOAuth = setupProvider
+                    val err = CloudOAuthManager.startOAuth(context, setupProvider)
+                    if (err != null) {
+                        waitingOAuth = null
+                        feedback = CloudConnectionResult(false, err)
+                    }
+                }
                 AddCloudStep.WEBDAV -> {
                     val acc = buildWebDavAccount().let { base ->
                         val quota = feedback?.quota
@@ -241,19 +386,15 @@ fun AddCloudDialog(
                     ) {
                         ProviderCard(
                             title = "Google Drive",
-                            subtitle = "OAuth 2.0",
+                            subtitle = if (GoogleDriveNativeAuth.isAvailable(context)) {
+                                s("Conta Google (1 toque)", "Google Account (1-tap)", "Cuenta Google (1 toque)")
+                            } else {
+                                "OAuth 2.0"
+                            },
                             icon = Icons.Rounded.CloudQueue,
                             tint = Color(0xFF4ADE80),
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                feedback = null
-                                waitingOAuth = CloudProvider.GOOGLE_DRIVE
-                                val err = CloudOAuthManager.startOAuth(context, CloudProvider.GOOGLE_DRIVE)
-                                if (err != null) {
-                                    waitingOAuth = null
-                                    feedback = CloudConnectionResult(false, err)
-                                }
-                            },
+                            onClick = { launchGoogleDriveAuto() },
                         )
                         ProviderCard(
                             title = "OneDrive",
@@ -261,15 +402,7 @@ fun AddCloudDialog(
                             icon = Icons.Rounded.Cloud,
                             tint = Color(0xFF38BDF8),
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                feedback = null
-                                waitingOAuth = CloudProvider.ONEDRIVE
-                                val err = CloudOAuthManager.startOAuth(context, CloudProvider.ONEDRIVE)
-                                if (err != null) {
-                                    waitingOAuth = null
-                                    feedback = CloudConnectionResult(false, err)
-                                }
-                            },
+                            onClick = { launchOAuthOrSetup(CloudProvider.ONEDRIVE) },
                         )
                         ProviderCard(
                             title = "Dropbox",
@@ -277,15 +410,7 @@ fun AddCloudDialog(
                             icon = Icons.Rounded.FolderShared,
                             tint = Color(0xFF60A5FA),
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                feedback = null
-                                waitingOAuth = CloudProvider.DROPBOX
-                                val err = CloudOAuthManager.startOAuth(context, CloudProvider.DROPBOX)
-                                if (err != null) {
-                                    waitingOAuth = null
-                                    feedback = CloudConnectionResult(false, err)
-                                }
-                            },
+                            onClick = { launchOAuthOrSetup(CloudProvider.DROPBOX) },
                         )
                         ProviderCard(
                             title = "WebDAV",
@@ -324,15 +449,96 @@ fun AddCloudDialog(
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text(
                                 text = s(
-                                    "Conclua o login no navegador e retorne ao LiquidFiles…",
-                                    "Complete sign-in in browser and return to LiquidFiles…",
-                                    "Completa el inicio de sesión en el navegador y vuelve…",
+                                    "Conclua a autorização e retorne ao LiquidFiles…",
+                                    "Complete sign-in and return to LiquidFiles…",
+                                    "Completa el inicio de sesión y vuelve…",
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextPrimary,
                             )
                         }
                     }
+                }
+
+                AddCloudStep.OAUTH_SETUP -> {
+                    Text(
+                        text = setupNativeHint ?: s(
+                            "Cole seu Client ID / App Key abaixo (salvo criptografado no aparelho, sem recompilar).",
+                            "Paste your Client ID / App Key below (stored encrypted on device, no recompile needed).",
+                            "Pega tu Client ID / App Key abajo (guardado cifrado en el dispositivo).",
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+
+                    if (setupProvider == CloudProvider.GOOGLE_DRIVE && appSha1.isNotBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(RoundedCornerShape(14.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Package: ${context.packageName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = "SHA-1: $appSha1",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GlassChip(
+                                    text = s("Copiar SHA-1", "Copy SHA-1", "Copiar SHA-1"),
+                                    icon = Icons.Rounded.ContentCopy,
+                                    onClick = { copyToClipboard("SHA-1", appSha1) },
+                                )
+                                GlassChip(
+                                    text = s("Tentar 1 toque de novo", "Retry 1-tap", "Reintentar"),
+                                    onClick = {
+                                        step = AddCloudStep.PICKER
+                                        launchGoogleDriveAuto()
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GlassChip(
+                            text = s("Copiar Callback URI", "Copy Callback URI", "Copiar Callback URI"),
+                            icon = Icons.Rounded.ContentCopy,
+                            onClick = { copyToClipboard("Redirect URI", CloudOAuthManager.REDIRECT_URI) },
+                        )
+                        GlassChip(
+                            text = s("Abrir Console", "Open Console", "Abrir Consola"),
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            onClick = {
+                                val url = CloudOAuthManager.consoleUrlFor(setupProvider)
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
+                        )
+                    }
+
+                    GlassTextField(
+                        value = setupClientIdDraft,
+                        onValueChange = { setupClientIdDraft = it; feedback = null },
+                        placeholder = if (setupProvider == CloudProvider.DROPBOX) {
+                            "App Key (Dropbox)"
+                        } else {
+                            "Client ID (OAuth PKCE)"
+                        },
+                    )
                 }
 
                 AddCloudStep.WEBDAV -> {

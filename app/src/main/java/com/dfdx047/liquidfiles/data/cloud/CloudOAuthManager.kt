@@ -53,11 +53,14 @@ object CloudOAuthManager {
     @Volatile
     private var pendingSession: PendingPkceSession? = null
 
-    fun clientIdFor(provider: CloudProvider): String = when (provider) {
-        CloudProvider.GOOGLE_DRIVE -> BuildConfig.CLOUD_GOOGLE_CLIENT_ID
-        CloudProvider.ONEDRIVE -> BuildConfig.CLOUD_ONEDRIVE_CLIENT_ID
-        CloudProvider.DROPBOX -> BuildConfig.CLOUD_DROPBOX_CLIENT_ID
-        else -> ""
+    fun clientIdFor(context: Context, provider: CloudProvider): String {
+        val buildId = when (provider) {
+            CloudProvider.GOOGLE_DRIVE -> BuildConfig.CLOUD_GOOGLE_CLIENT_ID
+            CloudProvider.ONEDRIVE -> BuildConfig.CLOUD_ONEDRIVE_CLIENT_ID
+            CloudProvider.DROPBOX -> BuildConfig.CLOUD_DROPBOX_CLIENT_ID
+            else -> ""
+        }.trim()
+        return buildId.ifBlank { CloudAccountStore.getCustomClientId(context, provider) }
     }
 
     fun propKeyFor(provider: CloudProvider): String = when (provider) {
@@ -67,19 +70,26 @@ object CloudOAuthManager {
         else -> ""
     }
 
+    fun consoleUrlFor(provider: CloudProvider): String = when (provider) {
+        CloudProvider.GOOGLE_DRIVE -> "https://console.cloud.google.com/apis/credentials"
+        CloudProvider.ONEDRIVE -> "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+        CloudProvider.DROPBOX -> "https://www.dropbox.com/developers/apps"
+        else -> ""
+    }
+
     /**
      * Inicia o fluxo OAuth 2.0 PKCE em Chrome Custom Tabs.
      * Retorna null quando a tela de autorização foi aberta com sucesso,
      * ou uma mensagem amigável caso o Client ID não esteja configurado ou o navegador falhe.
      */
     fun startOAuth(context: Context, provider: CloudProvider): String? {
-        val clientId = clientIdFor(provider)
+        val clientId = clientIdFor(context, provider)
         if (clientId.isBlank()) {
             val key = propKeyFor(provider)
             return tr(
-                "Configure $key em local.properties antes de conectar.",
-                "Configure $key in local.properties before connecting.",
-                "Configura $key en local.properties antes de conectar.",
+                "Configure o Client ID ($key) antes de conectar.",
+                "Configure the Client ID ($key) before connecting.",
+                "Configura el Client ID ($key) antes de conectar.",
             )
         }
 
@@ -194,7 +204,7 @@ object CloudOAuthManager {
         code: String,
     ): OAuthOutcome {
         val provider = session.provider
-        val clientId = clientIdFor(provider)
+        val clientId = clientIdFor(context, provider)
         val tokenEndpoint = tokenUrlFor(provider)
         val bodyBuilder = FormBody.Builder()
             .add("client_id", clientId)
@@ -264,7 +274,24 @@ object CloudOAuthManager {
         val now = System.currentTimeMillis()
         if (!force && latest.tokenExpiresAt > now + 60_000L) return@withLock latest
 
-        val clientId = clientIdFor(latest.provider)
+        // Google Drive conectado via Google Play Services nativo
+        if (latest.provider == CloudProvider.GOOGLE_DRIVE &&
+            latest.refreshToken == GoogleDriveNativeAuth.GMS_AUTH_MARKER
+        ) {
+            val newToken = GoogleDriveNativeAuth.silentRefreshToken(context)
+            if (!newToken.isNullOrBlank()) {
+                return@withLock CloudAccountStore.updateTokens(
+                    context = context,
+                    id = latest.id,
+                    accessToken = newToken,
+                    refreshToken = GoogleDriveNativeAuth.GMS_AUTH_MARKER,
+                    expiresAt = System.currentTimeMillis() + 50 * 60_000L,
+                ) ?: latest
+            }
+            return@withLock latest
+        }
+
+        val clientId = clientIdFor(context, latest.provider)
         if (clientId.isBlank()) return@withLock latest
 
         val form = FormBody.Builder()
