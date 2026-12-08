@@ -84,6 +84,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import com.dfdx047.liquidfiles.BuildConfig
@@ -173,6 +174,13 @@ fun SettingsScreen(
     }
 }
 
+private enum class SettingsCategory {
+    APPEARANCE,
+    VIEW_GESTURES,
+    TABS_STORAGE,
+    SYSTEM,
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsBody(
@@ -183,9 +191,19 @@ private fun SettingsBody(
     val settings by SettingsRepository.settings.collectAsState()
 
     val palette = LocalLiquidPalette.current
+    val lang = LocalAppLang.current
     val scrollState = rememberScrollState()
     val tracker = rememberAutoHideTracker()
     val compact = isCompactHeight()
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.APPEARANCE) }
+    LaunchedEffect(selectedCategory) {
+        scrollState.scrollTo(0)
+    }
+    val updateContext = LocalContext.current
+    val updateScope = rememberCoroutineScope()
+    var checkingUpdates by remember { mutableStateOf(false) }
+    var updateFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var pendingUpdateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     val downloadsPath = remember {
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
     }
@@ -251,6 +269,32 @@ private fun SettingsBody(
             }
         }
 
+        // ------------------------------------------------------------ categorias
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(
+                    horizontal = if (compact) 12.dp else 16.dp,
+                    vertical = 6.dp,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(
+                SettingsCategory.APPEARANCE to s("Aparência & Tema", "Appearance & Theme", "Apariencia y Tema"),
+                SettingsCategory.VIEW_GESTURES to s("Visualização & Gestos", "View & Gestures", "Vista y Gestos"),
+                SettingsCategory.TABS_STORAGE to s("Abas & Armazenamento", "Tabs & Storage", "Pestañas y Almacén"),
+                SettingsCategory.SYSTEM to s("Sistema & Idioma", "System & Language", "Sistema e Idioma"),
+            ).forEach { (category, label) ->
+                GlassChip(
+                    text = label,
+                    selected = selectedCategory == category,
+                    onClick = { selectedCategory = category },
+                )
+            }
+        }
+
         // ------------------------------------------------------------ conteúdo
         Box(Modifier.fillMaxSize()) {
             Column(
@@ -270,8 +314,10 @@ private fun SettingsBody(
                     .padding(bottom = 60.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // ------------------------------------------------ Aparência
-                SectionLabel(s("APARÊNCIA — TEMA", "APPEARANCE — THEME", "APARIENCIA — TEMA"))
+                when (selectedCategory) {
+                    SettingsCategory.APPEARANCE -> {
+                        // ------------------------------------------------ Aparência
+                        SectionLabel(s("APARÊNCIA — TEMA", "APPEARANCE — THEME", "APARIENCIA — TEMA"))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AppThemeMode.entries.forEach { mode ->
@@ -513,221 +559,6 @@ private fun SettingsBody(
                     }
                 }
 
-                // ------------------------------------------------ Visualização e interação
-                SectionLabel(s("VISUALIZAÇÃO E INTERAÇÃO", "VIEW & INTERACTION", "VISTA E INTERACCIÓN"))
-
-                LiquidGlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Language,
-                                contentDescription = null,
-                                tint = palette.accent,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = s("Idioma do aplicativo", "App language", "Idioma de la app"),
-                                color = TextPrimary,
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(
-                                null to s("Automático", "Auto", "Automático"),
-                                "pt" to "Português",
-                                "en" to "English",
-                                "es" to "Español",
-                            ).forEach { (code, label) ->
-                                GlassChip(
-                                    text = label,
-                                    selected = settings.appLanguage == code,
-                                    onClick = { SettingsRepository.setAppLanguage(code) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                SwitchRow(
-                    title = s(
-                        "Deslizar para selecionar",
-                        "Drag to select",
-                        "Deslizar para seleccionar",
-                    ),
-                    subtitle = s(
-                        "Pressionar e segurar um item permite deslizar o dedo pela lista ou grade para selecionar vários itens.",
-                        "Long-pressing an item lets you drag across the list or grid to select multiple items.",
-                        "Mantener pulsado un elemento permite deslizar el dedo por la lista o cuadrícula para seleccionar varios.",
-                    ),
-                    checked = settings.dragToSelectEnabled,
-                    onCheckedChange = { SettingsRepository.setDragToSelectEnabled(it) },
-                )
-
-                SwitchRow(
-                    title = s(
-                        "Modo compacto",
-                        "Compact mode",
-                        "Modo compacto",
-                    ),
-                    subtitle = s(
-                        "Reduz altura das linhas, paddings e ícones para caberem mais arquivos na tela.",
-                        "Reduces row height, padding, and icon sizes to fit more files on screen.",
-                        "Reduce la altura de las filas, márgenes e iconos para ver más archivos.",
-                    ),
-                    checked = settings.topBarCompact,
-                    onCheckedChange = { SettingsRepository.setTopBarCompact(it) },
-                )
-
-                val langForDetails = LocalAppLang.current
-                LiquidGlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Column {
-                        Text(
-                            text = s("Nível de detalhes", "Detail level", "Nivel de detalles"),
-                            color = TextPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        DetailLevel.entries.forEach { level ->
-                            StartupOptionRow(
-                                icon = when (level) {
-                                    DetailLevel.MINIMAL -> Icons.Rounded.ViewHeadline
-                                    DetailLevel.STANDARD -> Icons.Rounded.ViewStream
-                                    DetailLevel.FULL -> Icons.Rounded.ViewAgenda
-                                },
-                                title = level.localizedLabel(langForDetails),
-                                subtitle = level.localizedDescription(langForDetails),
-                                selected = settings.detailLevel == level,
-                                onClick = { SettingsRepository.setDetailLevel(level) },
-                            )
-                        }
-                    }
-                }
-
-                SwitchRow(
-                    title = s(
-                        "Mostrar resumo de armazenamento no topo",
-                        "Show storage summary at top",
-                        "Mostrar resumen de almacenamiento arriba",
-                    ),
-                    subtitle = s(
-                        "Exibe o card com espaço usado/livre acima da lista (também acessível em Armazenamentos & Modos).",
-                        "Shows the used/free space card above the list (also available in Storage & Modes).",
-                        "Muestra la tarjeta con espacio usado/libre sobre la lista (también en Almacenamiento y Modos).",
-                    ),
-                    checked = settings.showStorageCardTop,
-                    onCheckedChange = { SettingsRepository.setShowStorageCardTop(it) },
-                )
-
-                SwitchRow(
-                    title = s(
-                        "Mostrar atalhos de categoria no topo",
-                        "Show category shortcuts at top",
-                        "Mostrar accesos de categoría arriba",
-                    ),
-                    subtitle = s(
-                        "Exibe chips rápidos de Interno, Downloads, Documentos, Imagens e Músicas.",
-                        "Shows quick chips for Internal, Downloads, Documents, Pictures, and Music.",
-                        "Muestra chips rápidos de Interno, Descargas, Documentos, Imágenes y Música.",
-                    ),
-                    checked = settings.showCategoryShortcutsTop,
-                    onCheckedChange = { SettingsRepository.setShowCategoryShortcutsTop(it) },
-                )
-
-                // ------------------------------------------------ Menu flutuante
-                SectionLabel(
-                    s(
-                        "MENU FLUTUANTE (FAB / BARRA DE AÇÕES)",
-                        "FLOATING MENU (FAB / ACTION BAR)",
-                        "MENÚ FLOTANTE (FAB / BARRA DE ACCIONES)",
-                    ),
-                )
-
-                val lang = LocalAppLang.current
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
-                    Column {
-                        Text(
-                            text = s("Aparência", "Appearance", "Apariencia"),
-                            color = TextPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        FabStyle.entries.forEach { style ->
-                            StartupOptionRow(
-                                icon = when (style) {
-                                    FabStyle.CAPSULA -> Icons.Rounded.Bolt
-                                    FabStyle.BARRA_BASE -> Icons.Rounded.BorderBottom
-                                    FabStyle.FAB_CIRCULAR -> Icons.Rounded.Circle
-                                },
-                                title = style.localizedLabel(lang),
-                                subtitle = style.localizedDescription(lang),
-                                selected = settings.fabStyle == style,
-                                onClick = { SettingsRepository.setFabStyle(style) },
-                            )
-                        }
-                    }
-                }
-
-                SwitchRow(
-                    title = s("Esconder ao rolar", "Hide on scroll", "Ocultar al desplazar"),
-                    subtitle = s(
-                        "O menu flutuante some ao rolar para baixo e volta ao rolar para cima.",
-                        "The floating menu hides when scrolling down and returns when scrolling up.",
-                        "El menú flotante se oculta al desplazar hacia abajo y vuelve al subir.",
-                    ),
-                    checked = settings.fabHideOnScroll,
-                    onCheckedChange = { SettingsRepository.setFabHideOnScroll(it) },
-                )
-
-                // ------------------------------------------------ Abas / painel duplo
-                SectionLabel(
-                    s(
-                        "ABAS E PAINEL DUAS ABAS",
-                        "TABS & DUAL PANEL",
-                        "PESTAÑAS Y PANEL DOBLE",
-                    ),
-                )
-
-                SwitchRow(
-                    title = s("Modo multi-abas (2 abas)", "Multi-tab mode (2 tabs)", "Modo multipestaña (2 pestañas)"),
-                    subtitle = s(
-                        "Mantém a faixa de abas visível e inicia com 2 abas (Interno + Downloads) para deslizar entre pastas.",
-                        "Keeps the tab strip visible and opens with 2 tabs (Internal + Downloads) to swipe between folders.",
-                        "Mantiene la barra de pestañas visible e inicia con 2 pestañas (Interno + Descargas) para deslizar entre carpetas.",
-                    ),
-                    checked = settings.multiTabEnabled,
-                    onCheckedChange = { SettingsRepository.setMultiTabEnabled(it) },
-                    enabled = true,
-                )
-
-                SwitchRow(
-                    title = s(
-                        "Painel duplo (duas pastas)",
-                        "Dual panel (two folders)",
-                        "Panel doble (dos carpetas)",
-                    ),
-                    subtitle = s(
-                        "Exibe duas abas simultâneas — lado a lado no horizontal/tablet, topo e base no retrato. Toque em um painel para ativá-lo e copiar/mover entre eles.",
-                        "Displays two tabs at once — side by side on landscape/tablet, top and bottom in portrait. Tap a panel to activate it and copy/move between them.",
-                        "Muestra dos pestañas simultáneas — lado a lado en horizontal/tablet, arriba y abajo en vertical. Toca un panel para activarlo y copiar/mover entre ellos.",
-                    ),
-                    checked = settings.dualPanelEnabled,
-                    onCheckedChange = { SettingsRepository.setDualPanelEnabled(it) },
-                )
-
                 // ------------------------------------------------ Opacidade da barra
                 SectionLabel(
                     s(
@@ -737,8 +568,11 @@ private fun SettingsBody(
                     ),
                 )
 
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
-                    Column {
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
                         var opacityDraft by remember(settings.bottomBarOpacity) {
                             mutableFloatStateOf(settings.bottomBarOpacity)
                         }
@@ -796,12 +630,193 @@ private fun SettingsBody(
                         }
                     }
                 }
+            }
+
+            SettingsCategory.VIEW_GESTURES -> {
+                // ------------------------------------------------ Visualização e interação
+                SectionLabel(s("VISUALIZAÇÃO E INTERAÇÃO", "VIEW & INTERACTION", "VISTA E INTERACCIÓN"))
+
+                SwitchRow(
+                    title = s(
+                        "Deslizar para selecionar",
+                        "Drag to select",
+                        "Deslizar para seleccionar",
+                    ),
+                    subtitle = s(
+                        "Pressionar e segurar um item permite deslizar o dedo pela lista ou grade para selecionar vários itens.",
+                        "Long-pressing an item lets you drag across the list or grid to select multiple items.",
+                        "Mantener pulsado un elemento permite deslizar el dedo por la lista o cuadrícula para seleccionar varios.",
+                    ),
+                    checked = settings.dragToSelectEnabled,
+                    onCheckedChange = { SettingsRepository.setDragToSelectEnabled(it) },
+                )
+
+                SwitchRow(
+                    title = s(
+                        "Modo compacto",
+                        "Compact mode",
+                        "Modo compacto",
+                    ),
+                    subtitle = s(
+                        "Reduz altura das linhas, paddings e ícones para caberem mais arquivos na tela.",
+                        "Reduces row height, padding, and icon sizes to fit more files on screen.",
+                        "Reduce la altura de las filas, márgenes e iconos para ver más archivos.",
+                    ),
+                    checked = settings.topBarCompact,
+                    onCheckedChange = { SettingsRepository.setTopBarCompact(it) },
+                )
+
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = s("Nível de detalhes", "Detail level", "Nivel de detalles"),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        DetailLevel.entries.forEach { level ->
+                            StartupOptionRow(
+                                icon = when (level) {
+                                    DetailLevel.MINIMAL -> Icons.Rounded.ViewHeadline
+                                    DetailLevel.STANDARD -> Icons.Rounded.ViewStream
+                                    DetailLevel.FULL -> Icons.Rounded.ViewAgenda
+                                },
+                                title = level.localizedLabel(lang),
+                                subtitle = level.localizedDescription(lang),
+                                selected = settings.detailLevel == level,
+                                onClick = { SettingsRepository.setDetailLevel(level) },
+                            )
+                        }
+                    }
+                }
+
+                SwitchRow(
+                    title = s(
+                        "Mostrar resumo de armazenamento no topo",
+                        "Show storage summary at top",
+                        "Mostrar resumen de almacenamiento arriba",
+                    ),
+                    subtitle = s(
+                        "Exibe o card com espaço usado/livre acima da lista (também acessível em Armazenamentos & Modos).",
+                        "Shows the used/free space card above the list (also available in Storage & Modes).",
+                        "Muestra la tarjeta con espacio usado/libre sobre la lista (también en Almacenamiento y Modos).",
+                    ),
+                    checked = settings.showStorageCardTop,
+                    onCheckedChange = { SettingsRepository.setShowStorageCardTop(it) },
+                )
+
+                SwitchRow(
+                    title = s(
+                        "Mostrar atalhos de categoria no topo",
+                        "Show category shortcuts at top",
+                        "Mostrar accesos de categoría arriba",
+                    ),
+                    subtitle = s(
+                        "Exibe chips rápidos de Interno, Downloads, Documentos, Imagens e Músicas.",
+                        "Shows quick chips for Internal, Downloads, Documents, Pictures, and Music.",
+                        "Muestra chips rápidos de Interno, Descargas, Documentos, Imágenes y Música.",
+                    ),
+                    checked = settings.showCategoryShortcutsTop,
+                    onCheckedChange = { SettingsRepository.setShowCategoryShortcutsTop(it) },
+                )
+
+                // ------------------------------------------------ Menu flutuante
+                SectionLabel(
+                    s(
+                        "MENU FLUTUANTE (FAB / BARRA DE AÇÕES)",
+                        "FLOATING MENU (FAB / ACTION BAR)",
+                        "MENÚ FLOTANTE (FAB / BARRA DE ACCIONES)",
+                    ),
+                )
+
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = s("Aparência", "Appearance", "Apariencia"),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FabStyle.entries.forEach { style ->
+                            StartupOptionRow(
+                                icon = when (style) {
+                                    FabStyle.CAPSULA -> Icons.Rounded.Bolt
+                                    FabStyle.BARRA_BASE -> Icons.Rounded.BorderBottom
+                                    FabStyle.FAB_CIRCULAR -> Icons.Rounded.Circle
+                                },
+                                title = style.localizedLabel(lang),
+                                subtitle = style.localizedDescription(lang),
+                                selected = settings.fabStyle == style,
+                                onClick = { SettingsRepository.setFabStyle(style) },
+                            )
+                        }
+                    }
+                }
+
+                SwitchRow(
+                    title = s("Esconder ao rolar", "Hide on scroll", "Ocultar al desplazar"),
+                    subtitle = s(
+                        "O menu flutuante some ao rolar para baixo e volta ao rolar para cima.",
+                        "The floating menu hides when scrolling down and returns when scrolling up.",
+                        "El menú flotante se oculta al desplazar hacia abajo y vuelve al subir.",
+                    ),
+                    checked = settings.fabHideOnScroll,
+                    onCheckedChange = { SettingsRepository.setFabHideOnScroll(it) },
+                )
+
+                // ------------------------------------------------ Abas / painel duplo
+            }
+
+            SettingsCategory.TABS_STORAGE -> {
+                SectionLabel(
+                    s(
+                        "ABAS E PAINEL DUAS ABAS",
+                        "TABS & DUAL PANEL",
+                        "PESTAÑAS Y PANEL DOBLE",
+                    ),
+                )
+
+                SwitchRow(
+                    title = s("Modo multi-abas (2 abas)", "Multi-tab mode (2 tabs)", "Modo multipestaña (2 pestañas)"),
+                    subtitle = s(
+                        "Mantém a faixa de abas visível e inicia com 2 abas (Interno + Downloads) para deslizar entre pastas.",
+                        "Keeps the tab strip visible and opens with 2 tabs (Internal + Downloads) to swipe between folders.",
+                        "Mantiene la barra de pestañas visible e inicia con 2 pestañas (Interno + Descargas) para deslizar entre carpetas.",
+                    ),
+                    checked = settings.multiTabEnabled,
+                    onCheckedChange = { SettingsRepository.setMultiTabEnabled(it) },
+                    enabled = true,
+                )
+
+                SwitchRow(
+                    title = s(
+                        "Painel duplo (duas pastas)",
+                        "Dual panel (two folders)",
+                        "Panel doble (dos carpetas)",
+                    ),
+                    subtitle = s(
+                        "Exibe duas abas simultâneas — lado a lado no horizontal/tablet, topo e base no retrato. Toque em um painel para ativá-lo e copiar/mover entre eles.",
+                        "Displays two tabs at once — side by side on landscape/tablet, top and bottom in portrait. Tap a panel to activate it and copy/move between them.",
+                        "Muestra dos pestañas simultáneas — lado a lado en horizontal/tablet, arriba y abajo en vertical. Toca un panel para activarlo y copiar/mover entre ellos.",
+                    ),
+                    checked = settings.dualPanelEnabled,
+                    onCheckedChange = { SettingsRepository.setDualPanelEnabled(it) },
+                )
 
                 // ------------------------------------------------ Arquivos
                 SectionLabel(s("ARQUIVOS", "FILES", "ARCHIVOS"))
 
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
-                    Column {
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
                         Text(
                             text = s(
                                 "Pasta inicial ao abrir o app",
@@ -860,8 +875,11 @@ private fun SettingsBody(
                     ),
                 )
 
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
-                    Column {
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
                         // ---- Margem de espaço livre (keepFreeMb)
                         var keepFreeDraft by remember(settings.keepFreeMb) {
                             mutableIntStateOf(settings.keepFreeMb)
@@ -982,14 +1000,57 @@ private fun SettingsBody(
                     }
                 }
 
+            }
+
+            SettingsCategory.SYSTEM -> {
+                // ------------------------------------------------ Idioma
+                SectionLabel(s("IDIOMA", "LANGUAGE", "IDIOMA"))
+
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = s("Idioma do aplicativo", "App language", "Idioma de la app"),
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                null to s("Automático", "Auto", "Automático"),
+                                "pt" to "Português",
+                                "en" to "English",
+                                "es" to "Español",
+                            ).forEach { (code, label) ->
+                                GlassChip(
+                                    text = label,
+                                    selected = settings.appLanguage == code,
+                                    onClick = { SettingsRepository.setAppLanguage(code) },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // ------------------------------------------------ Atualizações
                 SectionLabel(s("ATUALIZAÇÕES", "UPDATES", "ACTUALIZACIONES"))
-
-                val updateContext = LocalContext.current
-                val updateScope = rememberCoroutineScope()
-                var checkingUpdates by remember { mutableStateOf(false) }
-                var updateFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-                var pendingUpdateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
 
                 SwitchRow(
                     title = s(
@@ -1197,6 +1258,8 @@ private fun SettingsBody(
                         )
                     }
                 }
+            }
+        }
             }
         }
     }

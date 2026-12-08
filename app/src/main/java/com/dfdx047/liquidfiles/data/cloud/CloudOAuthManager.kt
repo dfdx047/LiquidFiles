@@ -9,6 +9,7 @@ import com.dfdx047.liquidfiles.BuildConfig
 import com.dfdx047.liquidfiles.ui.i18n.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,6 +20,11 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.FormBody
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
@@ -32,6 +38,7 @@ private data class PendingPkceSession(
     val provider: CloudProvider,
     val codeVerifier: String,
     val state: String,
+    val redirectUri: String,
 )
 
 /**
@@ -44,6 +51,7 @@ object CloudOAuthManager {
     /** Google OAuth Android exige formato reverse-DNS com barra simples (`:/`). */
     const val GOOGLE_REDIRECT_URI = "com.dfdx047.liquidfiles:/oauth2callback"
     private const val PREFS_PENDING = "liquidfiles_cloud_oauth_pending"
+    private const val PREFS_CONFIG = "liquidfiles_cloud_oauth_config"
 
     fun redirectUriFor(provider: CloudProvider): String =
         if (provider == CloudProvider.GOOGLE_DRIVE) GOOGLE_REDIRECT_URI else REDIRECT_URI
@@ -58,6 +66,12 @@ object CloudOAuthManager {
     @Volatile
     private var pendingSession: PendingPkceSession? = null
 
+    @Volatile
+    private var activeLoopbackSocket: ServerSocket? = null
+
+    @Volatile
+    private var loopbackJob: Job? = null
+
     fun clientIdFor(context: Context, provider: CloudProvider): String {
         val buildId = when (provider) {
             CloudProvider.GOOGLE_DRIVE -> BuildConfig.CLOUD_GOOGLE_CLIENT_ID
@@ -66,6 +80,19 @@ object CloudOAuthManager {
             else -> ""
         }.trim()
         return buildId.ifBlank { CloudAccountStore.getCustomClientId(context, provider) }
+    }
+
+    fun isGoogleLoopbackEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_CONFIG, Context.MODE_PRIVATE)
+            .getBoolean("google_loopback", false)
+
+    fun setGoogleLoopbackEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_CONFIG, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("google_loopback", enabled)
+            .apply()
     }
 
     fun propKeyFor(provider: CloudProvider): String = when (provider) {
@@ -84,10 +111,16 @@ object CloudOAuthManager {
 
     /**
      * Inicia o fluxo OAuth 2.0 PKCE em Chrome Custom Tabs.
+     * Quando [useLoopback] é true (ideal para Client ID "Aplicativo para computador / Desktop"
+     * do Google Cloud), abre um servidor local temporário em `http://127.0.0.1:<porta>/oauth2callback`.
      * Retorna null quando a tela de autorização foi aberta com sucesso,
      * ou uma mensagem amigável caso o Client ID não esteja configurado ou o navegador falhe.
      */
-    fun startOAuth(context: Context, provider: CloudProvider): String? {
+    fun startOAuth(
+        context: Context,
+        provider: CloudProvider,
+        useLoopback: Boolean = false,
+    ): String? {
         val clientId = clientIdFor(context, provider)
         if (clientId.isBlank()) {
             val key = propKeyFor(provider)
@@ -98,12 +131,42 @@ object CloudOAuthManager {
             )
         }
 
+        stopLoopback()
         val verifier = randomUrlSafe(48)
         val challenge = sha256UrlSafe(verifier)
         val state = randomUrlSafe(24)
-        savePending(context, PendingPkceSession(provider, verifier, state))
 
-        val redirectUri = redirectUriFor(provider)
+        val loopbackSocket: ServerSocket? = if (useLoopback && provider == CloudProvider.GOOGLE_DRIVE) {
+            runCatching {
+                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply {
+                    soTimeout = 180_000
+                }
+            }.getOrElse { err ->
+                return tr(
+                    "Não foi possível iniciar o listener local OAuth: ${err.message}",
+                    "Could not start local OAuth listener: ${err.message}",
+                    "No se pudo iniciar el listener local OAuth: ${err.message}",
+                )
+            }
+        } else {
+            null
+        }
+
+        val redirectUri = if (loopbackSocket != null) {
+            "http://127.0.0.1:${loopbackSocket.localPort}/oauth2callback"
+        } else {
+            redirectUriFor(provider)
+        }
+        savePending(context, PendingPkceSession(provider, verifier, state, redirectUri))
+
+        if (loopbackSocket != null) {
+            activeLoopbackSocket = loopbackSocket
+            val appCtx = context.applicationContext
+            loopbackJob = scope.launch {
+                listenForLoopbackCallback(appCtx, loopbackSocket)
+            }
+        }
+
         val authUri = when (provider) {
             CloudProvider.GOOGLE_DRIVE -> Uri.parse("https://accounts.google.com/o/oauth2/v2/auth")
                 .buildUpon()
@@ -143,7 +206,10 @@ object CloudOAuthManager {
                 .appendQueryParameter("state", state)
                 .build()
 
-            else -> return tr("Provedor sem suporte a OAuth.", "Provider does not support OAuth.", "El proveedor no admite OAuth.")
+            else -> {
+                stopLoopback()
+                return tr("Provedor sem suporte a OAuth.", "Provider does not support OAuth.", "El proveedor no admite OAuth.")
+            }
         }
 
         return runCatching {
@@ -159,6 +225,8 @@ object CloudOAuthManager {
                 context.startActivity(fallback)
                 null
             }.getOrElse { err ->
+                stopLoopback()
+                clearPending(context.applicationContext)
                 err.message ?: tr("Nenhum navegador disponível para OAuth.", "No browser available for OAuth.", "No hay navegador disponible para OAuth.")
             }
         }
@@ -170,8 +238,78 @@ object CloudOAuthManager {
         val isCallback = uri.scheme == "com.dfdx047.liquidfiles" &&
             (uri.host == "oauth2callback" || uri.path == "/oauth2callback")
         if (!isCallback) return
+        processCallbackUri(context.applicationContext, uri)
+    }
 
-        val appCtx = context.applicationContext
+    private fun listenForLoopbackCallback(appCtx: Context, serverSocket: ServerSocket) {
+        try {
+            serverSocket.accept().use { client ->
+                val reader = BufferedReader(InputStreamReader(client.getInputStream()))
+                val requestLine = reader.readLine().orEmpty()
+                val target = requestLine.split(' ').getOrNull(1) ?: "/oauth2callback"
+                val html = """
+                    <!DOCTYPE html>
+                    <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <title>LiquidFiles</title>
+                    <style>body{font-family:sans-serif;background:#0D1117;color:#F0F6FC;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;text-align:center;padding:24px;}
+                    .card{background:#161B22;border:1px solid #30363D;border-radius:18px;padding:24px;max-width:340px;}
+                    h2{margin:0 0 8px;font-size:18px;}p{margin:0;color:#8B949E;font-size:14px;}</style></head>
+                    <body><div class="card"><h2>LiquidFiles</h2><p>Autenticação recebida. Você já pode voltar para o aplicativo.</p></div></body></html>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+                val headers = (
+                    "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: text/html; charset=utf-8\r\n" +
+                        "Content-Length: ${html.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                client.getOutputStream().use { out ->
+                    out.write(headers)
+                    out.write(html)
+                    out.flush()
+                }
+                val callbackUri = Uri.parse("http://127.0.0.1$target")
+                processCallbackUri(appCtx, callbackUri)
+                runCatching {
+                    appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)?.apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                        )
+                    }?.let { appCtx.startActivity(it) }
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            clearPending(appCtx)
+            scope.launch {
+                _oauthEvents.emit(
+                    OAuthOutcome.Error(
+                        tr(
+                            "Tempo limite aguardando retorno do login Google (127.0.0.1).",
+                            "Timed out waiting for Google sign-in loopback callback.",
+                            "Tiempo de espera agotado esperando la respuesta de Google.",
+                        ),
+                    ),
+                )
+            }
+        } catch (_: Throwable) {
+            // Socket fechado manualmente ao iniciar nova tentativa ou cancelar
+        } finally {
+            if (activeLoopbackSocket === serverSocket) {
+                activeLoopbackSocket = null
+            }
+            runCatching { serverSocket.close() }
+        }
+    }
+
+    private fun stopLoopback() {
+        loopbackJob?.cancel()
+        loopbackJob = null
+        runCatching { activeLoopbackSocket?.close() }
+        activeLoopbackSocket = null
+    }
+
+    private fun processCallbackUri(appCtx: Context, uri: Uri) {
         val error = uri.getQueryParameter("error")
         if (!error.isNullOrBlank()) {
             val desc = uri.getQueryParameter("error_description") ?: error
@@ -218,7 +356,7 @@ object CloudOAuthManager {
             .add("client_id", clientId)
             .add("grant_type", "authorization_code")
             .add("code", code)
-            .add("redirect_uri", redirectUriFor(provider))
+            .add("redirect_uri", session.redirectUri)
             .add("code_verifier", session.codeVerifier)
         if (provider == CloudProvider.ONEDRIVE) {
             bodyBuilder.add("scope", "Files.ReadWrite.All User.Read offline_access")
@@ -374,6 +512,7 @@ object CloudOAuthManager {
             .putString("provider", session.provider.name)
             .putString("verifier", session.codeVerifier)
             .putString("state", session.state)
+            .putString("redirect_uri", session.redirectUri)
             .apply()
     }
 
@@ -384,7 +523,8 @@ object CloudOAuthManager {
         val verifier = prefs.getString("verifier", null) ?: return null
         val state = prefs.getString("state", null) ?: return null
         val provider = runCatching { CloudProvider.valueOf(pName) }.getOrNull() ?: return null
-        return PendingPkceSession(provider, verifier, state)
+        val redirectUri = prefs.getString("redirect_uri", null) ?: redirectUriFor(provider)
+        return PendingPkceSession(provider, verifier, state, redirectUri)
     }
 
     private fun clearPending(context: Context) {

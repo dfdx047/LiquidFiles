@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,18 +40,22 @@ import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -221,7 +226,7 @@ fun CreateFileDialog(
 
 /** Ações do menu de contexto de um arquivo/pasta. */
 enum class FileAction {
-    OPEN, OPEN_AS_TEXT, COMPRESS,
+    OPEN, COPY, MOVE, OPEN_AS_TEXT, COMPRESS,
     /** Etapa 4: extrai um arquivo compactado (visível só para formatos reconhecidos). */
     EXTRACT,
     RENAME, DETAILS, DELETE, INSTALL,
@@ -261,8 +266,18 @@ fun FileActionsSheet(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLiquidPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isApkOrObb = !entry.isDirectory &&
+        (entry.name.endsWith(".apk", ignoreCase = true) ||
+            entry.name.endsWith(".obb", ignoreCase = true))
+    val isArchive = !entry.isDirectory &&
+        (ArchiveFormat.fromFileName(entry.name) != null || isPackage)
+    val isApk = !entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = palette.surface.copy(alpha = 0.97f),
         scrimColor = Color.Black.copy(alpha = 0.6f),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -280,207 +295,315 @@ fun FileActionsSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 26.dp)
+                .padding(bottom = 22.dp)
                 .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = entry.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                maxLines = 2,
-            )
-            Text(
-                text = if (entry.isDirectory) s("Pasta", "Folder", "Carpeta") else s("Arquivo", "File", "Archivo"),
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.height(16.dp))
+            // Cabeçalho compacto com ícone + nome + meta
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val badgeColor = when {
+                    entry.isDirectory -> Color(0xFFFBBF24)
+                    isPackage -> Color(0xFF4ADE80)
+                    isArchive -> Color(0xFF38BDF8)
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(badgeColor.copy(alpha = 0.14f), CircleShape)
+                        .border(1.dp, badgeColor.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = when {
+                            entry.isDirectory -> Icons.Rounded.Folder
+                            isPackage -> Icons.Rounded.Android
+                            isArchive -> Icons.Rounded.FolderZip
+                            else -> Icons.Rounded.InsertDriveFile
+                        },
+                        contentDescription = null,
+                        tint = badgeColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = buildList {
+                        add(if (entry.isDirectory) s("Pasta", "Folder", "Carpeta") else s("Arquivo", "File", "Archivo"))
+                        if (!entry.isDirectory && entry.size >= 0L) add(formatSize(entry.size))
+                    }.joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
 
-            if (!entry.isDirectory) {
-                ActionRow(
-                    Icons.Rounded.OpenInNew,
-                    s("Abrir", "Open", "Abrir"),
-                    s("Abre com o app padrão do sistema", "Opens with default system app", "Abre con la app predeterminada del sistema"),
-                ) {
-                    onAction(FileAction.OPEN)
-                    onDismiss()
-                }
-                ActionRow(
-                    Icons.Rounded.Description,
-                    s("Abrir como texto", "Open as text", "Abrir como texto"),
-                    s("Editor embutido do LiquidFiles (ler/editar)", "Built-in LiquidFiles editor (read/edit)", "Editor integrado de LiquidFiles (leer/editar)"),
-                ) {
-                    onAction(FileAction.OPEN_AS_TEXT)
-                    onDismiss()
-                }
-            }
-            ActionRow(
-                Icons.Rounded.FolderZip,
-                s("Compactar", "Compress", "Comprimir"),
-                s("Criar ZIP, 7Z, TAR, TAR.GZ ou TAR.LZ4", "Create ZIP, 7Z, TAR, TAR.GZ, or TAR.LZ4", "Crear ZIP, 7Z, TAR, TAR.GZ o TAR.LZ4"),
+            // Barra horizontal de 5 ações rápidas no topo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                onAction(FileAction.COMPRESS)
-                onDismiss()
+                QuickActionTile(
+                    icon = Icons.Rounded.OpenInNew,
+                    label = s("Abrir", "Open", "Abrir"),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(FileAction.OPEN); onDismiss() },
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = s("Copiar", "Copy", "Copiar"),
+                    tint = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(FileAction.COPY); onDismiss() },
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.DriveFileMove,
+                    label = s("Mover", "Move", "Mover"),
+                    tint = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(FileAction.MOVE); onDismiss() },
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.DriveFileRenameOutline,
+                    label = s("Renomear", "Rename", "Renombrar"),
+                    tint = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(FileAction.RENAME); onDismiss() },
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.Delete,
+                    label = s("Excluir", "Delete", "Eliminar"),
+                    tint = Color(0xFFFF8A96),
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(FileAction.DELETE); onDismiss() },
+                )
             }
-            if (!entry.isDirectory && (ArchiveFormat.fromFileName(entry.name) != null || isPackage)) {
-                ActionRow(
-                    Icons.Rounded.Unarchive,
-                    s("Extrair", "Extract", "Extraer"),
-                    s(
-                        "Extrair para uma pasta (senha, verificação e journal)",
-                        "Extract to a folder (password, verification & journal)",
-                        "Extraer a una carpeta (contraseña, verificación y registro)",
-                    ),
+
+            // Grupo 1: Arquivo / Compactação & Organização
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = s("ARQUIVO & AÇÕES", "FILE & ACTIONS", "ARCHIVO Y ACCIONES"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(RoundedCornerShape(18.dp)),
                 ) {
-                    onAction(FileAction.EXTRACT)
-                    onDismiss()
-                }
-            }
-            val isApkOrObb = !entry.isDirectory &&
-                (entry.name.endsWith(".apk", ignoreCase = true) ||
-                    entry.name.endsWith(".obb", ignoreCase = true))
-            if (isApkOrObb) {
-                ActionRow(
-                    Icons.Rounded.Archive,
-                    s("Empacotar como XAPK", "Pack as XAPK", "Empaquetar como XAPK"),
-                    s("Gera pacote .xapk com manifest.json", "Generates .xapk package with manifest.json", "Genera paquete .xapk con manifest.json"),
-                ) {
-                    onAction(FileAction.PACK_AS_XAPK)
-                    onDismiss()
-                }
-            }
-            if (hasOtherTab) {
-                ActionRow(
-                    Icons.Rounded.ContentCopy,
-                    s("Copiar para a outra aba", "Copy to other tab", "Copiar a la otra pestaña"),
-                    s(
-                        "Copia direto para a pasta atual da outra aba",
-                        "Copies directly to the other tab's current folder",
-                        "Copia directamente a la carpeta actual de la otra pestaña",
-                    ),
-                ) {
-                    onAction(FileAction.COPY_TO_OTHER_TAB)
-                    onDismiss()
-                }
-                ActionRow(
-                    Icons.Rounded.DriveFileMove,
-                    s("Mover para a outra aba", "Move to other tab", "Mover a la otra pestaña"),
-                    s(
-                        "Move direto para a pasta atual da outra aba",
-                        "Moves directly to the other tab's current folder",
-                        "Mueve directamente a la carpeta actual de la otra pestaña",
-                    ),
-                ) {
-                    onAction(FileAction.MOVE_TO_OTHER_TAB)
-                    onDismiss()
-                }
-            }
-            if (hasCloudAccounts) {
-                ActionRow(
-                    Icons.Rounded.CloudUpload,
-                    s("Enviar para a Nuvem", "Send to Cloud", "Enviar a la Nube"),
-                    s(
-                        "Faz upload em segundo plano para Google Drive, OneDrive, Dropbox, WebDAV ou S3",
-                        "Uploads in background to Google Drive, OneDrive, Dropbox, WebDAV, or S3",
-                        "Sube en segundo plano a Google Drive, OneDrive, Dropbox, WebDAV o S3",
-                    ),
-                ) {
-                    onAction(FileAction.SEND_TO_CLOUD)
-                    onDismiss()
-                }
-            }
-            ActionRow(
-                Icons.Rounded.DriveFileRenameOutline,
-                s("Renomear", "Rename", "Renombrar"),
-                s("Mudar o nome do item", "Change item name", "Cambiar el nombre del elemento"),
-            ) {
-                onAction(FileAction.RENAME)
-                onDismiss()
-            }
-            ActionRow(
-                Icons.Rounded.Info,
-                s("Detalhes", "Details", "Detalles"),
-                s("Tamanho, datas, permissões e dono/grupo", "Size, dates, permissions, and owner/group", "Tamaño, fechas, permisos y dueño/grupo"),
-            ) {
-                onAction(FileAction.DETAILS)
-                onDismiss()
-            }
-            if (entry.isDirectory) {
-                ActionRow(
-                    Icons.Rounded.PushPin,
-                    s("Fixar nos atalhos", "Pin to shortcuts", "Fijar en atajos"),
-                    s(
-                        "Adiciona a pasta na barra rápida e em Armazenamentos",
-                        "Adds folder to top shortcuts and Storage drawer",
-                        "Añade la carpeta a atajos y Almacenamientos",
-                    ),
-                ) {
-                    onAction(FileAction.PIN_SHORTCUT)
-                    onDismiss()
-                }
-            }
-            if (isPackage) {
-                ActionRow(
-                    Icons.Rounded.Android,
-                    s("Instalar", "Install", "Instalar"),
-                    s("Instala via PackageInstaller (ou Root/Shizuku)", "Installs via PackageInstaller (or Root/Shizuku)", "Instala vía PackageInstaller (o Root/Shizuku)"),
-                ) {
-                    onAction(FileAction.INSTALL)
-                    onDismiss()
-                }
-                if (entry.name.endsWith(".apk", ignoreCase = true)) {
-                    ActionRow(
-                        Icons.Rounded.Build,
-                        s("Clonar APK", "Clone APK", "Clonar APK"),
-                        s(
-                            "Altera o nome do pacote e reassina o APK",
-                            "Changes package name and re-signs the APK",
-                            "Cambia el nombre del paquete y vuelve a firmar el APK",
-                        ),
-                    ) {
-                        onAction(FileAction.CLONE_APK)
-                        onDismiss()
+                    val fileRows = buildList {
+                        if (!entry.isDirectory) {
+                            add(
+                                Triple(
+                                    Icons.Rounded.Description,
+                                    s("Abrir como texto", "Open as text", "Abrir como texto"),
+                                ) { onAction(FileAction.OPEN_AS_TEXT); onDismiss() },
+                            )
+                        }
+                        add(
+                            Triple(
+                                Icons.Rounded.FolderZip,
+                                s("Compactar", "Compress", "Comprimir"),
+                            ) { onAction(FileAction.COMPRESS); onDismiss() },
+                        )
+                        if (isArchive) {
+                            add(
+                                Triple(
+                                    Icons.Rounded.Unarchive,
+                                    s("Extrair", "Extract", "Extraer"),
+                                ) { onAction(FileAction.EXTRACT); onDismiss() },
+                            )
+                        }
+                        if (entry.isDirectory) {
+                            add(
+                                Triple(
+                                    Icons.Rounded.PushPin,
+                                    s("Fixar nos atalhos", "Pin to shortcuts", "Fijar en atajos"),
+                                ) { onAction(FileAction.PIN_SHORTCUT); onDismiss() },
+                            )
+                        }
+                        if (hasOtherTab) {
+                            add(
+                                Triple(
+                                    Icons.Rounded.ContentCopy,
+                                    s("Copiar para a outra aba", "Copy to other tab", "Copiar a otra pestaña"),
+                                ) { onAction(FileAction.COPY_TO_OTHER_TAB); onDismiss() },
+                            )
+                            add(
+                                Triple(
+                                    Icons.Rounded.DriveFileMove,
+                                    s("Mover para a outra aba", "Move to other tab", "Mover a otra pestaña"),
+                                ) { onAction(FileAction.MOVE_TO_OTHER_TAB); onDismiss() },
+                            )
+                        }
+                        if (hasCloudAccounts) {
+                            add(
+                                Triple(
+                                    Icons.Rounded.CloudUpload,
+                                    s("Enviar para a Nuvem", "Send to Cloud", "Enviar a la Nube"),
+                                ) { onAction(FileAction.SEND_TO_CLOUD); onDismiss() },
+                            )
+                        }
+                        add(
+                            Triple(
+                                Icons.Rounded.Info,
+                                s("Detalhes", "Details", "Detalles"),
+                            ) { onAction(FileAction.DETAILS); onDismiss() },
+                        )
                     }
-                    ActionRow(
-                        Icons.Rounded.Verified,
-                        s("Assinar APK", "Sign APK", "Firmar APK"),
-                        s(
-                            "Assina v1/v2/v3 com chave embutida ou keystore",
-                            "Signs v1/v2/v3 with built-in key or keystore",
-                            "Firma v1/v2/v3 con clave integrada o keystore",
-                        ),
-                    ) {
-                        onAction(FileAction.SIGN_APK)
-                        onDismiss()
-                    }
-                    ActionRow(
-                        Icons.Rounded.Extension,
-                        s("Injetar DocumentsProvider", "Inject DocumentsProvider", "Inyectar DocumentsProvider"),
-                        s(
-                            "Expõe /data/data e Android/data via SAF",
-                            "Exposes /data/data and Android/data via SAF",
-                            "Expone /data/data y Android/data vía SAF",
-                        ),
-                    ) {
-                        onAction(FileAction.INJECT_DOC_PROVIDER)
-                        onDismiss()
+                    fileRows.forEachIndexed { idx, (icon, label, click) ->
+                        CompactSheetRow(icon = icon, label = label, onClick = click)
+                        if (idx < fileRows.lastIndex) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        }
                     }
                 }
             }
-            ActionRow(
-                Icons.Rounded.Delete,
-                s("Excluir", "Delete", "Eliminar"),
-                s(
-                    "Move para a Lixeira (.LiquidTrash) ou exclui permanentemente",
-                    "Moves to Trash (.LiquidTrash) or deletes permanently",
-                    "Mueve a la Papelera (.LiquidTrash) o elimina permanentemente",
-                ),
-            ) {
-                onAction(FileAction.DELETE)
-                onDismiss()
+
+            // Grupo 2: Ferramentas APK (apenas para pacotes / .apk / .obb)
+            if (isPackage || isApkOrObb) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = s("FERRAMENTAS APK", "APK TOOLS", "HERRAMIENTAS APK"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(RoundedCornerShape(18.dp)),
+                    ) {
+                        val apkRows = buildList {
+                            if (isPackage) {
+                                add(
+                                    Triple(
+                                        Icons.Rounded.Android,
+                                        s("Instalar", "Install", "Instalar"),
+                                    ) { onAction(FileAction.INSTALL); onDismiss() },
+                                )
+                            }
+                            if (isApkOrObb) {
+                                add(
+                                    Triple(
+                                        Icons.Rounded.Archive,
+                                        s("Empacotar como XAPK", "Pack as XAPK", "Empaquetar como XAPK"),
+                                    ) { onAction(FileAction.PACK_AS_XAPK); onDismiss() },
+                                )
+                            }
+                            if (isApk) {
+                                add(
+                                    Triple(
+                                        Icons.Rounded.Build,
+                                        s("Clonar APK", "Clone APK", "Clonar APK"),
+                                    ) { onAction(FileAction.CLONE_APK); onDismiss() },
+                                )
+                                add(
+                                    Triple(
+                                        Icons.Rounded.Verified,
+                                        s("Assinar APK", "Sign APK", "Firmar APK"),
+                                    ) { onAction(FileAction.SIGN_APK); onDismiss() },
+                                )
+                                add(
+                                    Triple(
+                                        Icons.Rounded.Extension,
+                                        s("Injetar DocumentsProvider", "Inject DocumentsProvider", "Inyectar DocumentsProvider"),
+                                    ) { onAction(FileAction.INJECT_DOC_PROVIDER); onDismiss() },
+                                )
+                            }
+                        }
+                        apkRows.forEachIndexed { idx, (icon, label, click) ->
+                            CompactSheetRow(
+                                icon = icon,
+                                label = label,
+                                tint = Color(0xFF4ADE80),
+                                onClick = click,
+                            )
+                            if (idx < apkRows.lastIndex) {
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .liquidGlass(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Text(
+            text = label,
+            color = tint,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CompactSheetRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+        Text(
+            text = label,
+            color = TextPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = TextSecondary.copy(alpha = 0.45f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -521,6 +644,8 @@ fun DeleteDialog(
 ) {
     val retentionDays = SettingsRepository.settings.value.trashRetentionDays
     val single = entries.size == 1
+    var deletePermanently by remember { mutableStateOf(false) }
+
     GlassDialog(
         onDismiss = onDismiss,
         title = if (single) {
@@ -532,53 +657,92 @@ fun DeleteDialog(
                 "¿Eliminar ${entries.size} elementos?",
             )
         },
-        confirmText = s("Mover para a Lixeira", "Move to Trash", "Mover a la Papelera"),
-        onConfirm = { onDelete(entries, true) },
+        confirmText = if (deletePermanently) {
+            s("Excluir permanentemente", "Delete permanently", "Eliminar permanentemente")
+        } else {
+            s("Mover para a Lixeira", "Move to Trash", "Mover a la Papelera")
+        },
+        danger = deletePermanently,
+        onConfirm = { onDelete(entries, !deletePermanently) },
     ) {
         DialogScrollContent {
             Text(
-                text = if (single) {
-                    s(
+                text = when {
+                    deletePermanently && single -> s(
+                        "\"${entries.first().name}\" será apagado permanentemente e não poderá ser recuperado.",
+                        "\"${entries.first().name}\" will be deleted permanently and cannot be undone.",
+                        "\"${entries.first().name}\" se eliminará permanentemente y no podrá recuperarse.",
+                    )
+                    deletePermanently && !single -> s(
+                        "Os ${entries.size} itens selecionados serão apagados permanentemente:",
+                        "The ${entries.size} selected items will be deleted permanently:",
+                        "Los ${entries.size} elementos seleccionados se eliminarán permanentemente:",
+                    )
+                    single -> s(
                         "\"${entries.first().name}\" será movido para a Lixeira e poderá ser restaurado por até $retentionDays dias.",
                         "\"${entries.first().name}\" will be moved to Trash and can be restored for up to $retentionDays days.",
                         "\"${entries.first().name}\" se moverá a la Papelera y podrá restaurarse durante $retentionDays días.",
                     )
-                } else {
-                    s(
+                    else -> s(
                         "Os itens selecionados serão movidos para a Lixeira e poderão ser restaurados por até $retentionDays dias:",
                         "The selected items will be moved to Trash and can be restored for up to $retentionDays days:",
                         "Los elementos seleccionados se moverán a la Papelera y podrán restaurarse durante $retentionDays días:",
                     )
                 },
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
-            Spacer(Modifier.height(8.dp))
-            entries.take(8).forEach { entry ->
-                Text(
-                    text = "• ${entry.name}",
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                    color = TextPrimary,
-                )
+
+            if (!single) {
+                Spacer(Modifier.height(8.dp))
+                entries.take(8).forEach { entry ->
+                    Text(
+                        text = "• ${entry.name}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                    )
+                }
+                if (entries.size > 8) {
+                    Text(
+                        text = s(
+                            "… e mais ${entries.size - 8}",
+                            "… and ${entries.size - 8} more",
+                            "… y ${entries.size - 8} más",
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                }
             }
-            if (entries.size > 8) {
-                Text(
-                    text = s(
-                        "… e mais ${entries.size - 8}",
-                        "… and ${entries.size - 8} more",
-                        "… y ${entries.size - 8} más",
-                    ),
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { deletePermanently = !deletePermanently }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassCheck(
+                    checked = deletePermanently,
+                    onClick = { deletePermanently = !deletePermanently },
                 )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = s("Excluir permanentemente", "Delete permanently", "Eliminar permanentemente"),
+                        color = if (deletePermanently) Color(0xFFFF8A96) else TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = s("Ignora a Lixeira (.LiquidTrash)", "Bypasses Trash (.LiquidTrash)", "Omite la Papelera (.LiquidTrash)"),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
-            Spacer(Modifier.height(14.dp))
-            GlassButton(
-                text = s("Excluir permanentemente", "Delete permanently", "Eliminar permanentemente"),
-                onClick = { onDelete(entries, false) },
-                icon = Icons.Rounded.DeleteForever,
-                contentColor = Color(0xFFFF8A96),
-            )
         }
     }
 }

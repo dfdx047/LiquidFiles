@@ -274,6 +274,7 @@ fun FilesScreen(
     var archivePasswordDraft by remember { mutableStateOf("") }
     var isDragSelecting by remember { mutableStateOf(false) }
     var addCloudDialogOpen by remember { mutableStateOf(false) }
+    var oauthErrorDialogMsg by remember { mutableStateOf<String?>(null) }
     var addStorageDialogOpen by remember { mutableStateOf(false) }
     var customizeShortcutsOpen by remember { mutableStateOf(false) }
     var apkToolTarget by remember { mutableStateOf<Triple<java.io.File, String, ApkToolMode>?>(null) }
@@ -309,12 +310,13 @@ fun FilesScreen(
         CloudOAuthManager.oauthEvents.collect { outcome ->
             when (outcome) {
                 is OAuthOutcome.Success -> {
+                    oauthErrorDialogMsg = null
                     addCloudDialogOpen = false
                     viewModel.openCloudAccount(outcome.account.id)
                 }
                 is OAuthOutcome.Error -> {
                     if (!addCloudDialogOpen) {
-                        viewModel.showMessage(outcome.message)
+                        oauthErrorDialogMsg = outcome.message
                     }
                 }
             }
@@ -1033,13 +1035,26 @@ fun FilesScreen(
                 addCloudDialogOpen = false
                 viewModel.openCloudAccount(acc.id)
             },
-            onConnectDriveViaSaf = {
-                addCloudDialogOpen = false
-                val driveHintUri = Uri.parse("content://com.google.android.apps.docs.storage/root")
-                runCatching { safLauncher.launch(driveHintUri) }
-                    .onFailure { onPickSafFolder() }
-            },
         )
+    }
+
+    oauthErrorDialogMsg?.let { errMsg ->
+        GlassDialog(
+            onDismiss = { oauthErrorDialogMsg = null },
+            title = s("Erro ao conectar nuvem", "Cloud connection error", "Error al conectar la nube"),
+            confirmText = s("Tentar novamente", "Try again", "Reintentar"),
+            dismissText = s("Fechar", "Close", "Cerrar"),
+            onConfirm = {
+                oauthErrorDialogMsg = null
+                addCloudDialogOpen = true
+            },
+        ) {
+            Text(
+                text = errMsg,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 
     sendToCloudEntries?.let { uploadItems ->
@@ -1143,6 +1158,8 @@ fun FilesScreen(
             onAction = { action ->
                 when (action) {
                     FileAction.OPEN -> viewModel.openEntry(entry)
+                    FileAction.COPY -> viewModel.beginTransferForEntries(listOf(entry), move = false)
+                    FileAction.MOVE -> viewModel.beginTransferForEntries(listOf(entry), move = true)
                     FileAction.OPEN_AS_TEXT -> onOpenTextEditor(entry)
                     FileAction.COMPRESS -> compressSingleEntry = entry
                     FileAction.EXTRACT -> extractDialogEntry = entry

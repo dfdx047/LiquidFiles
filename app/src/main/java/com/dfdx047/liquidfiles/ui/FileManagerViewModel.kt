@@ -632,6 +632,24 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         updateTab(tab.id) { it.copy(selectedPaths = emptySet()) }
     }
 
+    /** Inicia Cópia/Movimento diretamente para uma lista explícita de itens (ex.: menu de contexto). */
+    fun beginTransferForEntries(entries: List<BackendEntry>, move: Boolean) {
+        val tab = activeTab ?: return
+        if (entries.isEmpty()) return
+        val sources = entries.map {
+            PendingSource(tab.id, tab.mode, tab.safRootId, it.path, it.name, it.isDirectory)
+        }
+        uiState = uiState.copy(
+            clipboard = GlobalClipboardState(
+                sources,
+                if (move) ClipboardAction.MOVE else ClipboardAction.COPY,
+            ),
+        )
+        if (tab.selectionActive) {
+            updateTab(tab.id) { it.copy(selectedPaths = emptySet(), lastSelectedPath = null) }
+        }
+    }
+
     fun cancelPending() {
         if (uiState.clipboard != null) uiState = uiState.copy(clipboard = null)
     }

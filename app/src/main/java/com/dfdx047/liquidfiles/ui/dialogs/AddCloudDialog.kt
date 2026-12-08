@@ -108,7 +108,6 @@ private enum class AddCloudStep {
 fun AddCloudDialog(
     onDismiss: () -> Unit,
     onConnected: (CloudAccount) -> Unit,
-    onConnectDriveViaSaf: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -121,6 +120,7 @@ fun AddCloudDialog(
     // Configuração rápida in-app para OAuth quando Client ID não está embutido
     var setupProvider by remember { mutableStateOf(CloudProvider.GOOGLE_DRIVE) }
     var setupClientIdDraft by remember { mutableStateOf("") }
+    var setupUseLoopback by remember { mutableStateOf(CloudOAuthManager.isGoogleLoopbackEnabled(context)) }
     var setupNativeHint by remember { mutableStateOf<String?>(null) }
     val appSha1 = remember { GoogleDriveNativeAuth.appSigningSha1(context) }
 
@@ -170,6 +170,9 @@ fun AddCloudDialog(
     ) {
         setupProvider = provider
         setupClientIdDraft = CloudAccountStore.getCustomClientId(context, provider)
+        if (provider == CloudProvider.GOOGLE_DRIVE) {
+            setupUseLoopback = CloudOAuthManager.isGoogleLoopbackEnabled(context)
+        }
         setupNativeHint = nativeHint
         feedback = initialError?.takeIf { it.isNotBlank() }?.let { CloudConnectionResult(false, it) }
         step = AddCloudStep.OAUTH_SETUP
@@ -180,7 +183,9 @@ fun AddCloudDialog(
         val clientId = CloudOAuthManager.clientIdFor(context, provider)
         if (clientId.isNotBlank()) {
             waitingOAuth = provider
-            val err = CloudOAuthManager.startOAuth(context, provider)
+            val useLoopback = provider == CloudProvider.GOOGLE_DRIVE &&
+                CloudOAuthManager.isGoogleLoopbackEnabled(context)
+            val err = CloudOAuthManager.startOAuth(context, provider, useLoopback = useLoopback)
             if (err != null) {
                 waitingOAuth = null
                 feedback = CloudConnectionResult(false, err)
@@ -190,10 +195,17 @@ fun AddCloudDialog(
         }
     }
 
-    fun launchGoogleDriveAuto() {
+    fun tryGoogleDriveNativeSignIn() {
         feedback = null
         if (!GoogleDriveNativeAuth.isAvailable(context)) {
-            launchOAuthOrSetup(CloudProvider.GOOGLE_DRIVE)
+            feedback = CloudConnectionResult(
+                false,
+                tr(
+                    "Google Play Services indisponível neste aparelho. Use OAuth PKCE com Client ID.",
+                    "Google Play Services unavailable on this device. Use OAuth PKCE with a Client ID.",
+                    "Google Play Services no está disponible. Usa OAuth PKCE con un Client ID.",
+                ),
+            )
             return
         }
         waitingOAuth = CloudProvider.GOOGLE_DRIVE
@@ -217,20 +229,13 @@ fun AddCloudDialog(
                 is GoogleDriveNativeAuth.NativeAuthStep.Failed -> {
                     waitingOAuth = null
                     val hasFallbackClientId = CloudOAuthManager.clientIdFor(context, CloudProvider.GOOGLE_DRIVE).isNotBlank()
-                    if (hasFallbackClientId) {
-                        val err = CloudOAuthManager.startOAuth(context, CloudProvider.GOOGLE_DRIVE)
-                        if (err != null) {
-                            feedback = CloudConnectionResult(false, err)
-                        } else {
-                            waitingOAuth = CloudProvider.GOOGLE_DRIVE
-                        }
-                    } else if (res.isDeveloperError) {
+                    if (res.isDeveloperError && !hasFallbackClientId) {
                         openOAuthSetup(
                             CloudProvider.GOOGLE_DRIVE,
                             nativeHint = tr(
-                                "Você pode conectar o Google Drive em 1 toque via SAF (se o app Drive estiver instalado) ou configurar o OAuth nativo/PKCE abaixo.",
-                                "You can connect Google Drive in 1 tap via SAF (if Drive app is installed) or configure native/PKCE OAuth below.",
-                                "Puedes conectar Google Drive en 1 toque vía SAF (si tienes la app Drive) o configurar OAuth nativo/PKCE abajo.",
+                                "O Android Google Drive não oferece seletor SAF de pastas e o login nativo exige SHA-1 cadastrado. Configure abaixo um Client ID (Android :/oauth2callback ou Desktop 127.0.0.1).",
+                                "Android Google Drive does not support SAF folder trees, and native sign-in requires SHA-1 registration. Configure a Client ID below (Android :/oauth2callback or Desktop 127.0.0.1).",
+                                "Google Drive en Android no admite carpetas SAF y el acceso nativo requiere registrar SHA-1. Configura un Client ID abajo.",
                             ),
                             initialError = res.message,
                         )
@@ -239,6 +244,30 @@ fun AddCloudDialog(
                     }
                 }
             }
+        }
+    }
+
+    fun launchGoogleDriveAuto() {
+        feedback = null
+        val configuredClientId = CloudOAuthManager.clientIdFor(context, CloudProvider.GOOGLE_DRIVE)
+        if (configuredClientId.isNotBlank()) {
+            waitingOAuth = CloudProvider.GOOGLE_DRIVE
+            val useLoopback = CloudOAuthManager.isGoogleLoopbackEnabled(context)
+            val err = CloudOAuthManager.startOAuth(
+                context,
+                CloudProvider.GOOGLE_DRIVE,
+                useLoopback = useLoopback,
+            )
+            if (err != null) {
+                waitingOAuth = null
+                feedback = CloudConnectionResult(false, err)
+            }
+            return
+        }
+        if (GoogleDriveNativeAuth.isAvailable(context)) {
+            tryGoogleDriveNativeSignIn()
+        } else {
+            openOAuthSetup(CloudProvider.GOOGLE_DRIVE)
         }
     }
 
@@ -325,9 +354,13 @@ fun AddCloudDialog(
                 AddCloudStep.PICKER -> onDismiss()
                 AddCloudStep.OAUTH_SETUP -> {
                     CloudAccountStore.saveCustomClientId(context, setupProvider, setupClientIdDraft)
+                    val useLoopback = setupProvider == CloudProvider.GOOGLE_DRIVE && setupUseLoopback
+                    if (setupProvider == CloudProvider.GOOGLE_DRIVE) {
+                        CloudOAuthManager.setGoogleLoopbackEnabled(context, useLoopback)
+                    }
                     step = AddCloudStep.PICKER
                     waitingOAuth = setupProvider
-                    val err = CloudOAuthManager.startOAuth(context, setupProvider)
+                    val err = CloudOAuthManager.startOAuth(context, setupProvider, useLoopback = useLoopback)
                     if (err != null) {
                         waitingOAuth = null
                         feedback = CloudConnectionResult(false, err)
@@ -397,8 +430,10 @@ fun AddCloudDialog(
                     ) {
                         ProviderCard(
                             title = "Google Drive",
-                            subtitle = if (GoogleDriveNativeAuth.isAvailable(context)) {
-                                s("Conta Google (1 toque)", "Google Account (1-tap)", "Cuenta Google (1 toque)")
+                            subtitle = if (CloudOAuthManager.clientIdFor(context, CloudProvider.GOOGLE_DRIVE).isNotBlank()) {
+                                "OAuth 2.0 PKCE"
+                            } else if (GoogleDriveNativeAuth.isAvailable(context)) {
+                                s("Google / OAuth PKCE", "Google / OAuth PKCE", "Google / OAuth PKCE")
                             } else {
                                 "OAuth 2.0"
                             },
@@ -483,58 +518,57 @@ fun AddCloudDialog(
                     )
 
                     if (setupProvider == CloudProvider.GOOGLE_DRIVE) {
-                        GlassButton(
-                            text = s(
-                                "Abrir Google Drive via SAF (1 toque)",
-                                "Open Google Drive via SAF (1-tap)",
-                                "Abrir Google Drive vía SAF (1 toque)",
-                            ),
-                            icon = Icons.Rounded.CloudQueue,
-                            fill = true,
-                            onClick = {
-                                onDismiss()
-                                onConnectDriveViaSaf()
-                            },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    if (setupProvider == CloudProvider.GOOGLE_DRIVE && appSha1.isNotBlank()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlass(RoundedCornerShape(14.dp))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = "Package: ${context.packageName}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextPrimary,
+                            GlassChip(
+                                text = "Android :/oauth2callback",
+                                selected = !setupUseLoopback,
+                                modifier = Modifier.weight(1f),
+                                onClick = { setupUseLoopback = false },
                             )
-                            Text(
-                                text = "SHA-1: $appSha1",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
+                            GlassChip(
+                                text = "Desktop 127.0.0.1",
+                                selected = setupUseLoopback,
+                                modifier = Modifier.weight(1f),
+                                onClick = { setupUseLoopback = true },
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        }
+                        if (appSha1.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .liquidGlass(RoundedCornerShape(14.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                GlassChip(
-                                    text = s("Copiar SHA-1", "Copy SHA-1", "Copiar SHA-1"),
-                                    icon = Icons.Rounded.ContentCopy,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { copyToClipboard("SHA-1", appSha1) },
+                                Text(
+                                    text = "Package: ${context.packageName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
                                 )
-                                GlassChip(
-                                    text = s("Tentar 1 toque", "Retry 1-tap", "Reintentar"),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        step = AddCloudStep.PICKER
-                                        launchGoogleDriveAuto()
-                                    },
+                                Text(
+                                    text = "SHA-1: $appSha1",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
                                 )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    GlassChip(
+                                        text = s("Copiar SHA-1", "Copy SHA-1", "Copiar SHA-1"),
+                                        icon = Icons.Rounded.ContentCopy,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { copyToClipboard("SHA-1", appSha1) },
+                                    )
+                                    GlassChip(
+                                        text = s("Login Play Services", "Play Services Sign-In", "Acceso Play Services"),
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { tryGoogleDriveNativeSignIn() },
+                                    )
+                                }
                             }
                         }
                     }
@@ -543,7 +577,11 @@ fun AddCloudDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val uriToCopy = CloudOAuthManager.redirectUriFor(setupProvider)
+                        val uriToCopy = if (setupProvider == CloudProvider.GOOGLE_DRIVE && setupUseLoopback) {
+                            "http://127.0.0.1"
+                        } else {
+                            CloudOAuthManager.redirectUriFor(setupProvider)
+                        }
                         GlassChip(
                             text = s("Copiar URI", "Copy URI", "Copiar URI"),
                             icon = Icons.Rounded.ContentCopy,
