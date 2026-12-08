@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Task
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,6 +127,8 @@ fun StorageModeSheet(
     onOpenCloudAccount: (accountId: String) -> Unit = {},
     onAddCloud: () -> Unit = {},
     onDeleteCloudAccount: (accountId: String) -> Unit = {},
+    onAddStorage: () -> Unit = {},
+    onCustomizeShortcuts: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = LocalLiquidPalette.current
@@ -233,10 +236,35 @@ fun StorageModeSheet(
                     size = 34.dp,
                 )
             }
+            Spacer(Modifier.height(10.dp))
+
+            GlassButton(
+                text = s("Adicionar Armazenamento", "Add Storage", "Añadir Almacenamiento"),
+                icon = Icons.Rounded.Add,
+                fill = true,
+                onClick = onAddStorage,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             Spacer(Modifier.height(14.dp))
 
             // ---------------------------------------------------- 1. Armazenamentos
-            SectionLabel(s("ARMAZENAMENTOS", "STORAGE", "ALMACENAMIENTO"))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionLabel(
+                    text = s("ARMAZENAMENTOS", "STORAGE", "ALMACENAMIENTO"),
+                    modifier = Modifier.weight(1f),
+                )
+                GlassChip(
+                    text = s("Personalizar", "Customize", "Personalizar"),
+                    icon = Icons.Rounded.Tune,
+                    onClick = onCustomizeShortcuts,
+                )
+            }
 
             LiquidGlassCard(
                 modifier = Modifier
@@ -479,7 +507,7 @@ fun StorageModeSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Subseção Pastas SAF
+            // Subseção Pastas SAF (DocumentsProvider)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -487,11 +515,11 @@ fun StorageModeSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SectionLabel(
-                    text = s("PASTAS SAF", "SAF FOLDERS", "CARPETAS SAF"),
+                    text = s("DOCUMENTS PROVIDER / SAF", "DOCUMENTS PROVIDER / SAF", "DOCUMENTS PROVIDER / SAF"),
                     modifier = Modifier.weight(1f),
                 )
                 GlassChip(
-                    text = s("Conectar pasta SAF", "Connect SAF", "Conectar SAF"),
+                    text = s("Conectar pasta", "Connect folder", "Conectar carpeta"),
                     icon = Icons.Rounded.Add,
                     onClick = {
                         viewModel.hideSheet()
@@ -525,6 +553,43 @@ fun StorageModeSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = s("Desconectar pasta SAF", "Disconnect SAF folder", "Desconectar carpeta SAF"),
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+
+            val pinnedInStorage = settings.customShortcuts.filter { it.showInStorageSheet }
+            if (pinnedInStorage.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                SectionLabel(
+                    text = s("ATALHOS FIXADOS", "PINNED SHORTCUTS", "ATAJOS FIJADOS"),
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+                pinnedInStorage.forEach { shortcut ->
+                    StorageRow(
+                        icon = Icons.Rounded.Folder,
+                        tint = Color(0xFFFBBF24),
+                        title = shortcut.label,
+                        subtitle = shortcut.path,
+                        onClick = {
+                            viewModel.openAbsolute(shortcut.path)
+                            viewModel.hideSheet()
+                        },
+                        trailing = {
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable { SettingsRepository.removeCustomShortcut(shortcut.id) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = s("Remover atalho", "Remove shortcut", "Eliminar atajo"),
                                     tint = TextSecondary,
                                     modifier = Modifier.size(15.dp),
                                 )

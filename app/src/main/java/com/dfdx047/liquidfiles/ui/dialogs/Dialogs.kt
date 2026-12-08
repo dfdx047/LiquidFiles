@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -36,11 +37,14 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -229,6 +233,14 @@ enum class FileAction {
     MOVE_TO_OTHER_TAB,
     /** Envia o item diretamente para uma conta em nuvem conectada. */
     SEND_TO_CLOUD,
+    /** Fixar pasta nos atalhos e armazenamentos. */
+    PIN_SHORTCUT,
+    /** Clonar APK com novo package name + assinatura. */
+    CLONE_APK,
+    /** Assinar APK (chave embutida v1/v2/v3 ou keystore própria). */
+    SIGN_APK,
+    /** Injetar DocumentsProvider no APK para acesso SAF a /data/data e Android/data. */
+    INJECT_DOC_PROVIDER,
 }
 
 /**
@@ -394,6 +406,20 @@ fun FileActionsSheet(
                 onAction(FileAction.DETAILS)
                 onDismiss()
             }
+            if (entry.isDirectory) {
+                ActionRow(
+                    Icons.Rounded.PushPin,
+                    s("Fixar nos atalhos", "Pin to shortcuts", "Fijar en atajos"),
+                    s(
+                        "Adiciona a pasta na barra rápida e em Armazenamentos",
+                        "Adds folder to top shortcuts and Storage drawer",
+                        "Añade la carpeta a atajos y Almacenamientos",
+                    ),
+                ) {
+                    onAction(FileAction.PIN_SHORTCUT)
+                    onDismiss()
+                }
+            }
             if (isPackage) {
                 ActionRow(
                     Icons.Rounded.Android,
@@ -402,6 +428,44 @@ fun FileActionsSheet(
                 ) {
                     onAction(FileAction.INSTALL)
                     onDismiss()
+                }
+                if (entry.name.endsWith(".apk", ignoreCase = true)) {
+                    ActionRow(
+                        Icons.Rounded.Build,
+                        s("Clonar APK", "Clone APK", "Clonar APK"),
+                        s(
+                            "Altera o nome do pacote e reassina o APK",
+                            "Changes package name and re-signs the APK",
+                            "Cambia el nombre del paquete y vuelve a firmar el APK",
+                        ),
+                    ) {
+                        onAction(FileAction.CLONE_APK)
+                        onDismiss()
+                    }
+                    ActionRow(
+                        Icons.Rounded.Verified,
+                        s("Assinar APK", "Sign APK", "Firmar APK"),
+                        s(
+                            "Assina v1/v2/v3 com chave embutida ou keystore",
+                            "Signs v1/v2/v3 with built-in key or keystore",
+                            "Firma v1/v2/v3 con clave integrada o keystore",
+                        ),
+                    ) {
+                        onAction(FileAction.SIGN_APK)
+                        onDismiss()
+                    }
+                    ActionRow(
+                        Icons.Rounded.Extension,
+                        s("Injetar DocumentsProvider", "Inject DocumentsProvider", "Inyectar DocumentsProvider"),
+                        s(
+                            "Expõe /data/data e Android/data via SAF",
+                            "Exposes /data/data and Android/data via SAF",
+                            "Expone /data/data y Android/data vía SAF",
+                        ),
+                    ) {
+                        onAction(FileAction.INJECT_DOC_PROVIDER)
+                        onDismiss()
+                    }
                 }
             }
             ActionRow(

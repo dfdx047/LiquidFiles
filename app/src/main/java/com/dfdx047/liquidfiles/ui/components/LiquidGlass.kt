@@ -57,7 +57,7 @@ fun Modifier.liquidGlass(
     borderWidth: Dp = 1.dp,
 ): Modifier {
     val palette = LocalLiquidPalette.current
-    val opacity = LocalGlassOpacity.current.coerceIn(0.35f, 1f)
+    val opacity = LocalGlassOpacity.current.coerceIn(0f, 1f)
     val blur = palette.blurIntensity.coerceIn(0f, 1f)
     val transparency = palette.transparency.coerceIn(0.15f, 0.95f)
     val fill = when (palette.mode) {
@@ -84,7 +84,7 @@ fun Modifier.liquidGlass(
                     )
                 )
         }
-        AppThemeMode.SOLID -> Modifier.background(palette.surface)
+        AppThemeMode.SOLID -> Modifier.background(palette.surface.copy(alpha = opacity))
         AppThemeMode.SYNTHWAVE -> Modifier.background(
             Brush.verticalGradient(
                 0.0f to palette.surface.copy(alpha = (0.94f * opacity).coerceIn(0f, 1f)),
@@ -105,7 +105,7 @@ fun Modifier.liquidGlass(
         )
         AppThemeMode.SOLID -> Modifier.border(
             width = borderWidth,
-            color = Color.White.copy(alpha = 0.08f),
+            color = Color.White.copy(alpha = (0.08f * opacity).coerceIn(0f, 1f)),
             shape = shape,
         )
         AppThemeMode.SYNTHWAVE -> Modifier.border(

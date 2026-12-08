@@ -153,5 +153,9 @@ dependencies {
     implementation("androidx.browser:browser:1.8.0")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
 
+    // Ferramentas APK: assinatura v1/v2/v3 oficial do Android
+    implementation("com.android.tools.build:apksig:8.7.3")
+
+    testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

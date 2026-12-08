@@ -868,7 +868,7 @@ fun ExtractDialog(
  * de "Nova pasta" já entrando na pasta criada.
  */
 @Composable
-private fun FolderPickerDialog(
+fun FolderPickerDialog(
     initialDir: String,
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,

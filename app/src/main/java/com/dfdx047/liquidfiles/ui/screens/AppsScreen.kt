@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -128,8 +129,11 @@ import com.dfdx047.liquidfiles.ui.components.MediaThumbnail
 import com.dfdx047.liquidfiles.ui.components.VideoThumbnail
 import com.dfdx047.liquidfiles.ui.components.frostedScrollEdge
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.dialogs.ApkToolMode
+import com.dfdx047.liquidfiles.ui.dialogs.ApkToolsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DeleteDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
+import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.i18n.AppLang
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
@@ -179,6 +183,8 @@ fun AppsScreen(
     var contextItem by remember { mutableStateOf<LibraryItem?>(null) }
     var detailsTarget by remember { mutableStateOf<BackendEntry?>(null) }
     var deleteTargets by remember { mutableStateOf<List<BackendEntry>?>(null) }
+    var apkToolChooserPkg by remember { mutableStateOf<InstalledApp?>(null) }
+    var activeApkTool by remember { mutableStateOf<Triple<File, String, ApkToolMode>?>(null) }
 
     val hasSelection = if (ui.category == LibraryCategory.APPS) {
         ui.selection.isNotEmpty()
@@ -656,6 +662,16 @@ fun AppsScreen(
                         }
                         if (ui.selection.size == 1) {
                             GlassIconButton(
+                                icon = Icons.Rounded.Build,
+                                contentDescription = s("Ferramentas APK", "APK Tools", "Herramientas APK"),
+                                onClick = {
+                                    val pkg = ui.selection.first()
+                                    val app = ui.apps.firstOrNull { it.packageName == pkg }
+                                    if (app != null) apkToolChooserPkg = app
+                                },
+                                size = 40.dp,
+                            )
+                            GlassIconButton(
                                 icon = Icons.Rounded.Info,
                                 contentDescription = s("Info do sistema", "System info", "Info del sistema"),
                                 onClick = {
@@ -799,6 +815,90 @@ fun AppsScreen(
             onDelete = { items, toTrash ->
                 deleteTargets = null
                 viewModel.deleteMediaEntries(items, toTrash)
+            },
+        )
+    }
+
+    apkToolChooserPkg?.let { targetApp ->
+        GlassDialog(
+            onDismiss = { apkToolChooserPkg = null },
+            title = s("Ferramentas APK", "APK Tools", "Herramientas APK"),
+            confirmText = s("Fechar", "Close", "Cerrar"),
+            dismissText = s("Cancelar", "Cancel", "Cancelar"),
+            onConfirm = { apkToolChooserPkg = null },
+        ) {
+            val outDir = "/storage/emulated/0/LiquidFiles/Backups"
+            val apkFile = remember(targetApp.packageName) {
+                runCatching {
+                    File(context.packageManager.getApplicationInfo(targetApp.packageName, 0).sourceDir)
+                }.getOrNull()
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "${targetApp.label} (${targetApp.packageName})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                )
+                if (apkFile == null || !apkFile.isFile) {
+                    Text(
+                        text = s("APK não acessível diretamente.", "APK not directly accessible.", "APK no accesible."),
+                        color = Color(0xFFFF8A96),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                } else {
+                    listOf(
+                        Triple(ApkToolMode.CLONE, s("Clonar APK", "Clone APK", "Clonar APK"), Color(0xFF38BDF8)),
+                        Triple(ApkToolMode.SIGN, s("Assinar APK", "Sign APK", "Firmar APK"), Color(0xFF4ADE80)),
+                        Triple(
+                            ApkToolMode.INJECT_DOC_PROVIDER,
+                            s("Injetar DocumentsProvider", "Inject DocumentsProvider", "Inyectar DocumentsProvider"),
+                            Color(0xFFA78BFA),
+                        ),
+                    ).forEach { (toolMode, label, tint) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    apkToolChooserPkg = null
+                                    activeApkTool = Triple(apkFile, "${targetApp.label}.apk", toolMode)
+                                    viewModel.clearSelection()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Build, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                            Text(label, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    Text(
+                        text = s("Saída em: $outDir", "Output: $outDir", "Salida: $outDir"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+        }
+    }
+
+    activeApkTool?.let { (srcFile, name, toolMode) ->
+        ApkToolsDialog(
+            sourceApkFile = srcFile,
+            displayName = name,
+            mode = toolMode,
+            outputDir = "/storage/emulated/0/LiquidFiles/Backups",
+            onDismiss = { activeApkTool = null },
+            onCompleted = {},
+            onInstallOutput = { outApk ->
+                activeApkTool = null
+                runCatching {
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outApk)
+                    val intent = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }
             },
         )
     }

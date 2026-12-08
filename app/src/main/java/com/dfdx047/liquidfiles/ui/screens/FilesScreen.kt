@@ -105,6 +105,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Task
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.South
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Storage
@@ -206,9 +207,13 @@ import com.dfdx047.liquidfiles.ui.components.isWideLayout
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
 import com.dfdx047.liquidfiles.ui.dialogs.AddCloudDialog
+import com.dfdx047.liquidfiles.ui.dialogs.AddStorageDialog
+import com.dfdx047.liquidfiles.ui.dialogs.ApkToolMode
+import com.dfdx047.liquidfiles.ui.dialogs.ApkToolsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CompressDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFileDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFolderDialog
+import com.dfdx047.liquidfiles.ui.dialogs.CustomizeShortcutsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DeleteDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.ExtractDialog
@@ -268,6 +273,10 @@ fun FilesScreen(
     var archivePasswordDraft by remember { mutableStateOf("") }
     var isDragSelecting by remember { mutableStateOf(false) }
     var addCloudDialogOpen by remember { mutableStateOf(false) }
+    var addStorageDialogOpen by remember { mutableStateOf(false) }
+    var customizeShortcutsOpen by remember { mutableStateOf(false) }
+    var apkToolTarget by remember { mutableStateOf<Triple<java.io.File, String, ApkToolMode>?>(null) }
+    var apkToolDisplayName by remember { mutableStateOf("") }
     var sendToCloudEntries by remember { mutableStateOf<List<BackendEntry>?>(null) }
 
     // Revogação de permissão detectada ao voltar do sistema
@@ -428,11 +437,10 @@ fun FilesScreen(
         }
     }
 
-    // Botão físico/gesto de voltar — respeita a pilha da aba ATIVA (a página
-    // corrente do HorizontalPager é sincronizada com activeTabId): limpa a
-    // seleção, cancela o clipboard global ou sobe um diretório da aba atual.
+    // Botão físico/gesto de voltar:
+    // durante Mover/Copiar (clipboard ativo), navega normalmente pelas pastas sem cancelar a operação.
     BackHandler(
-        enabled = searchExpanded || (tab?.selectionActive == true) || ui.clipboard != null || (tab?.canGoBack == true)
+        enabled = searchExpanded || (tab?.selectionActive == true) || (tab?.canGoBack == true)
     ) {
         when {
             searchExpanded -> {
@@ -440,8 +448,7 @@ fun FilesScreen(
                 viewModel.setQuery("")
             }
             tab?.selectionActive == true -> viewModel.clearSelection()
-            ui.clipboard != null -> viewModel.cancelPending()
-            else -> viewModel.goBack()
+            tab?.canGoBack == true -> viewModel.goBack()
         }
     }
 
@@ -571,7 +578,9 @@ fun FilesScreen(
             ) {
                 ShortcutRow(
                     currentPath = tab.currentPath,
+                    settings = settings,
                     onClick = { viewModel.openAbsolute(it) },
+                    onCustomize = { customizeShortcutsOpen = true },
                 )
             }
 
@@ -965,6 +974,54 @@ fun FilesScreen(
                 CloudAccountStore.delete(context, accountId)
                 viewModel.onCloudAccountDeleted(accountId)
             },
+            onAddStorage = {
+                viewModel.hideSheet()
+                addStorageDialogOpen = true
+            },
+            onCustomizeShortcuts = {
+                viewModel.hideSheet()
+                customizeShortcutsOpen = true
+            },
+        )
+    }
+
+    if (addStorageDialogOpen) {
+        AddStorageDialog(
+            onDismiss = { addStorageDialogOpen = false },
+            onPickDocumentsProvider = { onPickSafFolder() },
+            onAddCloud = { addCloudDialogOpen = true },
+            onOpenNetwork = { onOpenNetwork() },
+            onCustomizeShortcuts = { customizeShortcutsOpen = true },
+        )
+    }
+
+    if (customizeShortcutsOpen) {
+        CustomizeShortcutsDialog(
+            initialDir = tab?.currentPath?.takeIf { it.startsWith("/") } ?: "/storage/emulated/0",
+            onDismiss = { customizeShortcutsOpen = false },
+        )
+    }
+
+    apkToolTarget?.let { (srcFile, outDir, toolMode) ->
+        ApkToolsDialog(
+            sourceApkFile = srcFile,
+            displayName = apkToolDisplayName,
+            mode = toolMode,
+            outputDir = outDir,
+            onDismiss = { apkToolTarget = null },
+            onCompleted = { viewModel.reloadAllTabs() },
+            onInstallOutput = { outApk ->
+                apkToolTarget = null
+                viewModel.inspectPackage(
+                    BackendEntry(
+                        name = outApk.name,
+                        path = outApk.absolutePath,
+                        isDirectory = false,
+                        size = outApk.length(),
+                        lastModified = outApk.lastModified(),
+                    ),
+                )
+            },
         )
     }
 
@@ -1096,6 +1153,33 @@ fun FilesScreen(
                         viewModel.transferEntriesToOtherTab(listOf(entry), move = true)
                     FileAction.SEND_TO_CLOUD ->
                         sendToCloudEntries = listOf(entry)
+                    FileAction.PIN_SHORTCUT -> {
+                        SettingsRepository.addCustomShortcut(
+                            label = entry.name,
+                            path = entry.path,
+                            showInTopBar = true,
+                            showInStorageSheet = true,
+                        )
+                        viewModel.showMessage(
+                            tr(
+                                "Atalho \"${entry.name}\" fixado",
+                                "Shortcut \"${entry.name}\" pinned",
+                                "Atajo \"${entry.name}\" fijado",
+                            ),
+                        )
+                    }
+                    FileAction.CLONE_APK -> viewModel.prepareLocalFileForTool(entry) { file, outDir ->
+                        apkToolDisplayName = entry.name
+                        apkToolTarget = Triple(file, outDir, ApkToolMode.CLONE)
+                    }
+                    FileAction.SIGN_APK -> viewModel.prepareLocalFileForTool(entry) { file, outDir ->
+                        apkToolDisplayName = entry.name
+                        apkToolTarget = Triple(file, outDir, ApkToolMode.SIGN)
+                    }
+                    FileAction.INJECT_DOC_PROVIDER -> viewModel.prepareLocalFileForTool(entry) { file, outDir ->
+                        apkToolDisplayName = entry.name
+                        apkToolTarget = Triple(file, outDir, ApkToolMode.INJECT_DOC_PROVIDER)
+                    }
                 }
             },
             onDismiss = { contextMenuEntry = null },
@@ -2320,18 +2404,34 @@ private data class Shortcut(val label: String, val path: String, val icon: Image
 @Composable
 private fun ShortcutRow(
     currentPath: String,
+    settings: AppSettings,
     onClick: (String) -> Unit,
+    onCustomize: () -> Unit,
 ) {
     val lang = LocalAppLang.current
-    val shortcuts = remember(lang) {
+    val shortcuts = remember(lang, settings.hiddenBuiltinShortcuts, settings.customShortcuts) {
         fun pub(type: String) = Environment.getExternalStoragePublicDirectory(type).absolutePath
-        listOf(
-            Shortcut(tr("Interno", "Internal", "Interno", lang), "/storage/emulated/0", Icons.Rounded.PhoneAndroid),
-            Shortcut(tr("Downloads", "Downloads", "Descargas", lang), pub(Environment.DIRECTORY_DOWNLOADS), Icons.Rounded.Download),
-            Shortcut(tr("Documentos", "Documents", "Documentos", lang), pub(Environment.DIRECTORY_DOCUMENTS), Icons.Rounded.Description),
-            Shortcut(tr("Imagens", "Pictures", "Imágenes", lang), pub(Environment.DIRECTORY_PICTURES), Icons.Rounded.Image),
-            Shortcut(tr("Músicas", "Music", "Música", lang), pub(Environment.DIRECTORY_MUSIC), Icons.Rounded.MusicNote),
-        )
+        val builtins = buildList {
+            if ("INTERNAL" !in settings.hiddenBuiltinShortcuts) {
+                add(Shortcut(tr("Interno", "Internal", "Interno", lang), "/storage/emulated/0", Icons.Rounded.PhoneAndroid))
+            }
+            if ("DOWNLOADS" !in settings.hiddenBuiltinShortcuts) {
+                add(Shortcut(tr("Downloads", "Downloads", "Descargas", lang), pub(Environment.DIRECTORY_DOWNLOADS), Icons.Rounded.Download))
+            }
+            if ("DOCUMENTS" !in settings.hiddenBuiltinShortcuts) {
+                add(Shortcut(tr("Documentos", "Documents", "Documentos", lang), pub(Environment.DIRECTORY_DOCUMENTS), Icons.Rounded.Description))
+            }
+            if ("PICTURES" !in settings.hiddenBuiltinShortcuts) {
+                add(Shortcut(tr("Imagens", "Pictures", "Imágenes", lang), pub(Environment.DIRECTORY_PICTURES), Icons.Rounded.Image))
+            }
+            if ("MUSIC" !in settings.hiddenBuiltinShortcuts) {
+                add(Shortcut(tr("Músicas", "Music", "Música", lang), pub(Environment.DIRECTORY_MUSIC), Icons.Rounded.MusicNote))
+            }
+        }
+        val custom = settings.customShortcuts
+            .filter { it.showInTopBar }
+            .map { Shortcut(it.label, it.path, Icons.Rounded.Folder) }
+        (builtins + custom).distinctBy { it.path }
     }
     LazyRow(
         modifier = Modifier
@@ -2339,6 +2439,7 @@ private fun ShortcutRow(
             .padding(vertical = 4.dp),
         contentPadding = PaddingValues(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         items(shortcuts, key = { it.path }) { shortcut ->
             GlassChip(
@@ -2346,6 +2447,14 @@ private fun ShortcutRow(
                 onClick = { onClick(shortcut.path) },
                 icon = shortcut.icon,
                 selected = currentPath == shortcut.path,
+            )
+        }
+        item(key = "__customize_shortcuts__") {
+            GlassIconButton(
+                icon = Icons.Rounded.Tune,
+                contentDescription = s("Personalizar atalhos", "Customize shortcuts", "Personalizar atajos"),
+                onClick = onCustomize,
+                size = 34.dp,
             )
         }
     }

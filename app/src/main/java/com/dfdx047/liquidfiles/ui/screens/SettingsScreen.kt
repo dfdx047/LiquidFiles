@@ -753,9 +753,9 @@ private fun SettingsBody(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = s(
-                                "Controla quão opaca ou translúcida fica a barra de tarefas/ações inferior (35% a 100%).",
-                                "Controls how opaque or translucent the bottom taskbar/action bar is (35% to 100%).",
-                                "Controla qué tan opaca o translúcida se ve la barra inferior de tareas/acciones (35% a 100%).",
+                                "Controla quão opaca ou translúcida fica a barra de tarefas/ações inferior (0% a 100%).",
+                                "Controls how opaque or translucent the bottom taskbar/action bar is (0% to 100%).",
+                                "Controla qué tan opaca o translúcida se ve la barra inferior de tareas/acciones (0% a 100%).",
                             ),
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelSmall,
@@ -764,7 +764,7 @@ private fun SettingsBody(
                             value = opacityDraft,
                             onValueChange = { opacityDraft = it },
                             onValueChangeFinished = { SettingsRepository.setBottomBarOpacity(opacityDraft) },
-                            valueRange = 0.35f..1f,
+                            valueRange = 0f..1f,
                             colors = SliderDefaults.colors(
                                 thumbColor = palette.accent,
                                 activeTrackColor = palette.accent,
@@ -773,7 +773,7 @@ private fun SettingsBody(
                         )
                         Row {
                             Text(
-                                text = "35%",
+                                text = "0%",
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall,
                             )

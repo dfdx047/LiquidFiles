@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.UUID
 
 /** Modos de tema disponíveis no seletor de Aparência. */
 enum class AppThemeMode(val rotulo: String) {
@@ -70,6 +71,16 @@ data class SavedSafFolder(
     val uri: String,
     val label: String,
     val addedAt: Long,
+)
+
+/** Atalho de pasta personalizado exibível na barra de atalhos e/ou gaveta de armazenamentos. */
+@Serializable
+data class CustomShortcut(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    val path: String,
+    val showInTopBar: Boolean = true,
+    val showInStorageSheet: Boolean = true,
 )
 
 /** Preferências do app (estado imutável publicado pelo repository). */
@@ -131,6 +142,10 @@ data class AppSettings(
     val ignoredUpdateVersion: String? = null,
     /** Timestamp da última verificação automática de atualização. */
     val lastUpdateCheckAt: Long = 0L,
+    /** Atalhos de pastas personalizados adicionados pelo usuário. */
+    val customShortcuts: List<CustomShortcut> = emptyList(),
+    /** Chaves de atalhos embutidos ocultados pelo usuário ("INTERNAL", "DOWNLOADS", "DOCUMENTS", "PICTURES", "MUSIC"). */
+    val hiddenBuiltinShortcuts: Set<String> = emptySet(),
 ) {
     fun viewModeFor(context: ViewModeContext): ViewMode = viewModes[context] ?: ViewMode.LIST
     fun isGridFor(context: ViewModeContext): Boolean = viewModeFor(context) == ViewMode.GRID
@@ -172,6 +187,8 @@ object SettingsRepository {
     private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     private const val KEY_IGNORED_UPDATE_VERSION = "ignored_update_version"
     private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
+    private const val KEY_CUSTOM_SHORTCUTS = "custom_shortcuts_json"
+    private const val KEY_HIDDEN_BUILTIN_SHORTCUTS = "hidden_builtin_shortcuts_json"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -205,7 +222,7 @@ object SettingsRepository {
             },
             showHiddenByDefault = p.getBoolean(KEY_SHOW_HIDDEN, false),
             lastOpenedPath = p.getString(KEY_LAST_PATH, null)?.takeIf { it.isNotBlank() },
-            bottomBarOpacity = p.getFloat(KEY_BOTTOM_BAR_OPACITY, 0.85f).coerceIn(0.35f, 1f),
+            bottomBarOpacity = p.getFloat(KEY_BOTTOM_BAR_OPACITY, 0.85f).coerceIn(0f, 1f),
             topBarCompact = p.getBoolean(KEY_TOPBAR_COMPACT, false),
             dualPanelEnabled = p.getBoolean(KEY_DUAL_PANEL, false),
             fabStyle = enumOr(FabStyle.CAPSULA) {
@@ -239,6 +256,8 @@ object SettingsRepository {
             autoCheckUpdates = p.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
             ignoredUpdateVersion = p.getString(KEY_IGNORED_UPDATE_VERSION, null)?.takeIf { it.isNotBlank() },
             lastUpdateCheckAt = p.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L),
+            customShortcuts = decodeCustomShortcuts(p.getString(KEY_CUSTOM_SHORTCUTS, null)),
+            hiddenBuiltinShortcuts = decodeStringSet(p.getString(KEY_HIDDEN_BUILTIN_SHORTCUTS, null)),
         )
         migrateLegacySafStore(appCtx, p)
     }
@@ -282,7 +301,7 @@ object SettingsRepository {
     fun setShowHiddenByDefault(enabled: Boolean) = update { copy(showHiddenByDefault = enabled) }
 
     fun setBottomBarOpacity(opacity: Float) =
-        update { copy(bottomBarOpacity = opacity.coerceIn(0.35f, 1f)) }
+        update { copy(bottomBarOpacity = opacity.coerceIn(0f, 1f)) }
 
     fun setTopBarCompact(compact: Boolean) = update { copy(topBarCompact = compact) }
 
@@ -365,6 +384,55 @@ object SettingsRepository {
         }
     }
 
+    fun addCustomShortcut(
+        label: String,
+        path: String,
+        showInTopBar: Boolean = true,
+        showInStorageSheet: Boolean = true,
+    ) {
+        val cleanPath = path.trimEnd('/').ifBlank { "/" }
+        val cleanLabel = label.trim().ifBlank {
+            cleanPath.substringAfterLast('/').ifBlank { "Pasta" }
+        }
+        update {
+            val idx = customShortcuts.indexOfFirst { it.path == cleanPath }
+            val next = if (idx >= 0) {
+                customShortcuts.toMutableList().apply {
+                    this[idx] = this[idx].copy(
+                        label = cleanLabel,
+                        showInTopBar = showInTopBar,
+                        showInStorageSheet = showInStorageSheet,
+                    )
+                }
+            } else {
+                customShortcuts + CustomShortcut(
+                    label = cleanLabel,
+                    path = cleanPath,
+                    showInTopBar = showInTopBar,
+                    showInStorageSheet = showInStorageSheet,
+                )
+            }
+            copy(customShortcuts = next)
+        }
+    }
+
+    fun removeCustomShortcut(id: String) = update {
+        copy(customShortcuts = customShortcuts.filterNot { it.id == id })
+    }
+
+    fun updateCustomShortcut(shortcut: CustomShortcut) = update {
+        copy(customShortcuts = customShortcuts.map { if (it.id == shortcut.id) shortcut else it })
+    }
+
+    fun toggleBuiltinShortcut(key: String) = update {
+        val next = if (key in hiddenBuiltinShortcuts) {
+            hiddenBuiltinShortcuts - key
+        } else {
+            hiddenBuiltinShortcuts + key
+        }
+        copy(hiddenBuiltinShortcuts = next)
+    }
+
     /** Registra a última pasta aberta em modo LOCAL (para StartupFolder.LAST_OPENED). */
     fun rememberOpenedPath(path: String) {
         val clean = path.trim().ifEmpty { return }
@@ -407,6 +475,8 @@ object SettingsRepository {
             .putBoolean(KEY_AUTO_CHECK_UPDATES, next.autoCheckUpdates)
             .putString(KEY_IGNORED_UPDATE_VERSION, next.ignoredUpdateVersion)
             .putLong(KEY_LAST_UPDATE_CHECK_AT, next.lastUpdateCheckAt)
+            .putString(KEY_CUSTOM_SHORTCUTS, encodeCustomShortcuts(next.customShortcuts))
+            .putString(KEY_HIDDEN_BUILTIN_SHORTCUTS, encodeStringSet(next.hiddenBuiltinShortcuts))
         ViewModeContext.entries.forEach { ctx ->
             editor.putString(ctx.prefKey, next.viewModeFor(ctx).name)
         }
@@ -421,6 +491,24 @@ object SettingsRepository {
 
     private fun encodeSafFolders(folders: List<SavedSafFolder>): String =
         runCatching { json.encodeToString(folders) }.getOrDefault("[]")
+
+    private fun decodeCustomShortcuts(raw: String?): List<CustomShortcut> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<CustomShortcut>>(raw) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun encodeCustomShortcuts(list: List<CustomShortcut>): String =
+        runCatching { json.encodeToString(list) }.getOrDefault("[]")
+
+    private fun decodeStringSet(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching { json.decodeFromString<Set<String>>(raw) }
+            .getOrDefault(emptySet())
+    }
+
+    private fun encodeStringSet(set: Set<String>): String =
+        runCatching { json.encodeToString(set) }.getOrDefault("[]")
 
     private fun releasePersistedSafPermission(uriString: String) {
         val resolver = appContext?.contentResolver ?: return

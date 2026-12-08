@@ -95,3 +95,8 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
 -dontwarn com.google.android.gms.**
+
+# ---------- Ferramentas APK (apksig / AXML / DocProvider) ----------
+-keep class com.dfdx047.liquidfiles.data.apk.** { *; }
+-keep class com.android.apksig.** { *; }
+-dontwarn com.android.apksig.**

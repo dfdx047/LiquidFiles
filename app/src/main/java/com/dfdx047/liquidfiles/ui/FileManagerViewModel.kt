@@ -1957,6 +1957,55 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Resolve um arquivo local (ou copia temporariamente de qualquer backend) para uso em Ferramentas APK. */
+    fun prepareLocalFileForTool(
+        entry: BackendEntry,
+        onReady: (sourceFile: File, outputDir: String) -> Unit,
+    ) {
+        val tab = activeTab ?: return
+        val backend = router.backendFor(tab.mode, tab.safRootId)
+        if (backend == null) {
+            showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
+            return
+        }
+        val localOutDir = if (tab.mode == BackendMode.LOCAL && entry.path.startsWith("/")) {
+            File(entry.path).parent ?: "/storage/emulated/0/Download"
+        } else {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+        }
+        viewModelScope.launch {
+            var showedBusy = false
+            val debounceJob = launch {
+                delay(250L)
+                showedBusy = true
+                uiState = uiState.copy(
+                    busyMessage = tr(
+                        "Preparando ${entry.name}…",
+                        "Preparing ${entry.name}…",
+                        "Preparando ${entry.name}…",
+                    ),
+                )
+            }
+            val res = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        try {
+                            resolveLocalFile(backend, entry.path)?.file
+                                ?: error(tr("Arquivo indisponível", "File unavailable", "Archivo no disponible"))
+                        } finally {
+                            backend.close()
+                        }
+                    }
+                }
+            } finally {
+                debounceJob.cancel()
+                if (showedBusy) uiState = uiState.copy(busyMessage = null)
+            }
+            res.onSuccess { file -> onReady(file, localOutDir) }
+                .onFailure { err -> showMessage(err.message ?: "APK preparation failed") }
+        }
+    }
+
     /** Fecha o inspetor de pacotes e limpa eventual cópia temporária. */
     fun dismissPackageInspector() {
         runCatching { inspectedPackageTempFile?.delete() }

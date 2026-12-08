@@ -1,10 +1,11 @@
 # PROGRESS.md — LiquidFiles
 
-## Próxima Rodada — Feedback do Usuário (pós v0.5.0-beta)
+## 2026-12-08 — Ferramentas APK (Clonar, Assinar, Injetar DocumentsProvider), Adicionar Armazenamento & Correções UX
 
-- **Taskbar transparente no modo Solid**: investigar por que a preferência de taskbar/barra transparente não está aplicando no tema sólido.
-- **Personalização de atalhos e armazenamentos**: permitir adicionar e remover atalhos personalizados de pastas e seções de armazenamentos.
-- **Botão Voltar ao mover/copiar**: enquanto houver arquivos no clipboard (`mover`/`copiar`), o botão Voltar deve subir uma pasta na navegação em vez de cancelar a operação (manter apenas botão explícito de Cancelar).
+- **Suíte de Ferramentas APK (`data/apk/`)**: `AxmlEditor` (parser/patcher/serializador de `AndroidManifest.xml` binário), `ApkSignerEngine` (`apksig` v1/v2/v3 com keystore PKCS#12 RSA-2048 automática ou personalizada) e `ApkPatcher` (zipalign 4B/16KB + `Clonar APK`, `Assinar APK` e `Injetar DocumentsProvider` com DEX `InjectedDocumentsProvider` compilado em `assets/docprovider/liquid_doc_provider.dex`), integrados em `ApkToolsDialog`, `FileActionsSheet` e `AppsScreen`.
+- **Adicionar Armazenamento Unificado**: novo `AddStorageDialog` acessível em `StorageModeSheet` reunindo **DocumentsProvider / SAF**, **Nuvem**, **Rede Local (SMB/FTP)** e **Atalho de Pasta**.
+- **Correções de UX**: transparência da taskbar (`0%`–`100%`) corrigida no tema **Sólido** (`LiquidGlass.kt`/`SettingsScreen`), botão Voltar passa a subir diretórios durante Mover/Copiar (`FilesScreen`), e novo `CustomizeShortcutsDialog` + ação **Fixar nos atalhos** para adicionar/remover atalhos de pastas e armazenamentos (`CustomShortcut` em `SettingsRepository`).
+- **Validação real no HONOR**: build Release R8 aprovado, `apksigner verify` + `aapt2 dump xmltree` + instalação paralela do clone `com.dfdx047.liquidfiles.clonetest` com `InjectedDocumentsProvider` validados ao vivo no HONOR Magic 7 Pro.
 
 ## 2026-12-08 — Nuvem Modular (Drive / OneDrive / Dropbox / WebDAV / S3), Sheet Enxuta & Inspeção Instantânea
 
