@@ -74,6 +74,10 @@ class FileOperationService : Service() {
     @Volatile
     private var stopping: Boolean = false
 
+    private var lastNotifAt: Long = 0L
+    private var lastNotifTaskId: String? = null
+    private var lastNotifStatus: TaskStatus? = null
+
     private val router by lazy { BackendRouter(applicationContext) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -291,11 +295,34 @@ class FileOperationService : Service() {
                 ),
             )
 
-            val total = sources.sumOf { (backend, entry) -> totalSizeOf(backend, entry) }
-            TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, progress = 0f) }
+            TaskQueueManager.updateTask(task.id) {
+                it.copy(
+                    totalBytes = 0L,
+                    bytesProcessed = 0L,
+                    progress = 0f,
+                    currentItemName = tr("Calculando tamanho…", "Calculating size…", "Calculando tamaño…"),
+                )
+            }
+            val sourceSizes = sources.map { (backend, entry) -> totalSizeOf(backend, entry) }
+            val byteTotal = sourceSizes.sum()
+            val countMode = byteTotal <= 0L
+            val effectiveTotal = if (countMode) sources.size.toLong().coerceAtLeast(1L) else byteTotal
+            TaskQueueManager.updateTask(task.id) {
+                it.copy(totalBytes = effectiveTotal, bytesProcessed = 0L, progress = 0f)
+            }
 
-            for ((backend, entry) in sources) {
-                processItem(task, ctx, backend, entry, destBackend, task.destPath, move)
+            sources.forEachIndexed { index, (backend, entry) ->
+                processItem(
+                    task = task,
+                    ctx = ctx,
+                    srcBackend = backend,
+                    src = entry,
+                    dstBackend = destBackend,
+                    dstDir = task.destPath,
+                    move = move,
+                    precomputedSize = sourceSizes[index],
+                    countMode = countMode,
+                )
             }
         } finally {
             created.forEach { backend -> runCatching { backend.close() } }
@@ -315,6 +342,8 @@ class FileOperationService : Service() {
         dstBackend: FileBackend,
         dstDir: String,
         move: Boolean,
+        precomputedSize: Long? = null,
+        countMode: Boolean = false,
     ): Boolean {
         ensureRunning(task.id, ctx)
         var targetPath = joinPathFor(dstBackend, dstDir, src.name)
@@ -367,7 +396,7 @@ class FileOperationService : Service() {
             }
         }
 
-        val size = src.size.coerceAtLeast(0L)
+        val size = (precomputedSize ?: src.size).coerceAtLeast(0L)
 
         // ---- MOVE no mesmo espaço de nomes: mv nativo (exceto MERGE em pastas existentes)
         if (move && sameNamespace(srcBackend, dstBackend) && dstBackend.mode != BackendMode.SAF &&
@@ -376,7 +405,7 @@ class FileOperationService : Service() {
             if (!dstBackend.move(src.path, targetPath)) error(
                 tr("Falha ao mover ${src.path}", "Failed to move ${src.path}", "Error al mover ${src.path}"),
             )
-            ctx.bytesProcessed += size
+            ctx.bytesProcessed += if (countMode) 1L else size
             publishProgress(task.id, ctx, src.name, force = true)
             return true
         }
@@ -393,14 +422,18 @@ class FileOperationService : Service() {
             }
             var allChildrenProcessed = true
             for (child in srcBackend.list(src.path)) {
-                if (!processItem(task, ctx, srcBackend, child, dstBackend, targetPath, move)) {
+                if (!processItem(task, ctx, srcBackend, child, dstBackend, targetPath, move, countMode = countMode)) {
                     allChildrenProcessed = false
                 }
             }
             if (move && allChildrenProcessed) srcBackend.delete(src.path)
             return allChildrenProcessed
         } else {
-            copyFileWithProgress(task, ctx, srcBackend, src.path, dstBackend, targetPath)
+            copyFileWithProgress(task, ctx, srcBackend, src.path, dstBackend, targetPath, src.name)
+            if (countMode) {
+                ctx.bytesProcessed += 1L
+                publishProgress(task.id, ctx, src.name, force = true)
+            }
             if (move) srcBackend.delete(src.path)
             return true
         }
@@ -465,6 +498,7 @@ class FileOperationService : Service() {
         srcPath: String,
         dstBackend: FileBackend,
         dstPath: String,
+        displayName: String,
     ) {
         val input = srcBackend.openInputStream(srcPath) ?: error(
             tr("Falha ao abrir $srcPath", "Failed to open $srcPath", "Error al abrir $srcPath"),
@@ -475,8 +509,10 @@ class FileOperationService : Service() {
                 tr("Falha ao criar $dstPath", "Failed to create $dstPath", "Error al crear $dstPath"),
             )
         }
-        var windowBytes = 0L
-        var windowStart = System.currentTimeMillis()
+        publishProgress(task.id, ctx, displayName, force = true)
+        if (ctx.speedWindowStart == 0L) {
+            ctx.speedWindowStart = System.currentTimeMillis()
+        }
         try {
             input.use { i ->
                 output.use { o ->
@@ -487,15 +523,15 @@ class FileOperationService : Service() {
                         if (read < 0) break
                         o.write(buffer, 0, read)
                         ctx.bytesProcessed += read
-                        windowBytes += read
+                        ctx.speedWindowBytes += read
                         val now = System.currentTimeMillis()
-                        val elapsed = now - windowStart
-                        if (elapsed >= 500) {
-                            ctx.speed = windowBytes * 1000L / elapsed
-                            windowBytes = 0L
-                            windowStart = now
+                        val elapsed = now - ctx.speedWindowStart
+                        if (elapsed >= 250L) {
+                            ctx.speed = ctx.speedWindowBytes * 1000L / elapsed
+                            ctx.speedWindowBytes = 0L
+                            ctx.speedWindowStart = now
                         }
-                        publishProgress(task.id, ctx, null)
+                        publishProgress(task.id, ctx, displayName)
                     }
                     o.flush()
                 }
@@ -505,8 +541,7 @@ class FileOperationService : Service() {
             runCatching { dstBackend.delete(dstPath) }
             throw t
         } finally {
-            ctx.speed = 0L
-            publishProgress(task.id, ctx, null, force = true)
+            publishProgress(task.id, ctx, displayName, force = true)
         }
     }
 
@@ -536,6 +571,14 @@ class FileOperationService : Service() {
                 ),
             )
         ensureRunning(task.id, ctx)
+        TaskQueueManager.updateTask(task.id) {
+            it.copy(
+                totalBytes = 0L,
+                bytesProcessed = 0L,
+                progress = 0f,
+                currentItemName = tr("Preparando…", "Preparing…", "Preparando…"),
+            )
+        }
         JvmArchiveEngine().extract(archivePath, options, ArchiveProgressBridge(task.id))
         ensureRunning(task.id, ctx)
     }
@@ -554,6 +597,14 @@ class FileOperationService : Service() {
                 ),
             )
         ensureRunning(task.id, ctx)
+        TaskQueueManager.updateTask(task.id) {
+            it.copy(
+                totalBytes = 0L,
+                bytesProcessed = 0L,
+                progress = 0f,
+                currentItemName = tr("Preparando…", "Preparing…", "Preparando…"),
+            )
+        }
         JvmArchiveEngine().compress(
             task.sourcePaths,
             task.destPath,
@@ -753,6 +804,12 @@ class FileOperationService : Service() {
                 it.status == TaskStatus.PAUSED ||
                 it.status == TaskStatus.WAITING_CONFLICT
         }
+        val now = System.currentTimeMillis()
+        val stateChanged = active?.id != lastNotifTaskId || active?.status != lastNotifStatus
+        if (!stateChanged && now - lastNotifAt < 250L) return
+        lastNotifAt = now
+        lastNotifTaskId = active?.id
+        lastNotifStatus = active?.status
         val queuedCount = tasks.count { it.status == TaskStatus.QUEUED }
         val manager = getSystemService(NotificationManager::class.java) ?: return
         runCatching {
@@ -761,6 +818,12 @@ class FileOperationService : Service() {
     }
 
     private fun buildNotification(running: FileTask?, queuedCount: Int): Notification {
+        val isIndeterminate = running == null || running.isIndeterminate
+        val pct = if (running != null && !isIndeterminate) {
+            "${(running.progress.coerceIn(0f, 1f) * 100).toInt()}%"
+        } else {
+            ""
+        }
         val text = when {
             running == null ->
                 if (queuedCount > 0) {
@@ -786,6 +849,7 @@ class FileOperationService : Service() {
                 ).trim()
             else -> listOf(
                 running.currentItemName.ifBlank { tr("Preparando…", "Preparing…", "Preparando…") },
+                pct,
                 formatSpeed(running.speedBytesPerSec),
             ).filter { it.isNotBlank() }.joinToString(" · ")
         }
@@ -800,7 +864,7 @@ class FileOperationService : Service() {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(running?.title ?: "LiquidFiles")
             .setContentText(text)
-            .setProgress(10_000, ((running?.progress ?: 0f).coerceIn(0f, 1f) * 10_000).toInt(), running == null)
+            .setProgress(10_000, ((running?.progress ?: 0f).coerceIn(0f, 1f) * 10_000).toInt(), isIndeterminate)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -843,12 +907,24 @@ class FileOperationService : Service() {
 
         private var lastBytes = 0L
         private var lastSampleAt = 0L
+        private var lastUpdateAt = 0L
+        private var lastFile: String? = null
         private var speed = 0L
 
         override fun onProgress(progress: ArchiveProgress) {
-            val status = TaskQueueManager.taskById(taskId)?.status
-            if (status == null || status == TaskStatus.CANCELLED) {
-                throw TaskCancelledException()
+            while (true) {
+                val status = TaskQueueManager.taskById(taskId)?.status
+                when (status) {
+                    null, TaskStatus.CANCELLED -> throw TaskCancelledException()
+                    TaskStatus.PAUSED -> {
+                        if (speed != 0L) {
+                            speed = 0L
+                            TaskQueueManager.updateTask(taskId) { it.copy(speedBytesPerSec = 0L) }
+                        }
+                        Thread.sleep(200L)
+                    }
+                    else -> break
+                }
             }
             val now = System.currentTimeMillis()
             if (lastSampleAt == 0L) {
@@ -856,21 +932,29 @@ class FileOperationService : Service() {
                 lastBytes = progress.bytesProcessed
             }
             val elapsed = now - lastSampleAt
-            if (elapsed >= 500L) {
+            if (elapsed >= 250L) {
                 speed = ((progress.bytesProcessed - lastBytes) * 1000L / elapsed)
                     .coerceAtLeast(0L)
                 lastBytes = progress.bytesProcessed
                 lastSampleAt = now
             }
+            val done = progress.totalBytes > 0L && progress.bytesProcessed >= progress.totalBytes
+            val fileChanged = progress.currentFile != null && progress.currentFile != lastFile
+            if (!done && !fileChanged && now - lastUpdateAt < 100L) return
+            lastUpdateAt = now
+            lastFile = progress.currentFile
             TaskQueueManager.updateTask(taskId) { t ->
+                val computedProgress = if (progress.totalBytes > 0L) {
+                    progress.fraction
+                } else {
+                    t.progress
+                }
                 t.copy(
                     bytesProcessed = progress.bytesProcessed.coerceAtLeast(0L),
                     totalBytes = progress.totalBytes.coerceAtLeast(0L),
                     speedBytesPerSec = speed,
                     currentItemName = progress.currentFile ?: t.currentItemName,
-                    // Total desconhecido (ex.: TAR sem listagem prévia): mantém o
-                    // progresso anterior em vez de zerar a barra.
-                    progress = if (progress.totalBytes > 0L) progress.fraction else t.progress,
+                    progress = computedProgress,
                 )
             }
         }
@@ -881,6 +965,8 @@ class FileOperationService : Service() {
         var bytesProcessed: Long = 0L
         var speed: Long = 0L
         var lastPublish: Long = 0L
+        var speedWindowBytes: Long = 0L
+        var speedWindowStart: Long = 0L
     }
 
     companion object {

@@ -25,6 +25,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,10 +50,12 @@ import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewHeadline
 import androidx.compose.material.icons.rounded.ViewStream
@@ -93,6 +97,7 @@ import com.dfdx047.liquidfiles.data.update.AppUpdater
 import com.dfdx047.liquidfiles.data.update.UpdateCheckResult
 import com.dfdx047.liquidfiles.data.update.UpdateInfo
 import com.dfdx047.liquidfiles.ui.components.GlassButton
+import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.dialogs.UpdateDialog
 import kotlinx.coroutines.launch
@@ -128,7 +133,10 @@ import kotlin.math.roundToInt
  * LiquidFiles" que abre a sub-tela dedicada.
  */
 @Composable
-fun SettingsScreen(onClose: () -> Unit) {
+fun SettingsScreen(
+    onClose: () -> Unit,
+    onOpenOnboarding: () -> Unit = {},
+) {
     var showAbout by remember { mutableStateOf(false) }
 
     // Pilha de voltar real: "Sobre" fecha primeiro e volta para Configurações;
@@ -156,13 +164,22 @@ fun SettingsScreen(onClose: () -> Unit) {
         if (about) {
             AboutScreen(onBack = { showAbout = false })
         } else {
-            SettingsBody(onClose = onClose, onOpenAbout = { showAbout = true })
+            SettingsBody(
+                onClose = onClose,
+                onOpenAbout = { showAbout = true },
+                onOpenOnboarding = onOpenOnboarding,
+            )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
+private fun SettingsBody(
+    onClose: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onOpenOnboarding: () -> Unit,
+) {
     val settings by SettingsRepository.settings.collectAsState()
 
     val palette = LocalLiquidPalette.current
@@ -496,8 +513,59 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     }
                 }
 
-                // ------------------------------------------------ Visualização e layout
-                SectionLabel(s("VISUALIZAÇÃO E LAYOUT", "VIEW & LAYOUT", "VISTA Y DISEÑO"))
+                // ------------------------------------------------ Visualização e interação
+                SectionLabel(s("VISUALIZAÇÃO E INTERAÇÃO", "VIEW & INTERACTION", "VISTA E INTERACCIÓN"))
+
+                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = s("Idioma do aplicativo", "App language", "Idioma de la app"),
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                null to s("Automático", "Auto", "Automático"),
+                                "pt" to "Português",
+                                "en" to "English",
+                                "es" to "Español",
+                            ).forEach { (code, label) ->
+                                GlassChip(
+                                    text = label,
+                                    selected = settings.appLanguage == code,
+                                    onClick = { SettingsRepository.setAppLanguage(code) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SwitchRow(
+                    title = s(
+                        "Deslizar para selecionar",
+                        "Drag to select",
+                        "Deslizar para seleccionar",
+                    ),
+                    subtitle = s(
+                        "Pressionar e segurar um item permite deslizar o dedo pela lista ou grade para selecionar vários itens.",
+                        "Long-pressing an item lets you drag across the list or grid to select multiple items.",
+                        "Mantener pulsado un elemento permite deslizar el dedo por la lista o cuadrícula para seleccionar varios.",
+                    ),
+                    checked = settings.dragToSelectEnabled,
+                    onCheckedChange = { SettingsRepository.setDragToSelectEnabled(it) },
+                )
 
                 SwitchRow(
                     title = s(
@@ -999,8 +1067,66 @@ private fun SettingsBody(onClose: () -> Unit, onOpenAbout: () -> Unit) {
                     )
                 }
 
-                // ------------------------------------------------ Sobre (card clicável)
+                // ------------------------------------------------ Assistente inicial + Sobre
                 SectionLabel(s("SOBRE", "ABOUT", "ACERCA DE"))
+
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenOnboarding),
+                    shape = RoundedCornerShape(22.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.accent.copy(alpha = 0.14f))
+                                .border(
+                                    1.dp,
+                                    palette.accent.copy(alpha = 0.35f),
+                                    RoundedCornerShape(14.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = s(
+                                    "Assistente de configuração inicial",
+                                    "Initial setup wizard",
+                                    "Asistente de configuración inicial",
+                                ),
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = s(
+                                    "Rever idioma, tema, layout e gestos com prévia ao vivo",
+                                    "Revisit language, theme, layout, and gestures with live preview",
+                                    "Revisar idioma, tema, diseño y gestos con vista previa",
+                                ),
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = TextSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
 
                 LiquidGlassCard(
                     modifier = Modifier

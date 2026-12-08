@@ -11,6 +11,7 @@ import com.dfdx047.liquidfiles.data.settings.AccentColor
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
 import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
+import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskType
@@ -21,6 +22,8 @@ enum class AppLang { PT, EN, ES }
 /** Identificação centralizada de idioma com fallback global garantido para Inglês (`en`). */
 object AppLanguage {
     fun resolve(context: Context? = null): String {
+        val override = SettingsRepository.settings.value.appLanguage
+        if (override == "pt" || override == "es" || override == "en") return override
         val locale = context?.resources?.configuration?.locales?.takeIf { !it.isEmpty }?.get(0)
             ?: Locale.getDefault()
         val lang = locale.language.lowercase(Locale.ROOT)
@@ -45,6 +48,11 @@ fun AppLang.code(): String = when (this) {
 }
 
 fun currentAppLang(locale: Locale = Locale.getDefault()): AppLang {
+    when (SettingsRepository.settings.value.appLanguage) {
+        "pt" -> return AppLang.PT
+        "es" -> return AppLang.ES
+        "en" -> return AppLang.EN
+    }
     val lang = locale.language.lowercase(Locale.ROOT)
     return when {
         lang.startsWith("pt") -> AppLang.PT

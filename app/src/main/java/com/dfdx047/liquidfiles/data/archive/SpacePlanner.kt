@@ -23,6 +23,13 @@ object SpacePlanner {
     private const val MB = 1024L * 1024L
 
     /**
+     * Crédito conservador para extração no local: parte do espaço ocupado pelo
+     * arquivo compactado é liberada conforme o original é truncado/removido no
+     * modo In-Place. O maior item individual ainda precisa caber inteiro.
+     */
+    private const val INPLACE_SHRINK_CREDIT_DIVISOR = 2L
+
+    /**
      * Monta o [SpacePlan] para extrair [entries] de [archivePath] em [destDir].
      *
      * Não lança exceção por falta de espaço — isso é exatamente o que o plano
@@ -54,10 +61,16 @@ object SpacePlanner {
         val archiveStats = runCatching { StatFs(nearestExistingAncestor(archiveParent).path) }.getOrNull()
         val archiveAvailableBytes = archiveStats?.let { it.blockSizeLong * it.availableBlocksLong } ?: 0L
 
+        val archiveTotalSize = totalArchiveDiskSize(archiveFile)
+        val largestEntry = entries.asSequence()
+            .filter { !it.isDirectory }
+            .maxOfOrNull { it.sizeBytes.coerceAtLeast(0L) } ?: 0L
+
         val requiredNormalBytes = totalUncompressed
-        // Conservador: o motor JVM só trunca/apaga o original após concluir a extração,
-        // então o modo in-place ainda exige espaço completo no volume do arquivo.
-        val requiredInPlaceBytes = totalUncompressed
+        val requiredInPlaceBytes = max(
+            largestEntry,
+            totalUncompressed - archiveTotalSize / INPLACE_SHRINK_CREDIT_DIVISOR,
+        ).coerceAtLeast(0L)
 
         val usableDest = availableBytes - keepFreeBytes
         val usableArchive = archiveAvailableBytes - keepFreeBytes
@@ -78,6 +91,29 @@ object SpacePlanner {
             hasFat32LimitRisk = fat32Risk,
             warningMessage = buildWarning(canExtractNormal, canExtractInPlace, isCrossVolume, fat32Risk),
         )
+    }
+
+    private fun totalArchiveDiskSize(archiveFile: File): Long {
+        var total = archiveFile.takeIf { it.isFile }?.length()?.coerceAtLeast(0L) ?: 0L
+        val parent = archiveFile.parentFile ?: return total
+        val lowerName = archiveFile.name.lowercase()
+        val isZipOrSplit = lowerName.endsWith(".zip") || Regex("""\.z\d{2,}$""").containsMatchIn(lowerName)
+        if (!isZipOrSplit) return total
+        val baseName = archiveFile.nameWithoutExtension
+        val mainZip = File(parent, "$baseName.zip")
+        if (mainZip.isFile && mainZip.absolutePath != archiveFile.absolutePath) {
+            total += mainZip.length().coerceAtLeast(0L)
+        }
+        var index = 1
+        while (index <= 99) {
+            val part = File(parent, "$baseName.z%02d".format(index))
+            if (!part.isFile) break
+            if (part.absolutePath != archiveFile.absolutePath) {
+                total += part.length().coerceAtLeast(0L)
+            }
+            index++
+        }
+        return total
     }
 
     // ------------------------------------------------------------------

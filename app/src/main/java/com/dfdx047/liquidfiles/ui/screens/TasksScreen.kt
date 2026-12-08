@@ -34,8 +34,10 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Task
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,7 +60,6 @@ import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.isCompactHeight
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
-import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
 import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
@@ -261,13 +262,32 @@ private fun TaskCard(task: FileTask) {
             // ---- progresso + percentual
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                GlassProgressBar(
-                    fraction = task.progress,
-                    modifier = Modifier.weight(1f),
-                )
+                if (task.isIndeterminate) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = palette.accent,
+                        trackColor = Color.White.copy(alpha = 0.12f),
+                        strokeCap = StrokeCap.Round,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { task.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = statusColor,
+                        trackColor = Color.White.copy(alpha = 0.12f),
+                        strokeCap = StrokeCap.Round,
+                        drawStopIndicator = {},
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "${(task.progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                    text = if (task.isIndeterminate) "…" else "${(task.progress.coerceIn(0f, 1f) * 100).toInt()}%",
                     color = TextPrimary,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,

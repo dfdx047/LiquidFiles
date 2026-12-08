@@ -111,7 +111,9 @@ private data class TextEditorRequest(
 private fun LiquidRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val settings by SettingsRepository.settings.collectAsState()
     var granted by remember { mutableStateOf(StoragePermission.hasAccess(context)) }
+    var showOnboardingReplay by remember { mutableStateOf(false) }
     // Fase 2: gerenciador de apps (overlay) + painel flutuante de tarefas
     var showApps by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -175,7 +177,8 @@ private fun LiquidRoot() {
 
         // Pilha de voltar alinhada com o z-order real dos overlays (topo primeiro)
         BackHandler(
-            enabled = showSettings ||
+            enabled = showOnboardingReplay ||
+                showSettings ||
                 imageViewerState != null ||
                 textEditorEntry != null ||
                 showNetwork ||
@@ -184,6 +187,7 @@ private fun LiquidRoot() {
                 showTrash
         ) {
             when {
+                showOnboardingReplay -> showOnboardingReplay = false
                 showSettings -> showSettings = false
                 imageViewerState != null -> imageViewerState = null
                 textEditorEntry != null -> textEditorEntry = null
@@ -202,7 +206,7 @@ private fun LiquidRoot() {
             slideOutVertically(tween(260)) { it / 10 } +
             scaleOut(tween(200), targetScale = 0.98f)
 
-        if (granted) {
+        if (granted && settings.onboardingCompleted) {
             val viewModel: FileManagerViewModel = viewModel()
             // Etapa 5B: conector SAF para pastas de outros apps (Termux / emuladores)
             val safFolderLauncher = rememberLauncherForActivityResult(
@@ -418,7 +422,11 @@ private fun LiquidRoot() {
                 }
             }
         } else {
-            WelcomeScreen(onGranted = { granted = true })
+            WelcomeScreen(
+                isReplay = false,
+                initialStep = 0,
+                onComplete = { granted = StoragePermission.hasAccess(context) },
+            )
         }
 
         // Tela de Configurações em overlay de tela cheia (tema ativo por trás)
@@ -428,7 +436,28 @@ private fun LiquidRoot() {
             exit = overlayExit,
         ) {
             Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
-                SettingsScreen(onClose = { showSettings = false })
+                SettingsScreen(
+                    onClose = { showSettings = false },
+                    onOpenOnboarding = {
+                        showSettings = false
+                        showOnboardingReplay = true
+                    },
+                )
+            }
+        }
+
+        // Replay do assistente de boas-vindas disparado pelas Configurações
+        AnimatedVisibility(
+            visible = showOnboardingReplay,
+            enter = overlayEnter,
+            exit = overlayExit,
+        ) {
+            Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                WelcomeScreen(
+                    isReplay = true,
+                    initialStep = 0,
+                    onComplete = { showOnboardingReplay = false },
+                )
             }
         }
 

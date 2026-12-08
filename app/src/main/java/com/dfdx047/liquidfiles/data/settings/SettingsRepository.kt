@@ -118,6 +118,12 @@ data class AppSettings(
     val showCategoryShortcutsTop: Boolean = false,
     /** Nível de detalhes exibido na listagem de arquivos. */
     val detailLevel: DetailLevel = DetailLevel.STANDARD,
+    /** Deslizar o dedo após long-press para selecionar intervalo de itens. */
+    val dragToSelectEnabled: Boolean = true,
+    /** Assistente de boas-vindas (onboarding) concluído. */
+    val onboardingCompleted: Boolean = false,
+    /** Idioma explícito escolhido pelo usuário ("pt", "en", "es") ou null para seguir o sistema. */
+    val appLanguage: String? = null,
     // ------------------------------------------------------------ Auto-Update
     /** Verificar atualizações automaticamente ao abrir o app (cooldown de 24h). */
     val autoCheckUpdates: Boolean = true,
@@ -160,6 +166,9 @@ object SettingsRepository {
     private const val KEY_SHOW_STORAGE_CARD_TOP = "show_storage_card_top"
     private const val KEY_SHOW_CATEGORY_SHORTCUTS_TOP = "show_category_shortcuts_top"
     private const val KEY_DETAIL_LEVEL = "detail_level"
+    private const val KEY_DRAG_TO_SELECT = "drag_to_select_enabled"
+    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+    private const val KEY_APP_LANGUAGE = "app_language"
     private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     private const val KEY_IGNORED_UPDATE_VERSION = "ignored_update_version"
     private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
@@ -224,6 +233,9 @@ object SettingsRepository {
             detailLevel = enumOr(DetailLevel.STANDARD) {
                 DetailLevel.valueOf(p.getString(KEY_DETAIL_LEVEL, null) ?: "")
             },
+            dragToSelectEnabled = p.getBoolean(KEY_DRAG_TO_SELECT, true),
+            onboardingCompleted = p.getBoolean(KEY_ONBOARDING_COMPLETED, false),
+            appLanguage = p.getString(KEY_APP_LANGUAGE, null)?.lowercase()?.takeIf { it in setOf("pt", "en", "es") },
             autoCheckUpdates = p.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
             ignoredUpdateVersion = p.getString(KEY_IGNORED_UPDATE_VERSION, null)?.takeIf { it.isNotBlank() },
             lastUpdateCheckAt = p.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L),
@@ -311,6 +323,14 @@ object SettingsRepository {
 
     fun setDetailLevel(level: DetailLevel) = update { copy(detailLevel = level) }
 
+    fun setDragToSelectEnabled(enabled: Boolean) = update { copy(dragToSelectEnabled = enabled) }
+
+    fun setOnboardingCompleted(completed: Boolean) = update { copy(onboardingCompleted = completed) }
+
+    fun setAppLanguage(langCode: String?) = update {
+        copy(appLanguage = langCode?.lowercase()?.takeIf { it in setOf("pt", "en", "es") })
+    }
+
     fun setAutoCheckUpdates(enabled: Boolean) = update { copy(autoCheckUpdates = enabled) }
 
     fun setIgnoredUpdateVersion(version: String?) = update {
@@ -381,6 +401,9 @@ object SettingsRepository {
             .putBoolean(KEY_SHOW_STORAGE_CARD_TOP, next.showStorageCardTop)
             .putBoolean(KEY_SHOW_CATEGORY_SHORTCUTS_TOP, next.showCategoryShortcutsTop)
             .putString(KEY_DETAIL_LEVEL, next.detailLevel.name)
+            .putBoolean(KEY_DRAG_TO_SELECT, next.dragToSelectEnabled)
+            .putBoolean(KEY_ONBOARDING_COMPLETED, next.onboardingCompleted)
+            .putString(KEY_APP_LANGUAGE, next.appLanguage)
             .putBoolean(KEY_AUTO_CHECK_UPDATES, next.autoCheckUpdates)
             .putString(KEY_IGNORED_UPDATE_VERSION, next.ignoredUpdateVersion)
             .putLong(KEY_LAST_UPDATE_CHECK_AT, next.lastUpdateCheckAt)

@@ -92,7 +92,11 @@ data class FileTask(
     /** Backend explícito de destino (ex.: SAF). */
     val destMode: BackendMode? = null,
     val destSafRootId: String? = null,
-)
+) {
+    /** True enquanto a tarefa está rodando mas ainda calculando o total inicial. */
+    val isIndeterminate: Boolean
+        get() = status == TaskStatus.RUNNING && totalBytes <= 0L && progress <= 0f
+}
 
 /**
  * Fila de tarefas em segundo plano (singleton): estado reativo via [tasks] e

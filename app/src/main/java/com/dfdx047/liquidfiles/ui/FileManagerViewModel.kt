@@ -776,7 +776,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- operações de arquivo
 
-    fun createFolder(name: String) {
+    fun createFolder(name: String, enterAfter: Boolean = false) {
         val tab = activeTab ?: return
         if (name.isBlank()) return
         val backend = router.backendFor(tab.mode, tab.safRootId)
@@ -801,7 +801,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 },
             )
             invalidateFolderCountCache(tab)
-            loadDirectory(tab.id)
+            if (ok && enterAfter) {
+                navigateToResolved(tab.id, target)
+            } else {
+                loadDirectory(tab.id)
+            }
             refreshStorage()
         }
     }

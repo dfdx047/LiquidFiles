@@ -12,13 +12,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -29,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,8 +51,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dfdx047.liquidfiles.data.archive.ArchiveEntryInfo
 import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.archive.ArchiveJournal
 import com.dfdx047.liquidfiles.data.archive.ArchiveJournalState
@@ -407,47 +417,72 @@ fun ExtractDialog(
     var inPlace by remember { mutableStateOf(false) }
     var verifyFirst by remember { mutableStateOf(true) }
     var plan by remember { mutableStateOf<SpacePlan?>(null) }
+    var cachedEntries by remember { mutableStateOf<List<ArchiveEntryInfo>?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var journal by remember(archivePath) { mutableStateOf<ArchiveJournalState?>(null) }
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    var folderActionError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(archivePath) {
         journal = withContext(Dispatchers.IO) { ArchiveJournal.findJournal(archivePath) }
     }
 
-    // ---- planejamento de espaço (lista entradas + StatFs) em Dispatchers.IO
+    // ---- listagem do archive (cacheada por archivePath + senha)
     val listPassword = password.trim().ifEmpty { null }
-    LaunchedEffect(archivePath, destDir, inPlace, listPassword) {
-        // Debounce: evita recalcular o plano a cada tecla digitada.
-        delay(300)
+    LaunchedEffect(archivePath, listPassword) {
+        delay(250)
         loading = true
         loadError = null
+        cachedEntries = null
         plan = null
         val result = runCatching {
             withContext(Dispatchers.IO) {
-                val entries = JvmArchiveEngine().listEntries(archivePath, listPassword)
-                val effectiveDest = if (inPlace) {
-                    File(archivePath).parentFile?.absolutePath ?: destDir
-                } else {
-                    destDir
-                }
-                SpacePlanner.planExtraction(archivePath, effectiveDest, entries)
+                JvmArchiveEngine().listEntries(archivePath, listPassword)
             }
         }
-        result.onSuccess { plan = it }
-            .onFailure {
-                loadError = it.message ?: tr(
-                    "Falha ao ler o arquivo compactado",
-                    "Failed to read archive",
-                    "Error al leer el archivo comprimido",
-                )
+        result.onSuccess { entries ->
+            cachedEntries = entries
+            val effectiveDest = if (inPlace) {
+                File(archivePath).parentFile?.absolutePath ?: destDir
+            } else {
+                destDir
             }
+            plan = withContext(Dispatchers.IO) {
+                SpacePlanner.planExtraction(archivePath, effectiveDest, entries)
+            }
+        }.onFailure {
+            loadError = it.message ?: tr(
+                "Falha ao ler o arquivo compactado",
+                "Failed to read archive",
+                "Error al leer el archivo comprimido",
+            )
+        }
         loading = false
     }
 
-    fun buildOptions(resume: Boolean, overrideDestDir: String? = null): ExtractOptions {
+    // ---- recálculo instantâneo do plano de espaço ao trocar destino ou modo In-Place
+    LaunchedEffect(cachedEntries, destDir, inPlace) {
+        val entries = cachedEntries ?: return@LaunchedEffect
+        val effectiveDest = if (inPlace) {
+            File(archivePath).parentFile?.absolutePath ?: destDir
+        } else {
+            destDir
+        }
+        plan = withContext(Dispatchers.IO) {
+            SpacePlanner.planExtraction(archivePath, effectiveDest, entries)
+        }
+    }
+
+    fun buildOptions(
+        resume: Boolean,
+        overrideDestDir: String? = null,
+        overrideInPlace: Boolean? = null,
+    ): ExtractOptions {
+        val resolvedInPlace = overrideInPlace ?: inPlace
         val trimmed = overrideDestDir ?: destDir.trim()
-        val effectiveDest = if (inPlace && overrideDestDir == null) {
+        val effectiveDest = if (resolvedInPlace) {
             File(archivePath).parentFile?.absolutePath ?: trimmed
         } else {
             trimmed
@@ -455,7 +490,7 @@ fun ExtractDialog(
         return ExtractOptions(
             destDir = effectiveDest,
             password = listPassword,
-            inPlace = inPlace && overrideDestDir == null,
+            inPlace = resolvedInPlace,
             verifyFirst = verifyFirst,
             resumeFromJournal = resume,
         )
@@ -510,7 +545,14 @@ fun ExtractDialog(
                             text = s("Continuar (Resume)", "Resume", "Reanudar"),
                             onClick = {
                                 destDir = j.destDir
-                                onConfirm(buildOptions(resume = true, overrideDestDir = j.destDir))
+                                inPlace = j.inPlace
+                                onConfirm(
+                                    buildOptions(
+                                        resume = true,
+                                        overrideDestDir = j.destDir,
+                                        overrideInPlace = j.inPlace,
+                                    ),
+                                )
                             },
                         )
                         GlassButton(
@@ -543,14 +585,44 @@ fun ExtractDialog(
             } else {
                 GlassTextField(
                     value = destDir,
-                    onValueChange = { destDir = it },
+                    onValueChange = {
+                        destDir = it
+                        folderActionError = null
+                    },
                     placeholder = s("Caminho de destino", "Destination path", "Ruta de destino"),
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GlassChip(
+                        text = s("Nova pasta", "New folder", "Nueva carpeta"),
+                        icon = Icons.Rounded.CreateNewFolder,
+                        onClick = {
+                            folderActionError = null
+                            showCreateFolder = true
+                        },
+                    )
+                    GlassChip(
+                        text = s("Procurar", "Browse", "Explorar"),
+                        icon = Icons.Rounded.FolderOpen,
+                        onClick = {
+                            folderActionError = null
+                            showFolderPicker = true
+                        },
+                    )
                     GlassChip(text = s("Interno", "Internal", "Interno"), onClick = { destDir = "/storage/emulated/0" })
                     GlassChip(text = s("Downloads", "Downloads", "Descargas"), onClick = { destDir = "/storage/emulated/0/Download" })
                     GlassChip(text = s("Documentos", "Documents", "Documentos"), onClick = { destDir = "/storage/emulated/0/Documents" })
+                }
+                folderActionError?.let { err ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFFF8A96),
+                    )
                 }
             }
 
@@ -632,7 +704,24 @@ fun ExtractDialog(
             Spacer(Modifier.height(12.dp))
 
             // ---- switches
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val highlightInPlace = plan?.let { !it.canExtractNormal && it.canExtractInPlace && !inPlace } == true
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (highlightInPlace) Color(0xFFFBBF24).copy(alpha = 0.08f)
+                        else Color.Transparent,
+                    )
+                    .border(
+                        width = if (highlightInPlace) 1.dp else 0.dp,
+                        color = if (highlightInPlace) Color(0xFFFBBF24).copy(alpha = 0.45f) else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    .clickable { inPlace = !inPlace }
+                    .padding(horizontal = if (highlightInPlace) 8.dp else 0.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Switch(
                     checked = inPlace,
                     onCheckedChange = { inPlace = it },
@@ -643,18 +732,27 @@ fun ExtractDialog(
                     ),
                 )
                 Spacer(Modifier.width(10.dp))
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(
                         text = s("Extração In-Place", "In-Place Extraction", "Extracción In-Place"),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
+                        color = if (highlightInPlace) Color(0xFFFBBF24) else TextPrimary,
+                        fontWeight = if (highlightInPlace) FontWeight.SemiBold else FontWeight.Normal,
                     )
                     Text(
-                        text = s(
-                            "Extrai na pasta do próprio arquivo e o remove ao concluir.",
-                            "Extracts into the archive's folder and deletes it upon completion.",
-                            "Extrae en la carpeta del propio archivo y lo elimina al terminar.",
-                        ),
+                        text = if (highlightInPlace) {
+                            s(
+                                "Recomendado: o espaço livre comporta este modo e o arquivo original é removido ao concluir.",
+                                "Recommended: free space fits this mode and the original archive is deleted on completion.",
+                                "Recomendado: el espacio libre admite este modo y el archivo original se elimina al terminar.",
+                            )
+                        } else {
+                            s(
+                                "Extrai na pasta do próprio arquivo e o remove ao concluir.",
+                                "Extracts into the archive's folder and deletes it upon completion.",
+                                "Extrae en la carpeta del propio archivo y lo elimina al terminar.",
+                            )
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                     )
@@ -714,5 +812,218 @@ fun ExtractDialog(
                 onToggleVisible = { showPassword = !showPassword },
             )
         }
+    }
+
+    if (showCreateFolder) {
+        CreateFolderDialog(
+            onDismiss = { showCreateFolder = false },
+            onCreate = { folderName ->
+                val clean = folderName.trim()
+                if (clean.isEmpty() || clean.contains('/') || clean == "." || clean == "..") {
+                    folderActionError = tr(
+                        "Nome de pasta inválido.",
+                        "Invalid folder name.",
+                        "Nombre de carpeta no válido.",
+                    )
+                    showCreateFolder = false
+                    return@CreateFolderDialog
+                }
+                showCreateFolder = false
+                scope.launch {
+                    val baseDir = destDir.trim().ifEmpty { "/storage/emulated/0" }
+                    val newDir = File(baseDir, clean)
+                    val ok = withContext(Dispatchers.IO) {
+                        newDir.isDirectory || newDir.mkdirs()
+                    }
+                    if (ok) {
+                        destDir = newDir.absolutePath
+                        folderActionError = null
+                    } else {
+                        folderActionError = tr(
+                            "Não foi possível criar a pasta em $baseDir",
+                            "Could not create folder in $baseDir",
+                            "No se pudo crear la carpeta en $baseDir",
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            initialDir = destDir.trim().ifEmpty { "/storage/emulated/0" },
+            onDismiss = { showFolderPicker = false },
+            onSelect = { chosen ->
+                destDir = chosen
+                folderActionError = null
+                showFolderPicker = false
+            },
+        )
+    }
+}
+
+/**
+ * Seletor de pasta local com navegação por subpastas e criação imediata
+ * de "Nova pasta" já entrando na pasta criada.
+ */
+@Composable
+private fun FolderPickerDialog(
+    initialDir: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var currentDir by remember {
+        mutableStateOf(
+            File(initialDir).takeIf { it.isDirectory }?.absolutePath
+                ?: "/storage/emulated/0",
+        )
+    }
+    var subdirs by remember { mutableStateOf<List<File>>(emptyList()) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var showNewFolder by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(currentDir, refreshTick) {
+        subdirs = withContext(Dispatchers.IO) {
+            File(currentDir)
+                .listFiles()
+                ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                ?.sortedBy { it.name.lowercase() }
+                .orEmpty()
+        }
+    }
+
+    val parentFile = remember(currentDir) { File(currentDir).parentFile }
+
+    GlassDialog(
+        onDismiss = onDismiss,
+        title = s("Escolher pasta de destino", "Choose destination folder", "Elegir carpeta de destino"),
+        confirmText = s("Selecionar", "Select", "Seleccionar"),
+        onConfirm = { onSelect(currentDir) },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = currentDir,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassButton(
+                    text = s("Acima", "Up", "Subir"),
+                    icon = Icons.Rounded.ArrowUpward,
+                    enabled = parentFile != null && currentDir != "/",
+                    onClick = {
+                        parentFile?.let {
+                            currentDir = it.absolutePath
+                            errorMsg = null
+                        }
+                    },
+                )
+                GlassButton(
+                    text = s("Nova pasta", "New folder", "Nueva carpeta"),
+                    icon = Icons.Rounded.CreateNewFolder,
+                    onClick = {
+                        errorMsg = null
+                        showNewFolder = true
+                    },
+                )
+            }
+            errorMsg?.let { err ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFF8A96),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp, max = 280.dp)
+                    .liquidGlass(RoundedCornerShape(16.dp))
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (subdirs.isEmpty()) {
+                    item {
+                        Text(
+                            text = s("Sem subpastas aqui", "No subfolders here", "Sin subcarpetas aquí"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else {
+                    items(subdirs, key = { it.absolutePath }) { dir ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    currentDir = dir.absolutePath
+                                    errorMsg = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = dir.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewFolder) {
+        CreateFolderDialog(
+            onDismiss = { showNewFolder = false },
+            onCreate = { folderName ->
+                val clean = folderName.trim()
+                if (clean.isEmpty() || clean.contains('/') || clean == "." || clean == "..") {
+                    errorMsg = tr("Nome de pasta inválido.", "Invalid folder name.", "Nombre de carpeta no válido.")
+                    showNewFolder = false
+                    return@CreateFolderDialog
+                }
+                showNewFolder = false
+                scope.launch {
+                    val target = File(currentDir, clean)
+                    val ok = withContext(Dispatchers.IO) {
+                        target.isDirectory || target.mkdirs()
+                    }
+                    if (ok) {
+                        currentDir = target.absolutePath
+                        refreshTick++
+                    } else {
+                        errorMsg = tr(
+                            "Não foi possível criar a pasta.",
+                            "Could not create folder.",
+                            "No se pudo crear la carpeta.",
+                        )
+                    }
+                }
+            },
+        )
     }
 }

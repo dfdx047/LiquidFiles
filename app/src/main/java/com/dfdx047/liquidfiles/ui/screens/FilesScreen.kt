@@ -107,13 +107,16 @@ import androidx.compose.material.icons.rounded.Task
 import androidx.compose.material.icons.rounded.South
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -174,7 +177,9 @@ import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SavedSafFolder
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.settings.ViewModeContext
+import com.dfdx047.liquidfiles.data.tasks.FileTask
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
+import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.GlobalClipboardState
 import com.dfdx047.liquidfiles.ui.RootUiState
@@ -220,7 +225,7 @@ import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
 
 private sealed interface FilesDialog {
-    data object CreateFolder : FilesDialog
+    data class CreateFolder(val enterAfter: Boolean = false) : FilesDialog
     data object CreateFile : FilesDialog
     data class Rename(val entry: BackendEntry) : FilesDialog
     data class Delete(val entries: List<BackendEntry>) : FilesDialog
@@ -284,7 +289,12 @@ fun FilesScreen(
     val queueTasks by TaskQueueManager.tasks.collectAsState()
     val activeTaskCount = queueTasks.count { it.status.isActive }
     val hasAnyTasks = queueTasks.isNotEmpty()
-    val hasTaskErrors = queueTasks.any { it.status == com.dfdx047.liquidfiles.data.tasks.TaskStatus.FAILED }
+    val hasTaskErrors = queueTasks.any { it.status == TaskStatus.FAILED }
+    val activeRunningTask = queueTasks.firstOrNull {
+        it.status == TaskStatus.RUNNING ||
+            it.status == TaskStatus.PAUSED ||
+            it.status == TaskStatus.WAITING_CONFLICT
+    }
     val compact = isCompactHeight()
     val tracker = rememberAutoHideTracker()
     val searchFocus = remember { FocusRequester() }
@@ -466,9 +476,13 @@ fun FilesScreen(
                     onSelectAll = { viewModel.selectAllFiles() },
                     onOpenSheet = { viewModel.showSheet() },
                     onOpenSettings = onOpenSettings,
+                    selectionCount = tab?.selectedPaths?.size ?: 0,
+                    onClearSelection = { viewModel.clearSelection() },
+                    onInvertSelection = { viewModel.invertSelection() },
                     activeTaskCount = activeTaskCount,
                     hasAnyTasks = hasAnyTasks,
                     hasTaskErrors = hasTaskErrors,
+                    activeTask = activeRunningTask,
                     onOpenTasks = onOpenTasks,
                 )
             }
@@ -520,31 +534,6 @@ fun FilesScreen(
                 StorageCard(ui, compact = compact)
             }
 
-            // Fase 2: seleção turbinada (tudo / inverter / intervalo)
-            if (tab?.selectionActive == true) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    GlassChip(
-                        text = s("Selecionar tudo", "Select all", "Seleccionar todo"),
-                        onClick = { viewModel.selectAllFiles() },
-                    )
-                    GlassChip(
-                        text = s("Inverter seleção", "Invert selection", "Invertir selección"),
-                        onClick = { viewModel.invertSelection() },
-                    )
-                    GlassChip(
-                        text = s("Selecionar intervalo", "Select range", "Seleccionar rango"),
-                        onClick = { viewModel.selectRange() },
-                        enabled = (tab.selectedPaths.size >= 2),
-                    )
-                }
-            }
-
             if (settings.showCategoryShortcutsTop &&
                 tab != null &&
                 tab.mode != BackendMode.SAF &&
@@ -588,6 +577,7 @@ fun FilesScreen(
                             isGridView = settings.isGridFor(ViewModeContext.STORAGE),
                             compactMode = settings.topBarCompact,
                             detailLevel = settings.detailLevel,
+                            dragToSelectEnabled = settings.dragToSelectEnabled,
                             tabError = panelTab.error,
                             onRequestArchivePassword = panelTab.archiveContextPath?.let { path ->
                                 {
@@ -664,6 +654,7 @@ fun FilesScreen(
                             isGridView = settings.isGridFor(ViewModeContext.STORAGE),
                             compactMode = settings.topBarCompact,
                             detailLevel = settings.detailLevel,
+                            dragToSelectEnabled = settings.dragToSelectEnabled,
                             tabError = pageTab.error,
                             onRequestArchivePassword = pageTab.archiveContextPath?.let { path ->
                                 {
@@ -749,12 +740,26 @@ fun FilesScreen(
                 }
             }
 
+            AnimatedVisibility(
+                visible = activeRunningTask != null,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+            ) {
+                activeRunningTask?.let { running ->
+                    ActiveTaskProgressPill(
+                        task = running,
+                        onClick = onOpenTasks,
+                    )
+                }
+            }
+
             // Etapa 2: Clipboard global — fica FORA do HorizontalPager (overlay
             // inferior), então permanece visível ao deslizar entre as abas com
             // itens copiados/movidos pendentes.
             ClipboardActionBar(
                 clipboard = ui.clipboard,
                 onPaste = { viewModel.pasteHere() },
+                onCreateFolder = { dialog = FilesDialog.CreateFolder(enterAfter = true) },
                 onCancel = { viewModel.cancelPending() },
             )
 
@@ -763,94 +768,118 @@ fun FilesScreen(
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it },
             ) {
-                GlassPill(
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = s(
-                            "${tab?.selectedPaths?.size ?: 0} selecionado(s)",
-                            "${tab?.selectedPaths?.size ?: 0} selected",
-                            "${tab?.selectedPaths?.size ?: 0} seleccionado(s)",
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                    )
                     Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GlassIconButton(
-                            icon = Icons.Rounded.ContentCopy,
-                            contentDescription = s("Copiar", "Copy", "Copiar"),
-                            onClick = { viewModel.beginTransfer(move = false) },
-                            size = 40.dp,
+                        GlassChip(
+                            text = s("Selecionar tudo", "Select all", "Seleccionar todo"),
+                            onClick = { viewModel.selectAllFiles() },
                         )
-                        GlassIconButton(
-                            icon = Icons.Rounded.DriveFileMove,
-                            contentDescription = s("Mover", "Move", "Mover"),
-                            onClick = { viewModel.beginTransfer(move = true) },
-                            size = 40.dp,
+                        GlassChip(
+                            text = s("Inverter", "Invert", "Invertir"),
+                            onClick = { viewModel.invertSelection() },
                         )
-                        GlassIconButton(
-                            icon = Icons.Rounded.FolderZip,
-                            contentDescription = s("Compactar", "Compress", "Comprimir"),
-                            onClick = { compressDialogOpen = true },
-                            size = 40.dp,
+                        GlassChip(
+                            text = s("Intervalo", "Range", "Rango"),
+                            onClick = { viewModel.selectRange() },
+                            enabled = ((tab?.selectedPaths?.size ?: 0) >= 2),
                         )
-                        if (selectedEntries.any { isApkOrObb(it) }) {
-                            GlassChip(
-                                text = s("Empacotar como XAPK", "Pack as XAPK", "Empaquetar como XAPK"),
-                                icon = Icons.Rounded.Archive,
-                                onClick = {
-                                    viewModel.packAsXapk(selectedEntries)
-                                    viewModel.clearSelection()
-                                },
-                            )
-                        }
-                        if (selectedEntries.any { isPackageName(it.name) }) {
+                    }
+                    GlassPill(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = s(
+                                "${tab?.selectedPaths?.size ?: 0} selecionado(s)",
+                                "${tab?.selectedPaths?.size ?: 0} selected",
+                                "${tab?.selectedPaths?.size ?: 0} seleccionado(s)",
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             GlassIconButton(
-                                icon = Icons.Rounded.Android,
-                                contentDescription = s("Instalar selecionados", "Install selected", "Instalar seleccionados"),
-                                onClick = {
-                                    val firstPkg = selectedEntries.firstOrNull { isPackageName(it.name) }
-                                    viewModel.clearSelection()
-                                    if (firstPkg != null) viewModel.inspectPackage(firstPkg)
-                                },
-                                size = 40.dp,
-                                tint = Color(0xFF4ADE80),
-                            )
-                        }
-                        if (selectedEntries.size == 1) {
-                            GlassIconButton(
-                                icon = Icons.Rounded.Edit,
-                                contentDescription = s("Renomear", "Rename", "Renombrar"),
-                                onClick = { dialog = FilesDialog.Rename(selectedEntries.first()) },
+                                icon = Icons.Rounded.ContentCopy,
+                                contentDescription = s("Copiar", "Copy", "Copiar"),
+                                onClick = { viewModel.beginTransfer(move = false) },
                                 size = 40.dp,
                             )
                             GlassIconButton(
-                                icon = Icons.Rounded.Info,
-                                contentDescription = s("Detalhes", "Details", "Detalles"),
-                                onClick = {
-                                    dialog = FilesDialog.Details(selectedEntries.first(), supportsMetadata)
-                                },
+                                icon = Icons.Rounded.DriveFileMove,
+                                contentDescription = s("Mover", "Move", "Mover"),
+                                onClick = { viewModel.beginTransfer(move = true) },
+                                size = 40.dp,
+                            )
+                            GlassIconButton(
+                                icon = Icons.Rounded.FolderZip,
+                                contentDescription = s("Compactar", "Compress", "Comprimir"),
+                                onClick = { compressDialogOpen = true },
+                                size = 40.dp,
+                            )
+                            if (selectedEntries.any { isApkOrObb(it) }) {
+                                GlassChip(
+                                    text = s("Empacotar como XAPK", "Pack as XAPK", "Empaquetar como XAPK"),
+                                    icon = Icons.Rounded.Archive,
+                                    onClick = {
+                                        viewModel.packAsXapk(selectedEntries)
+                                        viewModel.clearSelection()
+                                    },
+                                )
+                            }
+                            if (selectedEntries.any { isPackageName(it.name) }) {
+                                GlassIconButton(
+                                    icon = Icons.Rounded.Android,
+                                    contentDescription = s("Instalar selecionados", "Install selected", "Instalar seleccionados"),
+                                    onClick = {
+                                        val firstPkg = selectedEntries.firstOrNull { isPackageName(it.name) }
+                                        viewModel.clearSelection()
+                                        if (firstPkg != null) viewModel.inspectPackage(firstPkg)
+                                    },
+                                    size = 40.dp,
+                                    tint = Color(0xFF4ADE80),
+                                )
+                            }
+                            if (selectedEntries.size == 1) {
+                                GlassIconButton(
+                                    icon = Icons.Rounded.Edit,
+                                    contentDescription = s("Renomear", "Rename", "Renombrar"),
+                                    onClick = { dialog = FilesDialog.Rename(selectedEntries.first()) },
+                                    size = 40.dp,
+                                )
+                                GlassIconButton(
+                                    icon = Icons.Rounded.Info,
+                                    contentDescription = s("Detalhes", "Details", "Detalles"),
+                                    onClick = {
+                                        dialog = FilesDialog.Details(selectedEntries.first(), supportsMetadata)
+                                    },
+                                    size = 40.dp,
+                                )
+                            }
+                            GlassIconButton(
+                                icon = Icons.Rounded.Delete,
+                                contentDescription = s("Excluir", "Delete", "Eliminar"),
+                                onClick = { dialog = FilesDialog.Delete(selectedEntries) },
+                                size = 40.dp,
+                                tint = Color(0xFFFF8A96),
+                            )
+                            GlassIconButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = s("Fechar seleção", "Close selection", "Cerrar selección"),
+                                onClick = { viewModel.clearSelection() },
                                 size = 40.dp,
                             )
                         }
-                        GlassIconButton(
-                            icon = Icons.Rounded.Delete,
-                            contentDescription = s("Excluir", "Delete", "Eliminar"),
-                            onClick = { dialog = FilesDialog.Delete(selectedEntries) },
-                            size = 40.dp,
-                            tint = Color(0xFFFF8A96),
-                        )
-                        GlassIconButton(
-                            icon = Icons.Rounded.Close,
-                            contentDescription = s("Fechar seleção", "Close selection", "Cerrar selección"),
-                            onClick = { viewModel.clearSelection() },
-                            size = 40.dp,
-                        )
                     }
                 }
             }
@@ -860,7 +889,7 @@ fun FilesScreen(
                 settings = settings,
                 hidden = !tracker.visible,
                 selectionActive = (tab?.selectionActive == true) || ui.clipboard != null,
-                onNewFolder = { dialog = FilesDialog.CreateFolder },
+                onNewFolder = { dialog = FilesDialog.CreateFolder() },
                 onNewFile = { dialog = FilesDialog.CreateFile },
                 onOpenSheet = { viewModel.showSheet() },
                 onOpenApps = onOpenApps,
@@ -1008,9 +1037,12 @@ fun FilesScreen(
 
     // ------------------------------------------------------------ diálogos
     when (val d = dialog) {
-        FilesDialog.CreateFolder -> CreateFolderDialog(
+        is FilesDialog.CreateFolder -> CreateFolderDialog(
             onDismiss = { dialog = null },
-            onCreate = { dialog = null; viewModel.createFolder(it) },
+            onCreate = { name ->
+                dialog = null
+                viewModel.createFolder(name, enterAfter = d.enterAfter)
+            },
         )
         FilesDialog.CreateFile -> CreateFileDialog(
             onDismiss = { dialog = null },
@@ -1072,15 +1104,19 @@ private fun TopBar(
     onSelectAll: () -> Unit,
     onOpenSheet: () -> Unit,
     onOpenSettings: () -> Unit,
+    selectionCount: Int = 0,
+    onClearSelection: () -> Unit = {},
+    onInvertSelection: () -> Unit = {},
     activeTaskCount: Int = 0,
     hasAnyTasks: Boolean = false,
     hasTaskErrors: Boolean = false,
+    activeTask: FileTask? = null,
     onOpenTasks: () -> Unit = {},
 ) {
     val palette = LocalLiquidPalette.current
     val density = LocalDensity.current
     val hPad = if (compact) 10.dp else 14.dp
-    val vPad = if (compact) 4.dp else 8.dp
+    val barHeight = if (compact) 48.dp else 56.dp
     val btnSize = if (compact) 36.dp else 40.dp
     val gap = if (compact) 5.dp else 7.dp
     val crumbScroll = rememberScrollState()
@@ -1094,118 +1130,170 @@ private fun TopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = hPad, vertical = vPad),
+            .height(barHeight)
+            .padding(horizontal = hPad),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
-        GlassIconButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = s("Voltar", "Back", "Volver"),
-            onClick = onBack,
-            enabled = tab?.canGoBack == true,
-            size = btnSize,
-        )
-
-        // Breadcrumb respirável em pílula única com auto-scroll para o fim
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .liquidGlass(RoundedCornerShape(50)),
-        ) {
-            Row(
+        if (selectionCount > 0) {
+            GlassIconButton(
+                icon = Icons.Rounded.Close,
+                contentDescription = s("Fechar seleção", "Close selection", "Cerrar selección"),
+                onClick = onClearSelection,
+                size = btnSize,
+            )
+            Box(
                 modifier = Modifier
-                    .horizontalScroll(crumbScroll)
-                    .padding(
+                    .weight(1f)
+                    .liquidGlass(RoundedCornerShape(50)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(
                         horizontal = if (compact) 12.dp else 14.dp,
                         vertical = if (compact) 7.dp else 10.dp,
                     ),
-                verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s(
+                            "$selectionCount selecionado(s)",
+                            "$selectionCount selected",
+                            "$selectionCount seleccionado(s)",
+                        ),
+                        color = palette.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            GlassIconButton(
+                icon = Icons.Rounded.SelectAll,
+                contentDescription = s("Selecionar tudo", "Select all", "Seleccionar todo"),
+                onClick = onSelectAll,
+                size = btnSize,
+            )
+            GlassIconButton(
+                icon = Icons.Rounded.SwapHoriz,
+                contentDescription = s("Inverter seleção", "Invert selection", "Invertir selección"),
+                onClick = onInvertSelection,
+                size = btnSize,
+            )
+        } else {
+            GlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = s("Voltar", "Back", "Volver"),
+                onClick = onBack,
+                enabled = tab?.canGoBack == true,
+                size = btnSize,
+            )
+
+            // Breadcrumb respirável em pílula única com auto-scroll para o fim
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .liquidGlass(RoundedCornerShape(50)),
             ) {
-                if (tab != null) {
-                    val crumbs = crumbsFor(tab, safRootName, externalVolumes)
-                    crumbs.forEachIndexed { index, (label, path) ->
-                        if (index > 0) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = TextSecondary.copy(alpha = 0.5f),
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(crumbScroll)
+                        .padding(
+                            horizontal = if (compact) 12.dp else 14.dp,
+                            vertical = if (compact) 7.dp else 10.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (tab != null) {
+                        val crumbs = crumbsFor(tab, safRootName, externalVolumes)
+                        crumbs.forEachIndexed { index, (label, path) ->
+                            if (index > 0) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = TextSecondary.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .size(15.dp),
+                                )
+                            }
+                            val isLast = index == crumbs.lastIndex
+                            Text(
+                                text = label,
+                                color = if (isLast) TextPrimary else TextSecondary,
+                                fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
                                 modifier = Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .size(15.dp),
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onJump(path) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                             )
                         }
-                        val isLast = index == crumbs.lastIndex
-                        Text(
-                            text = label,
-                            color = if (isLast) TextPrimary else TextSecondary,
-                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { onJump(path) }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                    }
+                    if (tab?.isLoading == true) {
+                        Spacer(Modifier.width(8.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.dp,
                         )
                     }
                 }
-                if (tab?.isLoading == true) {
-                    Spacer(Modifier.width(8.dp))
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        strokeWidth = 2.dp,
+            }
+
+            PrivilegeBadge(tab?.mode)
+
+            if (hasAnyTasks) {
+                Row(
+                    modifier = Modifier
+                        .liquidGlass(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenTasks)
+                        .padding(
+                            horizontal = if (compact) 8.dp else 10.dp,
+                            vertical = if (compact) 7.dp else 8.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Task,
+                        contentDescription = s("Tarefas em segundo plano", "Background tasks", "Tareas en segundo plano"),
+                        tint = if (hasTaskErrors) Color(0xFFFF8A96) else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
                     )
+                    if (activeTaskCount > 0) {
+                        val badgeText = if (activeTask != null && !activeTask.isIndeterminate) {
+                            "${(activeTask.progress.coerceIn(0f, 1f) * 100).toInt()}%"
+                        } else {
+                            "$activeTaskCount"
+                        }
+                        Text(
+                            text = badgeText,
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
-        }
 
-        PrivilegeBadge(tab?.mode)
-
-        if (hasAnyTasks) {
-            Row(
-                modifier = Modifier
-                    .liquidGlass(RoundedCornerShape(50))
-                    .clickable(onClick = onOpenTasks)
-                    .padding(
-                        horizontal = if (compact) 8.dp else 10.dp,
-                        vertical = if (compact) 7.dp else 8.dp,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Task,
-                    contentDescription = s("Tarefas em segundo plano", "Background tasks", "Tareas en segundo plano"),
-                    tint = if (hasTaskErrors) Color(0xFFFF8A96) else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp),
-                )
-                if (activeTaskCount > 0) {
-                    Text(
-                        text = "$activeTaskCount",
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-
-        GlassIconButton(
-            icon = Icons.Rounded.Search,
-            contentDescription = s("Buscar nesta pasta", "Search this folder", "Buscar en esta carpeta"),
-            onClick = onToggleSearch,
-            size = btnSize,
-            tint = if (searchExpanded) palette.accent else TextPrimary,
-        )
-
-        Box {
             GlassIconButton(
-                icon = Icons.Rounded.MoreVert,
-                contentDescription = s("Mais opções", "More options", "Más opciones"),
-                onClick = { overflowOpen = true },
+                icon = Icons.Rounded.Search,
+                contentDescription = s("Buscar nesta pasta", "Search this folder", "Buscar en esta carpeta"),
+                onClick = onToggleSearch,
                 size = btnSize,
-                tint = if (overflowOpen) palette.accent else TextPrimary,
+                tint = if (searchExpanded) palette.accent else TextPrimary,
             )
+
+            Box {
+                GlassIconButton(
+                    icon = Icons.Rounded.MoreVert,
+                    contentDescription = s("Mais opções", "More options", "Más opciones"),
+                    onClick = { overflowOpen = true },
+                    size = btnSize,
+                    tint = if (overflowOpen) palette.accent else TextPrimary,
+                )
             if (overflowOpen) {
                 val popupOffsetY = with(density) { (btnSize + 8.dp).roundToPx() }
                 Popup(
@@ -1396,6 +1484,7 @@ private fun TopBar(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -1547,9 +1636,97 @@ private fun DualPanelSurface(
  * continuar visível ao deslizar entre as abas com itens copiados/movidos.
  */
 @Composable
+private fun ActiveTaskProgressPill(
+    task: FileTask,
+    onClick: () -> Unit,
+) {
+    val palette = LocalLiquidPalette.current
+    val pct = (task.progress.coerceIn(0f, 1f) * 100).toInt()
+    val speedLabel = when {
+        task.speedBytesPerSec <= 0L -> ""
+        task.speedBytesPerSec < 1024L -> "${task.speedBytesPerSec} B/s"
+        task.speedBytesPerSec < 1024L * 1024L -> String.format(java.util.Locale.getDefault(), "%.1f KB/s", task.speedBytesPerSec / 1024.0)
+        else -> String.format(java.util.Locale.getDefault(), "%.1f MB/s", task.speedBytesPerSec / (1024.0 * 1024.0))
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 460.dp)
+            .liquidGlass(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Task,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = task.title,
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (task.currentItemName.isNotBlank()) {
+                    Text(
+                        text = listOf(task.currentItemName, speedLabel)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · "),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                text = if (task.isIndeterminate) "…" else "$pct%",
+                color = palette.accent,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (task.isIndeterminate) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = palette.accent,
+                trackColor = Color.White.copy(alpha = 0.12f),
+                strokeCap = StrokeCap.Round,
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { task.progress.coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = palette.accent,
+                trackColor = Color.White.copy(alpha = 0.12f),
+                strokeCap = StrokeCap.Round,
+                drawStopIndicator = {},
+            )
+        }
+    }
+}
+
+@Composable
 private fun ClipboardActionBar(
     clipboard: GlobalClipboardState?,
     onPaste: () -> Unit,
+    onCreateFolder: () -> Unit,
     onCancel: () -> Unit,
 ) {
     AnimatedVisibility(
@@ -1559,9 +1736,13 @@ private fun ClipboardActionBar(
     ) {
         if (clipboard != null) {
             val count = clipboard.sources.size
-            GlassPill(
-                modifier = Modifier.padding(bottom = 8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            Column(
+                modifier = Modifier
+                    .padding(bottom = 8.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = s(
@@ -1576,18 +1757,28 @@ private fun ClipboardActionBar(
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                 )
-                Spacer(Modifier.width(4.dp))
-                GlassButton(
-                    text = s("Colar aqui", "Paste here", "Pegar aquí"),
-                    onClick = onPaste,
-                    icon = Icons.Rounded.ContentPaste,
-                    fill = true,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                )
-                GlassButton(
-                    text = s("Cancelar", "Cancel", "Cancelar"),
-                    onClick = onCancel,
-                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassButton(
+                        text = s("Nova pasta", "New folder", "Nueva carpeta"),
+                        onClick = onCreateFolder,
+                        icon = Icons.Rounded.CreateNewFolder,
+                    )
+                    GlassButton(
+                        text = s("Colar aqui", "Paste here", "Pegar aquí"),
+                        onClick = onPaste,
+                        icon = Icons.Rounded.ContentPaste,
+                        fill = true,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    GlassButton(
+                        text = s("Cancelar", "Cancel", "Cancelar"),
+                        onClick = onCancel,
+                    )
+                }
             }
         }
     }
@@ -2093,6 +2284,7 @@ private fun FileList(
     isGridView: Boolean = false,
     compactMode: Boolean = false,
     detailLevel: DetailLevel = DetailLevel.STANDARD,
+    dragToSelectEnabled: Boolean = true,
     tabError: String? = null,
     onRequestArchivePassword: (() -> Unit)? = null,
     scrollTracker: AutoHideTracker,
@@ -2176,6 +2368,7 @@ private fun FileList(
         val currentSelection by rememberUpdatedState(selection)
         val latestOnSetSelection by rememberUpdatedState(onSetSelection)
         val latestOnDragChanged by rememberUpdatedState(onDragSelectingChanged)
+        val latestDragToSelectEnabled by rememberUpdatedState(dragToSelectEnabled)
 
         fun applyRangeSelection(
             anchorIndex: Int,
@@ -2277,11 +2470,21 @@ private fun FileList(
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             val baseSelection = currentSelection
                             val selectMode = anchorEntry.path !in baseSelection
+                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
+                            if (!latestDragToSelectEnabled) {
+                                lp.consume()
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                                    ch.consume()
+                                    if (!ch.pressed || ev.type == PointerEventType.Release) break
+                                }
+                                return@awaitEachGesture
+                            }
                             var currentIdx = anchorIdx
                             var lastPointerPos = lp.position
                             dragging = true
                             latestOnDragChanged(true)
-                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
 
                             fun startGridAutoScroll(direction: Int) {
                                 if (autoScrollJob?.isActive == true) return
@@ -2431,11 +2634,21 @@ private fun FileList(
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             val baseSelection = currentSelection
                             val selectMode = anchorEntry.path !in baseSelection
+                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
+                            if (!latestDragToSelectEnabled) {
+                                lp.consume()
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                                    ch.consume()
+                                    if (!ch.pressed || ev.type == PointerEventType.Release) break
+                                }
+                                return@awaitEachGesture
+                            }
                             var currentIdx = anchorIdx
                             var lastPointerY = lp.position.y
                             dragging = true
                             latestOnDragChanged(true)
-                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
 
                             fun startListAutoScroll(direction: Int) {
                                 if (autoScrollJob?.isActive == true) return

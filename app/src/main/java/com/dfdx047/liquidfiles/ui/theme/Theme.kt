@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.dfdx047.liquidfiles.ui.i18n.AppLang
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
 import com.dfdx047.liquidfiles.ui.i18n.currentAppLang
 import java.util.Locale
@@ -325,7 +326,12 @@ fun LiquidFilesTheme(
     )
     val cfg = LocalConfiguration.current
     val locale = if (!cfg.locales.isEmpty) cfg.locales[0] else Locale.getDefault()
-    val appLang = currentAppLang(locale)
+    val appLang = when (settings.appLanguage) {
+        "pt" -> AppLang.PT
+        "es" -> AppLang.ES
+        "en" -> AppLang.EN
+        else -> currentAppLang(locale)
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalLiquidPalette provides palette,
         LocalAppLang provides appLang,
