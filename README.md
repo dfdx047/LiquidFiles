@@ -94,7 +94,7 @@ All operations run locally on the device — no ads, no telemetry, no accounts.
 
 ## Download
 
-Download the latest **v0.5.0-beta** signed APK from the [Releases page](https://github.com/dfdx047/LiquidFiles/releases).
+Download the latest **v0.5.1-beta** signed APK from the [Releases page](https://github.com/dfdx047/LiquidFiles/releases).
 Requires **Android 10+** (API 29).
 
 ## Building from Source

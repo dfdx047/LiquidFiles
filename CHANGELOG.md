@@ -4,6 +4,28 @@ Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas 
 
 ---
 
+## v0.5.1-beta — 2026-12-08
+
+### English
+- **APK Tools Suite (`data/apk/`)**: added **Clone APK** (binary `AndroidManifest.xml` AXML patcher rewriting `package`, `label`, `authorities`, permissions, and relative component names), **Sign APK** (`apksig` v1/v2/v3 with auto-generated built-in PKCS#12 RSA-2048 keystore or custom `.p12`/`.jks`), and **Inject DocumentsProvider** (adds compiled `InjectedDocumentsProvider` DEX + manifest declaration exposing `/data/data/<pkg>` and `Android/data/<pkg>` via SAF), available in both `FileActionsSheet` (any backend) and `AppsScreen` (single selected app).
+- **Unified "Add Storage" & Custom Shortcuts**: added `AddStorageDialog` in `StorageModeSheet` (DocumentsProvider/SAF, Cloud, Local Network, Folder Shortcut), `CustomizeShortcutsDialog` to toggle default shortcuts and add/remove pinned custom folders across top shortcuts & storage drawer, plus **Pin to shortcuts** in `FileActionsSheet`.
+- **Google Drive & OAuth Improvements**: added native Google Play Services `AuthorizationClient` sign-in with silent token refresh, encrypted in-app OAuth Client ID setup, single-slash `com.dfdx047.liquidfiles:/oauth2callback` support for Google OAuth, visible error diagnostics, and 1-tap SAF connection for Google Drive.
+- **UX & Visual Fixes**: fixed taskbar transparency (`0%`–`100%`) in Solid theme (`LiquidGlass.kt` & `SettingsScreen.kt`), Back button now navigates up folders while moving/copying instead of canceling the clipboard, fixed full width of the **App language** card in `SettingsScreen`, and balanced button layout & text contrast in `AddCloudDialog` / `GlassButton`.
+
+### Português (Brasil)
+- **Suíte de Ferramentas APK (`data/apk/`)**: adicionados **Clonar APK** (`AxmlEditor` reescrevendo `package`, `label`, `authorities`, permissões e componentes relativos), **Assinar APK** (`apksig` v1/v2/v3 com chave PKCS#12 RSA-2048 embutida ou `.p12`/`.jks` própria) e **Injetar DocumentsProvider** (injeta DEX `InjectedDocumentsProvider` + declaração no manifesto expondo `/data/data/<pkg>` e `Android/data/<pkg>` via SAF), disponíveis no menu de contexto `⋮` e em `AppsScreen`.
+- **"Adicionar Armazenamento" Unificado & Atalhos Personalizáveis**: novo `AddStorageDialog` no `StorageModeSheet` (DocumentsProvider/SAF, Nuvem, Rede Local e Atalho de Pasta), `CustomizeShortcutsDialog` para ocultar/exibir atalhos padrão e adicionar/remover pastas fixadas, além da ação **Fixar nos atalhos** em `FileActionsSheet`.
+- **Melhorias no Google Drive & OAuth**: login nativo via Google Play Services (`AuthorizationClient`) com renovação silenciosa de token, configuração criptografada in-app de Client IDs, callback `com.dfdx047.liquidfiles:/oauth2callback` para Google OAuth, exibição clara de erros e atalho de 1 toque via SAF para o Google Drive.
+- **Correções de UX & Visual**: transparência da barra inferior (`0%`–`100%`) corrigida no tema Sólido (`LiquidGlass.kt` e `SettingsScreen.kt`), botão Voltar agora sobe pastas durante Mover/Copiar sem cancelar o clipboard, card **Idioma do aplicativo** com largura total em `SettingsScreen`, e contraste/alinhamento corrigidos nos botões de `AddCloudDialog` / `GlassButton`.
+
+### Español
+- **Suite de Herramientas APK (`data/apk/`)**: añadidos **Clonar APK** (parcheo binario de `AndroidManifest.xml` reescribiendo `package`, `label`, `authorities`, permisos y componentes relativos), **Firmar APK** (`apksig` v1/v2/v3 con keystore PKCS#12 RSA-2048 integrada o `.p12`/`.jks` propia) e **Inyectar DocumentsProvider** (añade DEX `InjectedDocumentsProvider` + declaración en el manifiesto exponiendo `/data/data/<pkg>` y `Android/data/<pkg>` vía SAF), accesibles desde `FileActionsSheet` y `AppsScreen`.
+- **"Añadir Almacenamiento" Unificado y Atajos Personalizables**: nuevo `AddStorageDialog` en `StorageModeSheet` (DocumentsProvider/SAF, Nube, Red Local y Atajo de Carpeta), `CustomizeShortcutsDialog` para activar/ocultar atajos predeterminados y añadir/quitar carpetas fijadas, además de **Fijar en atajos** en `FileActionsSheet`.
+- **Mejoras en Google Drive y OAuth**: inicio nativo con Google Play Services (`AuthorizationClient`) y renovación silenciosa de tokens, configuración cifrada in-app de Client IDs, soporte de callback `com.dfdx047.liquidfiles:/oauth2callback` para Google OAuth, diagnóstico visible de errores y conexión directa de Google Drive vía SAF en 1 toque.
+- **Correcciones de UX e Interfaz**: corregida la transparencia de la barra inferior (`0%`–`100%`) en el tema Sólido (`LiquidGlass.kt` y `SettingsScreen.kt`), el botón Atrás ahora sube carpetas al mover/copiar sin cancelar el portapapeles, corregido el ancho completo de **Idioma de la app** en `SettingsScreen`, y corregido el diseño y contraste de botones en `AddCloudDialog` / `GlassButton`.
+
+---
+
 ## v0.5.0-beta — 2026-12-08
 
 ### English
