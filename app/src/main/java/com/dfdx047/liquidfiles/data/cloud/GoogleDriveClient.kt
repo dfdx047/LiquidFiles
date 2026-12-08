@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles.data.cloud
 
 import android.content.Context
+import android.util.Log
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.mimeForName
 import com.dfdx047.liquidfiles.ui.i18n.tr
@@ -71,6 +72,7 @@ class GoogleDriveClient(
             }.use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
+                    Log.e("LiquidFilesDrive", "Drive.testConnection failed http=${resp.code} body=${raw.take(200)}")
                     return@withContext CloudConnectionResult(false, "HTTP ${resp.code}: ${raw.take(120)}")
                 }
                 val root = JSONObject(raw)
@@ -103,8 +105,12 @@ class GoogleDriveClient(
             executeAuthorized { token ->
                 Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()
             }.use { resp ->
-                if (!resp.isSuccessful) throw IOException("Drive list HTTP ${resp.code}")
-                val obj = JSONObject(resp.body?.string().orEmpty())
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    Log.e("LiquidFilesDrive", "Drive.list path=$norm parentId=$parentId http=${resp.code} body=${raw.take(200)}")
+                    throw IOException("Drive list HTTP ${resp.code}")
+                }
+                val obj = JSONObject(raw)
                 val arr = obj.optJSONArray("files") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val f = arr.getJSONObject(i)

@@ -1,9 +1,11 @@
 package com.dfdx047.liquidfiles.data.cloud
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
+import android.util.Log
 import com.dfdx047.liquidfiles.ui.i18n.tr
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
@@ -27,6 +29,7 @@ import java.util.concurrent.TimeUnit
 object GoogleDriveNativeAuth {
 
     const val GMS_AUTH_MARKER = "__GMS_PLAY_SERVICES__"
+    private const val TAG = "LiquidFilesDrive"
 
     private val driveScopes = listOf(
         Scope("https://www.googleapis.com/auth/drive"),
@@ -61,46 +64,84 @@ object GoogleDriveNativeAuth {
                     NativeAuthStep.NeedsConsent(res.pendingIntent!!.intentSender)
                 !res.accessToken.isNullOrBlank() ->
                     NativeAuthStep.Authorized(res.accessToken!!)
-                else -> NativeAuthStep.Failed(
-                    tr(
-                        "Token do Google Drive não retornado.",
-                        "Google Drive token was not returned.",
-                        "No se devolvió el token de Google Drive.",
-                    ),
-                )
+                else -> {
+                    Log.w(TAG, "NativeAuth.requestAuthorization -> Failed (no resolution, no token)")
+                    NativeAuthStep.Failed(
+                        tr(
+                            "Token do Google Drive não retornado.",
+                            "Google Drive token was not returned.",
+                            "No se devolvió el token de Google Drive.",
+                        ),
+                    )
+                }
             }
         } catch (t: Throwable) {
-            val apiEx = (t as? ApiException) ?: (t.cause as? ApiException)
-            val code = apiEx?.statusCode
-            // 10 = DEVELOPER_ERROR (SHA-1/App não registrado); 28444 = Play Services config
-            val isDevErr = code == CommonStatusCodes.DEVELOPER_ERROR || code == 28444
-            val msg = if (apiEx != null) {
-                "Play Services (${apiEx.statusCode}): ${apiEx.localizedMessage ?: t.message}"
-            } else {
-                t.message ?: "Google Play Services error"
+            val mapped = mapNativeException(t)
+            Log.e(TAG, "NativeAuth.requestAuthorization -> Failed: ${mapped.message}")
+            mapped
+        }
+    }
+
+    fun parseConsentResult(
+        context: Context,
+        resultCode: Int,
+        data: Intent?,
+    ): NativeAuthStep {
+        if (data != null) {
+            try {
+                val res = Identity.getAuthorizationClient(context)
+                    .getAuthorizationResultFromIntent(data)
+                val token = res.accessToken
+                if (!token.isNullOrBlank()) {
+                    return NativeAuthStep.Authorized(token)
+                }
+            } catch (t: Throwable) {
+                val mapped = mapNativeException(t, resultCode)
+                Log.e(TAG, "NativeAuth.parseConsentResult -> Failed: ${mapped.message}")
+                return mapped
             }
+        }
+        return if (resultCode != Activity.RESULT_OK) {
+            Log.w(TAG, "NativeAuth.parseConsentResult -> Failed resultCode=$resultCode (no token)")
             NativeAuthStep.Failed(
-                message = msg,
-                isDeveloperError = isDevErr,
+                message = tr(
+                    "Login nativo do Google falhou ou foi rejeitado (código $resultCode). Verifique se o pacote + SHA-1 estão cadastrados no Google Cloud Console ou configure um Client ID OAuth abaixo.",
+                    "Google native sign-in failed or was rejected (code $resultCode). Make sure package + SHA-1 are registered in Google Cloud Console or configure an OAuth Client ID below.",
+                    "El acceso nativo de Google falló o fue rechazado (código $resultCode). Verifica paquete + SHA-1 en Google Cloud Console o configura un Client ID OAuth abajo.",
+                ),
+                isDeveloperError = true,
+            )
+        } else {
+            Log.w(TAG, "NativeAuth.parseConsentResult -> Failed (RESULT_OK with missing token)")
+            NativeAuthStep.Failed(
+                tr("Autorização cancelada ou sem token.", "Authorization cancelled or missing token.", "Autorización cancelada o sin token."),
             )
         }
     }
 
-    fun parseConsentResult(context: Context, data: Intent?): NativeAuthStep {
-        return try {
-            val res = Identity.getAuthorizationClient(context)
-                .getAuthorizationResultFromIntent(data)
-            val token = res.accessToken
-            if (!token.isNullOrBlank()) {
-                NativeAuthStep.Authorized(token)
-            } else {
-                NativeAuthStep.Failed(
-                    tr("Autorização cancelada ou sem token.", "Authorization cancelled or missing token.", "Autorización cancelada o sin token."),
-                )
-            }
-        } catch (t: Throwable) {
-            NativeAuthStep.Failed(t.message ?: "Consent error")
+    private fun mapNativeException(
+        t: Throwable,
+        resultCode: Int = Activity.RESULT_OK,
+    ): NativeAuthStep.Failed {
+        val apiEx = (t as? ApiException) ?: (t.cause as? ApiException)
+        val code = apiEx?.statusCode
+        val rawMsg = apiEx?.localizedMessage ?: t.message.orEmpty()
+        val isUnregistered = rawMsg.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true)
+        // 10 = DEVELOPER_ERROR; 28444 = Play Services config; status=8 + UNREGISTERED_ON_API_CONSOLE = SHA-1/pacote não cadastrado
+        val isDevErr = isUnregistered ||
+            code == CommonStatusCodes.DEVELOPER_ERROR ||
+            code == 28444 ||
+            resultCode != Activity.RESULT_OK
+        val msg = when {
+            isUnregistered -> tr(
+                "App ainda não registrado no Google Cloud Console (UNREGISTERED_ON_API_CONSOLE). Cadastre o pacote + SHA-1 abaixo ou informe um Client ID OAuth.",
+                "App is not registered in Google Cloud Console yet (UNREGISTERED_ON_API_CONSOLE). Register the package + SHA-1 below or provide an OAuth Client ID.",
+                "La app aún no está registrada en Google Cloud Console (UNREGISTERED_ON_API_CONSOLE). Registra el paquete + SHA-1 abajo o ingresa un Client ID OAuth.",
+            )
+            apiEx != null -> "Play Services (${apiEx.statusCode}): $rawMsg"
+            else -> rawMsg.ifBlank { "Google Play Services error" }
         }
+        return NativeAuthStep.Failed(message = msg, isDeveloperError = isDevErr)
     }
 
     suspend fun completeSignIn(context: Context, accessToken: String): OAuthOutcome = withContext(Dispatchers.IO) {

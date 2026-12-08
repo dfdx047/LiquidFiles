@@ -166,16 +166,32 @@ object CloudAccountStore {
         runCatching { json.encodeToString(list) }.getOrDefault("[]")
 
     @Synchronized
-    fun getCustomClientId(context: Context, provider: CloudProvider): String {
+    fun getCustomClientId(context: Context, provider: CloudProvider): String =
+        getCustomOAuthMapValue(context, provider.name)
+
+    @Synchronized
+    fun saveCustomClientId(context: Context, provider: CloudProvider, clientId: String) {
+        saveCustomOAuthMapValue(context, provider.name, clientId)
+    }
+
+    @Synchronized
+    fun getCustomClientSecret(context: Context, provider: CloudProvider): String =
+        getCustomOAuthMapValue(context, "${provider.name}__SECRET")
+
+    @Synchronized
+    fun saveCustomClientSecret(context: Context, provider: CloudProvider, clientSecret: String) {
+        saveCustomOAuthMapValue(context, "${provider.name}__SECRET", clientSecret)
+    }
+
+    private fun getCustomOAuthMapValue(context: Context, key: String): String {
         init(context)
         val encrypted = prefs?.getString(KEY_ENCRYPTED_CLIENT_IDS, null) ?: return ""
         val raw = runCatching { decrypt(encrypted) }.getOrNull() ?: return ""
         val map = runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
-        return map[provider.name]?.trim().orEmpty()
+        return map[key]?.trim().orEmpty()
     }
 
-    @Synchronized
-    fun saveCustomClientId(context: Context, provider: CloudProvider, clientId: String) {
+    private fun saveCustomOAuthMapValue(context: Context, key: String, value: String) {
         init(context)
         val encrypted = prefs?.getString(KEY_ENCRYPTED_CLIENT_IDS, null)
         val current = if (encrypted.isNullOrBlank()) {
@@ -184,8 +200,8 @@ object CloudAccountStore {
             val raw = runCatching { decrypt(encrypted) }.getOrNull()
             runCatching { json.decodeFromString<Map<String, String>>(raw.orEmpty()) }.getOrDefault(emptyMap())
         }.toMutableMap()
-        val trimmed = clientId.trim()
-        if (trimmed.isBlank()) current.remove(provider.name) else current[provider.name] = trimmed
+        val trimmed = value.trim()
+        if (trimmed.isBlank()) current.remove(key) else current[key] = trimmed
         val encoded = runCatching { json.encodeToString(current) }.getOrDefault("{}")
         prefs?.edit()?.putString(KEY_ENCRYPTED_CLIENT_IDS, encrypt(encoded))?.apply()
     }

@@ -138,8 +138,9 @@ fun GlassDialog(
                             text = confirmText,
                             onClick = onConfirm,
                             enabled = confirmEnabled && !closing,
-                            fill = !danger,
-                            contentColor = if (danger) Color(0xFFFF8A96) else MaterialTheme.colorScheme.onPrimary,
+                            fill = true,
+                            danger = danger,
+                            contentColor = if (danger) Color.White else MaterialTheme.colorScheme.onPrimary,
                         )
                     }
                 }

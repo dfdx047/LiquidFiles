@@ -214,6 +214,7 @@ fun GlassButton(
     enabled: Boolean = true,
     contentColor: Color = TextPrimary,
     fill: Boolean = false,
+    danger: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -225,22 +226,27 @@ fun GlassButton(
     val palette = LocalLiquidPalette.current
     val resolvedContentColor = when {
         !enabled -> TextPrimary.copy(alpha = 0.45f)
+        fill && danger -> Color.White
         fill && contentColor == TextPrimary -> MaterialTheme.colorScheme.onPrimary
         else -> contentColor
     }
     val backgroundModifier = if (fill) {
         val fillAlpha = if (enabled) 0.90f else 0.24f
         val borderAlpha = if (enabled) 0.30f else 0.12f
+        val colors = if (danger) {
+            listOf(
+                Color(0xFFE53935).copy(alpha = fillAlpha),
+                Color(0xFFC62828).copy(alpha = (fillAlpha * 0.94f)),
+            )
+        } else {
+            listOf(
+                palette.accent.copy(alpha = fillAlpha),
+                palette.accent2.copy(alpha = (fillAlpha * 0.92f)),
+            )
+        }
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        palette.accent.copy(alpha = fillAlpha),
-                        palette.accent2.copy(alpha = (fillAlpha * 0.92f)),
-                    )
-                )
-            )
+            .background(Brush.linearGradient(colors))
             .border(1.dp, Color.White.copy(alpha = borderAlpha), RoundedCornerShape(50))
     } else {
         Modifier.liquidGlass(RoundedCornerShape(50))

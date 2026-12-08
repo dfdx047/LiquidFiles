@@ -71,6 +71,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -645,6 +646,7 @@ fun DeleteDialog(
     val retentionDays = SettingsRepository.settings.value.trashRetentionDays
     val single = entries.size == 1
     var deletePermanently by remember { mutableStateOf(false) }
+    val narrowScreen = LocalConfiguration.current.screenWidthDp < 380
 
     GlassDialog(
         onDismiss = onDismiss,
@@ -658,7 +660,9 @@ fun DeleteDialog(
             )
         },
         confirmText = if (deletePermanently) {
-            s("Excluir permanentemente", "Delete permanently", "Eliminar permanentemente")
+            s("Excluir", "Delete", "Eliminar")
+        } else if (narrowScreen) {
+            s("Lixeira", "Trash", "Papelera")
         } else {
             s("Mover para a Lixeira", "Move to Trash", "Mover a la Papelera")
         },
@@ -729,6 +733,8 @@ fun DeleteDialog(
                 GlassCheck(
                     checked = deletePermanently,
                     onClick = { deletePermanently = !deletePermanently },
+                    checkedColor = Color(0xFFE53935),
+                    checkIconTint = Color.White,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1338,18 +1344,23 @@ private fun ChmodGrid(octal: String, onOctalChange: (String) -> Unit) {
 }
 
 @Composable
-private fun GlassCheck(checked: Boolean, onClick: () -> Unit) {
+private fun GlassCheck(
+    checked: Boolean,
+    onClick: () -> Unit,
+    checkedColor: Color = MaterialTheme.colorScheme.primary,
+    checkIconTint: Color = MaterialTheme.colorScheme.onPrimary,
+) {
     Box(
         modifier = Modifier
             .size(30.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(
-                if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                if (checked) checkedColor.copy(alpha = 0.90f)
                 else Color.White.copy(alpha = 0.07f)
             )
             .border(
                 1.dp,
-                if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.18f),
+                if (checked) checkedColor else Color.White.copy(alpha = 0.18f),
                 RoundedCornerShape(9.dp),
             )
             .clickable(onClick = onClick),
@@ -1359,7 +1370,7 @@ private fun GlassCheck(checked: Boolean, onClick: () -> Unit) {
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = checkIconTint,
                 modifier = Modifier.size(17.dp),
             )
         }

@@ -63,6 +63,11 @@
                 <data
                     android:scheme="com.dfdx047.liquidfiles"
                     android:host="oauth2callback" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="com.dfdx047.liquidfiles"
                     android:path="/oauth2callback" />

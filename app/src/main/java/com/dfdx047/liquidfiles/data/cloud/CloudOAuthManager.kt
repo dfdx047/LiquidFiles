@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
 import com.dfdx047.liquidfiles.BuildConfig
 import com.dfdx047.liquidfiles.ui.i18n.tr
@@ -82,6 +83,9 @@ object CloudOAuthManager {
         return buildId.ifBlank { CloudAccountStore.getCustomClientId(context, provider) }
     }
 
+    fun clientSecretFor(context: Context, provider: CloudProvider): String =
+        CloudAccountStore.getCustomClientSecret(context, provider)
+
     fun isGoogleLoopbackEnabled(context: Context): Boolean =
         context.applicationContext
             .getSharedPreferences(PREFS_CONFIG, Context.MODE_PRIVATE)
@@ -116,6 +120,8 @@ object CloudOAuthManager {
      * Retorna null quando a tela de autorização foi aberta com sucesso,
      * ou uma mensagem amigável caso o Client ID não esteja configurado ou o navegador falhe.
      */
+    private const val TAG = "LiquidFilesDrive"
+
     fun startOAuth(
         context: Context,
         provider: CloudProvider,
@@ -123,6 +129,7 @@ object CloudOAuthManager {
     ): String? {
         val clientId = clientIdFor(context, provider)
         if (clientId.isBlank()) {
+            Log.w(TAG, "startOAuth aborted: blank clientId for provider=$provider")
             val key = propKeyFor(provider)
             return tr(
                 "Configure o Client ID ($key) antes de conectar.",
@@ -142,6 +149,7 @@ object CloudOAuthManager {
                     soTimeout = 180_000
                 }
             }.getOrElse { err ->
+                Log.e(TAG, "startOAuth loopback bind failed: ${err.message}", err)
                 return tr(
                     "Não foi possível iniciar o listener local OAuth: ${err.message}",
                     "Could not start local OAuth listener: ${err.message}",
@@ -313,6 +321,7 @@ object CloudOAuthManager {
         val error = uri.getQueryParameter("error")
         if (!error.isNullOrBlank()) {
             val desc = uri.getQueryParameter("error_description") ?: error
+            Log.e(TAG, "processCallbackUri OAuth error=$error desc=$desc")
             clearPending(appCtx)
             scope.launch { _oauthEvents.emit(OAuthOutcome.Error(desc)) }
             return
@@ -351,6 +360,7 @@ object CloudOAuthManager {
     ): OAuthOutcome {
         val provider = session.provider
         val clientId = clientIdFor(context, provider)
+        val clientSecret = clientSecretFor(context, provider)
         val tokenEndpoint = tokenUrlFor(provider)
         val bodyBuilder = FormBody.Builder()
             .add("client_id", clientId)
@@ -358,6 +368,9 @@ object CloudOAuthManager {
             .add("code", code)
             .add("redirect_uri", session.redirectUri)
             .add("code_verifier", session.codeVerifier)
+        if (clientSecret.isNotBlank()) {
+            bodyBuilder.add("client_secret", clientSecret)
+        }
         if (provider == CloudProvider.ONEDRIVE) {
             bodyBuilder.add("scope", "Files.ReadWrite.All User.Read offline_access")
         }
@@ -370,13 +383,16 @@ object CloudOAuthManager {
             val json = CloudHttp.client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return OAuthOutcome.Error("OAuth HTTP ${resp.code}: ${extractOAuthError(raw)}")
+                    val errText = extractOAuthError(raw)
+                    Log.e(TAG, "exchangeCodeForAccount failed http=${resp.code} err=$errText")
+                    return OAuthOutcome.Error("OAuth HTTP ${resp.code}: $errText")
                 }
                 JSONObject(raw)
             }
 
             val accessToken = json.optString("access_token")
             if (accessToken.isBlank()) {
+                Log.e(TAG, "exchangeCodeForAccount missing access_token")
                 return OAuthOutcome.Error(tr("Token de acesso ausente na resposta.", "Missing access token.", "Falta el token de acceso."))
             }
             val refreshToken = json.optString("refresh_token")
@@ -439,11 +455,15 @@ object CloudOAuthManager {
 
         val clientId = clientIdFor(context, latest.provider)
         if (clientId.isBlank()) return@withLock latest
+        val clientSecret = clientSecretFor(context, latest.provider)
 
         val form = FormBody.Builder()
             .add("client_id", clientId)
             .add("grant_type", "refresh_token")
             .add("refresh_token", latest.refreshToken)
+        if (clientSecret.isNotBlank()) {
+            form.add("client_secret", clientSecret)
+        }
         if (latest.provider == CloudProvider.ONEDRIVE) {
             form.add("scope", "Files.ReadWrite.All User.Read offline_access")
         }

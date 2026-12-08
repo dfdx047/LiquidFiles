@@ -120,37 +120,65 @@ fun AddCloudDialog(
     // Configuração rápida in-app para OAuth quando Client ID não está embutido
     var setupProvider by remember { mutableStateOf(CloudProvider.GOOGLE_DRIVE) }
     var setupClientIdDraft by remember { mutableStateOf("") }
+    var setupClientSecretDraft by remember { mutableStateOf("") }
+    var showSetupSecret by remember { mutableStateOf(false) }
     var setupUseLoopback by remember { mutableStateOf(CloudOAuthManager.isGoogleLoopbackEnabled(context)) }
     var setupNativeHint by remember { mutableStateOf<String?>(null) }
     val appSha1 = remember { GoogleDriveNativeAuth.appSigningSha1(context) }
 
+    fun openOAuthSetup(
+        provider: CloudProvider,
+        nativeHint: String? = null,
+        initialError: String? = null,
+    ) {
+        setupProvider = provider
+        setupClientIdDraft = CloudAccountStore.getCustomClientId(context, provider)
+        setupClientSecretDraft = CloudAccountStore.getCustomClientSecret(context, provider)
+        showSetupSecret = false
+        if (provider == CloudProvider.GOOGLE_DRIVE) {
+            setupUseLoopback = CloudOAuthManager.isGoogleLoopbackEnabled(context)
+        }
+        setupNativeHint = nativeHint
+        feedback = initialError?.takeIf { it.isNotBlank() }?.let { CloudConnectionResult(false, it) }
+        step = AddCloudStep.OAUTH_SETUP
+    }
+
     val googleConsentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            when (val parsed = GoogleDriveNativeAuth.parseConsentResult(context, result.data)) {
-                is GoogleDriveNativeAuth.NativeAuthStep.Authorized -> {
-                    scope.launch {
-                        when (val outcome = GoogleDriveNativeAuth.completeSignIn(context, parsed.accessToken)) {
-                            is OAuthOutcome.Success -> {
-                                waitingOAuth = null
-                                onConnected(outcome.account)
-                            }
-                            is OAuthOutcome.Error -> {
-                                waitingOAuth = null
-                                feedback = CloudConnectionResult(false, outcome.message)
-                            }
+        when (val parsed = GoogleDriveNativeAuth.parseConsentResult(context, result.resultCode, result.data)) {
+            is GoogleDriveNativeAuth.NativeAuthStep.Authorized -> {
+                scope.launch {
+                    when (val outcome = GoogleDriveNativeAuth.completeSignIn(context, parsed.accessToken)) {
+                        is OAuthOutcome.Success -> {
+                            waitingOAuth = null
+                            onConnected(outcome.account)
+                        }
+                        is OAuthOutcome.Error -> {
+                            waitingOAuth = null
+                            feedback = CloudConnectionResult(false, outcome.message)
                         }
                     }
                 }
-                is GoogleDriveNativeAuth.NativeAuthStep.Failed -> {
-                    waitingOAuth = null
+            }
+            is GoogleDriveNativeAuth.NativeAuthStep.Failed -> {
+                waitingOAuth = null
+                val hasFallbackClientId = CloudOAuthManager.clientIdFor(context, CloudProvider.GOOGLE_DRIVE).isNotBlank()
+                if (parsed.isDeveloperError && !hasFallbackClientId) {
+                    openOAuthSetup(
+                        CloudProvider.GOOGLE_DRIVE,
+                        nativeHint = tr(
+                            "O login nativo exige que o pacote + SHA-1 abaixo estejam cadastrados em um Client ID Android no Google Cloud Console. Ou cole um Client ID OAuth (Android :/oauth2callback ou Desktop 127.0.0.1) abaixo.",
+                            "Native sign-in requires the package + SHA-1 below to be registered in a Google Cloud Console Android Client ID. Or paste an OAuth Client ID (Android :/oauth2callback or Desktop 127.0.0.1) below.",
+                            "El acceso nativo requiere registrar el paquete + SHA-1 en Google Cloud Console. O pega un Client ID OAuth abajo.",
+                        ),
+                        initialError = parsed.message,
+                    )
+                } else {
                     feedback = CloudConnectionResult(false, parsed.message)
                 }
-                else -> waitingOAuth = null
             }
-        } else {
-            waitingOAuth = null
+            else -> waitingOAuth = null
         }
     }
 
@@ -161,21 +189,6 @@ fun AddCloudDialog(
             true,
             tr("Copiado: $text", "Copied: $text", "Copiado: $text"),
         )
-    }
-
-    fun openOAuthSetup(
-        provider: CloudProvider,
-        nativeHint: String? = null,
-        initialError: String? = null,
-    ) {
-        setupProvider = provider
-        setupClientIdDraft = CloudAccountStore.getCustomClientId(context, provider)
-        if (provider == CloudProvider.GOOGLE_DRIVE) {
-            setupUseLoopback = CloudOAuthManager.isGoogleLoopbackEnabled(context)
-        }
-        setupNativeHint = nativeHint
-        feedback = initialError?.takeIf { it.isNotBlank() }?.let { CloudConnectionResult(false, it) }
-        step = AddCloudStep.OAUTH_SETUP
     }
 
     fun launchOAuthOrSetup(provider: CloudProvider) {
@@ -348,7 +361,7 @@ fun AddCloudDialog(
             AddCloudStep.WEBDAV, AddCloudStep.S3 -> s("Salvar", "Save", "Guardar")
         },
         confirmEnabled = if (step == AddCloudStep.PICKER) true else canSaveForm && !testing,
-        dismissText = if (step == AddCloudStep.PICKER) s("Fechar", "Close", "Cerrar") else null,
+        dismissText = if (step == AddCloudStep.PICKER) "" else null,
         onConfirm = {
             when (step) {
                 AddCloudStep.PICKER -> onDismiss()
@@ -356,6 +369,11 @@ fun AddCloudDialog(
                     CloudAccountStore.saveCustomClientId(context, setupProvider, setupClientIdDraft)
                     val useLoopback = setupProvider == CloudProvider.GOOGLE_DRIVE && setupUseLoopback
                     if (setupProvider == CloudProvider.GOOGLE_DRIVE) {
+                        CloudAccountStore.saveCustomClientSecret(
+                            context,
+                            setupProvider,
+                            if (useLoopback) setupClientSecretDraft else "",
+                        )
                         CloudOAuthManager.setGoogleLoopbackEnabled(context, useLoopback)
                     }
                     step = AddCloudStep.PICKER
@@ -613,6 +631,19 @@ fun AddCloudDialog(
                             "Client ID (OAuth PKCE)"
                         },
                     )
+                    if (setupProvider == CloudProvider.GOOGLE_DRIVE && setupUseLoopback) {
+                        MaskedGlassField(
+                            value = setupClientSecretDraft,
+                            onValueChange = { setupClientSecretDraft = it; feedback = null },
+                            placeholder = s(
+                                "Client Secret (Desktop OAuth)",
+                                "Client Secret (Desktop OAuth)",
+                                "Client Secret (Desktop OAuth)",
+                            ),
+                            revealed = showSetupSecret,
+                            onToggleReveal = { showSetupSecret = !showSetupSecret },
+                        )
+                    }
                 }
 
                 AddCloudStep.WEBDAV -> {
