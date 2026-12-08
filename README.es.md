@@ -94,7 +94,7 @@ Todas las operaciones se ejecutan localmente en el dispositivo — sin anuncios,
 
 ## Descarga
 
-Descarga el APK firmado más reciente (**v0.3.0-beta**) desde la [página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
+Descarga el APK firmado más reciente (**v0.4.0-beta**) desde la [página de Releases](https://github.com/dfdx047/LiquidFiles/releases).
 Requiere **Android 10+** (API 29).
 
 ## Compilar desde el código fuente

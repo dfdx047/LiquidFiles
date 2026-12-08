@@ -4,6 +4,34 @@ Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas 
 
 ---
 
+## v0.4.0-beta — 2026-12-08
+
+### English
+- **Zero-Shift Selection Mode**: removed the inline top chip bar that pushed lists/grids downward during long-press; fixed-height `TopBar` now switches in-place to the selection header (`X selected`, Select All, Invert, Close) while the floating bottom overlay holds quick selection chips (`Select All`, `Invert`, `Range`).
+- **Drag-to-Select Toggle**: added `dragToSelectEnabled` preference (`SettingsRepository` + Settings → View & Interaction); turning it off keeps long-press single-item selection without continuous drag selection or auto-scroll.
+- **Live Task Progress Bars**: continuous 64 KB chunked progress emission across Copy, Move, Extract, Verify, and Compress (`JvmArchiveEngine`, `FileOperationService`, `TaskQueueManager`), precomputed folder sizes for native Move, smooth speed window, Material 3 `LinearProgressIndicator` (indeterminate while calculating size, determinate during transfer) in `TasksScreen`, new floating `ActiveTaskProgressPill` in `FilesScreen`, and throttled persistent notifications.
+- **"New Folder" in Destination Pickers**: added a **New folder** (`CreateNewFolder`) button to `ClipboardActionBar` (creates and enters the new folder immediately across all backends) as well as to `ExtractDialog` and the new `FolderPickerDialog` folder browser.
+- **Restored & Hardened In-Place Extraction**: restored `SpacePlanner` reduced in-place space calculation (including split ZIP `.z01`–`.z99` parts), instant cached space recalculation in `ExtractDialog`, preserved `inPlace` flag on `ArchiveJournal` resume, and safe post-completion truncation/deletion (original archive is never deleted on error or cancellation).
+- **Interactive First-Install Onboarding Wizard**: 4-step live-preview setup assistant in `WelcomeScreen` (Language `PT / EN / ES` with instant live switching + Storage Permission, Visual Style/Theme + Pure Black OLED + Accent/Material You, List vs Grid + Compact Mode + Detail Level, and Multi-Tab / Dual Panel / Drag-to-Select), persisted via `onboardingCompleted` and `appLanguage`, plus a replay shortcut in Settings.
+
+### Português (Brasil)
+- **Seleção Sem Deslocamento de Layout**: removida a barra de chips acima da lista que empurrava os arquivos durante o toque longo; a `TopBar` de altura fixa agora alterna no mesmo espaço para o cabeçalho de seleção (`X selecionado(s)`, Selecionar tudo, Inverter, Fechar), mantendo os chips rápidos (`Selecionar tudo`, `Inverter`, `Intervalo`) no overlay inferior.
+- **Toggle "Deslizar para selecionar"**: adicionada a preferência `dragToSelectEnabled` (`SettingsRepository` + Configurações → Visualização e Interação); quando desligada, pressionar e segurar apenas seleciona o item sem arraste contínuo nem auto-rolagem.
+- **Barras de Progresso ao Vivo nas Tarefas**: emissão contínua em blocos de 64 KB para Copiar, Mover, Extrair, Verificar e Compactar (`JvmArchiveEngine`, `FileOperationService`, `TaskQueueManager`), tamanho pré-calculado de pastas no Mover nativo, leitura suave de velocidade, `LinearProgressIndicator` do Material 3 (indeterminada ao calcular tamanho, determinada durante a transferência) na `TasksScreen`, nova pílula flutuante `ActiveTaskProgressPill` na `FilesScreen` e notificação persistente com throttle.
+- **Botão "Nova pasta" nos Seletores de Destino**: adicionado botão claro **Nova pasta** (`CreateNewFolder`) na `ClipboardActionBar` (cria e já entra na nova pasta em todos os backends) e no `ExtractDialog` junto ao novo navegador `FolderPickerDialog`.
+- **Extração In-Place Restaurada e Corrigida**: restaurado o cálculo de espaço reduzido no `SpacePlanner` (incluindo volumes divididos `.z01`–`.z99`), recálculo instantâneo em cache no `ExtractDialog`, preservação do modo `inPlace` ao retomar pelo `ArchiveJournal` e truncamento/remoção segura somente após conclusão sem erros nem cancelamento.
+- **Assistente Interativo de Boas-Vindas (Onboarding)**: assistente inicial em 4 etapas com prévia visual ao vivo na `WelcomeScreen` (Idioma `PT / EN / ES` imediato + Permissão de armazenamento, Tema/Estilo Visual + Preto Puro OLED + Cor de destaque/Material You, Lista vs Grade + Modo Compacto + Nível de Detalhes, e Multi-Abas / Painel Duplo / Deslizar para selecionar), persistido via `onboardingCompleted` e `appLanguage` e reabrível pelas Configurações.
+
+### Español
+- **Modo de Selección Sin Desplazamiento**: eliminada la barra superior de chips que desplazaba la lista/cuadrícula durante la pulsación larga; la `TopBar` de altura fija cambia en su lugar al encabezado de selección (`X seleccionado(s)`, Seleccionar todo, Invertir, Cerrar) y el overlay inferior aloja los chips rápidos (`Seleccionar todo`, `Invertir`, `Rango`).
+- **Interruptor "Deslizar para seleccionar"**: añadida la preferencia `dragToSelectEnabled` (`SettingsRepository` + Ajustes → Vista e Interacción); al desactivarla, mantener pulsado solo selecciona el elemento sin arrastre continuo ni autodesplazamiento.
+- **Barras de Progreso en Vivo en Tareas**: emisión continua en bloques de 64 KB para Copiar, Mover, Extraer, Verificar y Comprimir (`JvmArchiveEngine`, `FileOperationService`, `TaskQueueManager`), tamaño precalculado de carpetas al mover nativamente, cálculo fluido de velocidad, `LinearProgressIndicator` de Material 3 (indeterminada al calcular tamaño, determinada durante la operación) en `TasksScreen`, nueva píldora flotante `ActiveTaskProgressPill` en `FilesScreen` y notificación persistente optimizada.
+- **Botón "Nueva carpeta" en Selectores de Destino**: añadido botón **Nueva carpeta** (`CreateNewFolder`) en `ClipboardActionBar` (crea y entra inmediatamente en la carpeta en todos los backends) y en `ExtractDialog` junto al nuevo selector de carpetas `FolderPickerDialog`.
+- **Extracción In-Place Restaurada y Reforzada**: restaurado el cálculo de espacio reducido en `SpacePlanner` (incluyendo partes ZIP divididas `.z01`–`.z99`), recálculo instantáneo en caché en `ExtractDialog`, preservación de `inPlace` al reanudar desde `ArchiveJournal` y truncamiento/eliminación segura solo al completar sin errores ni cancelación.
+- **Asistente Interactivo de Bienvenida (Onboarding)**: asistente inicial en 4 pasos con vista previa en vivo en `WelcomeScreen` (Idioma `PT / EN / ES` en tiempo real + Permiso de almacenamiento, Estilo Visual/Tema + Negro Puro OLED + Color de acento/Material You, Lista vs Cuadrícula + Modo Compacto + Nivel de Detalles, y Multipestaña / Panel Doble / Deslizar para seleccionar), guardado mediante `onboardingCompleted` y `appLanguage` y accesible desde Ajustes.
+
+---
+
 ## v0.3.0-beta — 2026-12-07
 
 ### English
