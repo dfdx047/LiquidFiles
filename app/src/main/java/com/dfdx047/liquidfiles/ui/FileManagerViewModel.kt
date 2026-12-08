@@ -31,6 +31,9 @@ import com.dfdx047.liquidfiles.data.backend.saf.SafStore
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuState
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
+import com.dfdx047.liquidfiles.data.cloud.CloudAccount
+import com.dfdx047.liquidfiles.data.cloud.CloudAccountStore
+import com.dfdx047.liquidfiles.data.cloud.CloudClientFactory
 import com.dfdx047.liquidfiles.data.installer.ApkIconLoader
 import com.dfdx047.liquidfiles.data.mimeForName
 import com.dfdx047.liquidfiles.data.network.NetworkServer
@@ -514,7 +517,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
         countJobs[tabId]?.cancel()
         countJobs[tabId] = viewModelScope.launch {
-            if (mode == BackendMode.SMB || mode == BackendMode.FTP) {
+            if (mode == BackendMode.SMB || mode == BackendMode.FTP || mode == BackendMode.CLOUD) {
                 val unavailable = pendingDirs.associate { it.path to -1 }
                 unavailable.forEach { (p, c) ->
                     folderCountCache[folderCacheKey(mode, safRootId, showHidden, p)] = c
@@ -935,7 +938,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val useTrash = toTrash &&
             tab.mode != BackendMode.SAF &&
             tab.mode != BackendMode.SMB &&
-            tab.mode != BackendMode.FTP
+            tab.mode != BackendMode.FTP &&
+            tab.mode != BackendMode.CLOUD
         viewModelScope.launch {
             uiState = uiState.copy(
                 busyMessage = if (useTrash) {
@@ -1390,6 +1394,98 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Abre uma conta de nuvem conectada na aba ativa do navegador. */
+    fun openCloudAccount(accountId: String) {
+        val ctx = getApplication<Application>()
+        val account = CloudAccountStore.find(ctx, accountId) ?: return
+        uiState = uiState.copy(sheetOpen = false)
+        val existing = uiState.tabs.firstOrNull { it.mode == BackendMode.CLOUD && it.safRootId == account.id }
+        if (existing != null) {
+            switchTab(existing.id)
+        } else {
+            val tab = activeTab
+            if (tab == null) {
+                addTab(BackendMode.CLOUD, account.id, "/")
+            } else {
+                detachArchiveContext(tab)
+                updateTab(tab.id) {
+                    it.copy(
+                        mode = BackendMode.CLOUD,
+                        safRootId = account.id,
+                        pathStack = listOf("/"),
+                        items = emptyList(),
+                        selectedPaths = emptySet(),
+                        scrollIndex = 0,
+                        scrollOffset = 0,
+                        error = null,
+                        archiveContextPath = null,
+                        archiveInternalDir = "",
+                    )
+                }
+                loadDirectory(tab.id)
+            }
+        }
+        // Atualiza cota de armazenamento em segundo plano
+        viewModelScope.launch(Dispatchers.IO) {
+            val quota = runCatching { CloudClientFactory.create(ctx, account).getQuota() }.getOrNull()
+            if (quota != null) {
+                CloudAccountStore.updateQuota(ctx, account.id, quota)
+            }
+        }
+    }
+
+    /** Remove ou reinicia abas vinculadas a uma conta na nuvem desconectada. */
+    fun onCloudAccountDeleted(accountId: String) {
+        val affected = uiState.tabs.filter { it.mode == BackendMode.CLOUD && it.safRootId == accountId }
+        if (affected.isEmpty()) return
+        val remaining = uiState.tabs.filterNot { it in affected }
+        uiState = uiState.copy(tabs = remaining)
+        if (remaining.isEmpty()) {
+            addTab(BackendMode.LOCAL, null, startupPath())
+        } else if (uiState.activeTabId !in remaining.map { it.id }) {
+            uiState = uiState.copy(activeTabId = remaining.last().id)
+        }
+    }
+
+    /** Enfileira upload em segundo plano de [entries] da aba ativa para [accountId]/[targetDir]. */
+    fun sendToCloud(entries: List<BackendEntry>, accountId: String, targetDir: String) {
+        val tab = activeTab ?: return
+        if (entries.isEmpty()) return
+        val account = CloudAccountStore.find(getApplication(), accountId) ?: return
+        val destPath = targetDir.trim().ifBlank { "/" }
+        val title = if (entries.size == 1) {
+            tr(
+                "Enviar ${entries.first().name} → ${account.displayName}",
+                "Upload ${entries.first().name} → ${account.displayName}",
+                "Subir ${entries.first().name} → ${account.displayName}",
+            )
+        } else {
+            tr(
+                "Enviar ${entries.size} itens → ${account.displayName}",
+                "Upload ${entries.size} items → ${account.displayName}",
+                "Subir ${entries.size} elementos → ${account.displayName}",
+            )
+        }
+        TaskQueueManager.enqueue(
+            type = TaskType.COPY,
+            title = title,
+            sourcePaths = entries.map { it.path },
+            destPath = destPath,
+            sourceMode = tab.mode,
+            sourceSafRootId = tab.safRootId,
+            destMode = BackendMode.CLOUD,
+            destSafRootId = account.id,
+        )
+        FileOperationService.start(getApplication())
+        showMessage(
+            tr(
+                "Enviando para ${account.displayName}…",
+                "Uploading to ${account.displayName}…",
+                "Subiendo a ${account.displayName}…",
+            ),
+        )
+    }
+
     // ---------------------------------------------------------------- UI global
 
     fun showSheet() { uiState = uiState.copy(sheetOpen = true) }
@@ -1476,7 +1572,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun enqueueCompress(entries: List<BackendEntry>, outputPath: String, options: CompressOptions) {
         if (entries.isEmpty()) return
         val tab = activeTab
-        if (tab != null && (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP)) {
+        if (tab != null && (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP || tab.mode == BackendMode.CLOUD)) {
             showMessage(
                 tr(
                     "Compactação direta suportada apenas em pastas locais no momento",
@@ -1515,7 +1611,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun enqueueExtract(archivePath: String, options: ExtractOptions) {
         val tab = activeTab
-        if (tab != null && (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP)) {
+        if (tab != null && (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP || tab.mode == BackendMode.CLOUD)) {
             showMessage(
                 tr(
                     "Extração direta suportada apenas em pastas locais no momento",
@@ -1804,29 +1900,44 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            uiState = uiState.copy(
-                busyMessage = tr("Inspecionando ${entry.name}…", "Inspecting ${entry.name}…", "Inspeccionando ${entry.name}…"),
-            )
+            var showedBusy = false
+            val debounceJob = launch {
+                delay(250L)
+                showedBusy = true
+                uiState = uiState.copy(
+                    busyMessage = tr(
+                        "Inspecionando ${entry.name}…",
+                        "Inspecting ${entry.name}…",
+                        "Inspeccionando ${entry.name}…",
+                    ),
+                )
+            }
             var tempCopy: File? = null
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    try {
-                        val resolved = resolveLocalFile(backend, entry.path)
-                            ?: throw java.io.IOException(
-                                tr(
-                                    "Não foi possível abrir ${entry.name}",
-                                    "Could not open ${entry.name}",
-                                    "No se pudo abrir ${entry.name}",
-                                ),
-                            )
-                        if (resolved.isTempCopy) tempCopy = resolved.file
-                        PackageInspector.inspect(context, resolved.file.absolutePath)
-                    } finally {
-                        backend.close()
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        try {
+                            val resolved = resolveLocalFile(backend, entry.path)
+                                ?: throw java.io.IOException(
+                                    tr(
+                                        "Não foi possível abrir ${entry.name}",
+                                        "Could not open ${entry.name}",
+                                        "No se pudo abrir ${entry.name}",
+                                    ),
+                                )
+                            if (resolved.isTempCopy) tempCopy = resolved.file
+                            PackageInspector.inspect(context, resolved.file.absolutePath)
+                        } finally {
+                            backend.close()
+                        }
                     }
                 }
+            } finally {
+                debounceJob.cancel()
+                if (showedBusy) {
+                    uiState = uiState.copy(busyMessage = null)
+                }
             }
-            uiState = uiState.copy(busyMessage = null)
             result
                 .onSuccess { pkg ->
                     runCatching { inspectedPackageTempFile?.delete() }
@@ -1996,8 +2107,8 @@ fun crumbsFor(
             s to segs.take(i + 1).joinToString("/")
         }
     }
-    if (tab.mode == BackendMode.FTP) {
-        val rootLabel = safRootName ?: "FTP"
+    if (tab.mode == BackendMode.FTP || tab.mode == BackendMode.CLOUD) {
+        val rootLabel = safRootName ?: if (tab.mode == BackendMode.CLOUD) tr("Nuvem", "Cloud", "Nube") else "FTP"
         val cur = tab.currentPath.trim('/')
         if (cur.isEmpty()) return listOf(rootLabel to "/")
         val segs = cur.split("/").filter { it.isNotBlank() }

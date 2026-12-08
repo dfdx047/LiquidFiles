@@ -7,4 +7,15 @@
     <string name="update_download">Atualizar</string>
     <string name="update_later">Depois</string>
     <string name="update_ignore">Ignorar esta versão</string>
+    <string name="cloud_section_title">Nuvem</string>
+    <string name="cloud_connect_button">+ Conectar Nuvem</string>
+    <string name="cloud_disconnect">Desconectar</string>
+    <string name="cloud_send_to">Enviar para a Nuvem</string>
+    <string name="cloud_test_connection">Testar Conexão</string>
+    <string name="cloud_connection_ok">Conexão bem-sucedida</string>
+    <string name="cloud_oauth_unconfigured">Client ID OAuth não configurado em local.properties</string>
+    <string name="cloud_no_accounts">Nenhuma conta na nuvem conectada</string>
+    <string name="storage_advanced_access">Acesso Avançado</string>
+    <string name="storage_privileges_live">Privilégios — Status ao Vivo</string>
+    <string name="storage_quick_utilities">Utilitários rápidos</string>
 </resources>

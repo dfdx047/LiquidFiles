@@ -26,9 +26,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- Shizuku instalado (detecção de pacote no Android 11+) -->
+    <!-- Shizuku instalado (detecção de pacote no Android 11+) e Custom Tabs -->
     <queries>
         <package android:name="moe.shizuku.manager" />
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
     </queries>
 
     <application
@@ -52,6 +55,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="com.dfdx047.liquidfiles"
+                    android:host="oauth2callback" />
             </intent-filter>
         </activity>
 

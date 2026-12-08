@@ -7,4 +7,15 @@
     <string name="update_download">Update</string>
     <string name="update_later">Later</string>
     <string name="update_ignore">Ignore this version</string>
+    <string name="cloud_section_title">Cloud Storage</string>
+    <string name="cloud_connect_button">+ Connect Cloud</string>
+    <string name="cloud_disconnect">Disconnect</string>
+    <string name="cloud_send_to">Send to Cloud</string>
+    <string name="cloud_test_connection">Test Connection</string>
+    <string name="cloud_connection_ok">Connection successful</string>
+    <string name="cloud_oauth_unconfigured">OAuth Client ID not configured in local.properties</string>
+    <string name="cloud_no_accounts">No cloud accounts connected</string>
+    <string name="storage_advanced_access">Advanced Access</string>
+    <string name="storage_privileges_live">Privileges — Live Status</string>
+    <string name="storage_quick_utilities">Quick utilities</string>
 </resources>

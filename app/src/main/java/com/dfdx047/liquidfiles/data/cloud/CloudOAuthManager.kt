@@ -1,0 +1,362 @@
+package com.dfdx047.liquidfiles.data.cloud
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Base64
+import androidx.browser.customtabs.CustomTabsIntent
+import com.dfdx047.liquidfiles.BuildConfig
+import com.dfdx047.liquidfiles.ui.i18n.tr
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.FormBody
+import okhttp3.Request
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.UUID
+
+sealed interface OAuthOutcome {
+    data class Success(val account: CloudAccount) : OAuthOutcome
+    data class Error(val message: String) : OAuthOutcome
+}
+
+private data class PendingPkceSession(
+    val provider: CloudProvider,
+    val codeVerifier: String,
+    val state: String,
+)
+
+/**
+ * Gerenciador OAuth 2.0 + PKCE (RFC 7636) via Chrome Custom Tabs e deep link
+ * `com.dfdx047.liquidfiles://oauth2callback`, além de refresh automático de tokens.
+ */
+object CloudOAuthManager {
+
+    const val REDIRECT_URI = "com.dfdx047.liquidfiles://oauth2callback"
+    private const val PREFS_PENDING = "liquidfiles_cloud_oauth_pending"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshMutex = Mutex()
+    private val rng = SecureRandom()
+
+    private val _oauthEvents = MutableSharedFlow<OAuthOutcome>(extraBufferCapacity = 8)
+    val oauthEvents: SharedFlow<OAuthOutcome> = _oauthEvents.asSharedFlow()
+
+    @Volatile
+    private var pendingSession: PendingPkceSession? = null
+
+    fun clientIdFor(provider: CloudProvider): String = when (provider) {
+        CloudProvider.GOOGLE_DRIVE -> BuildConfig.CLOUD_GOOGLE_CLIENT_ID
+        CloudProvider.ONEDRIVE -> BuildConfig.CLOUD_ONEDRIVE_CLIENT_ID
+        CloudProvider.DROPBOX -> BuildConfig.CLOUD_DROPBOX_CLIENT_ID
+        else -> ""
+    }
+
+    fun propKeyFor(provider: CloudProvider): String = when (provider) {
+        CloudProvider.GOOGLE_DRIVE -> "CLOUD_GOOGLE_CLIENT_ID"
+        CloudProvider.ONEDRIVE -> "CLOUD_ONEDRIVE_CLIENT_ID"
+        CloudProvider.DROPBOX -> "CLOUD_DROPBOX_CLIENT_ID"
+        else -> ""
+    }
+
+    /**
+     * Inicia o fluxo OAuth 2.0 PKCE em Chrome Custom Tabs.
+     * Retorna null quando a tela de autorização foi aberta com sucesso,
+     * ou uma mensagem amigável caso o Client ID não esteja configurado ou o navegador falhe.
+     */
+    fun startOAuth(context: Context, provider: CloudProvider): String? {
+        val clientId = clientIdFor(provider)
+        if (clientId.isBlank()) {
+            val key = propKeyFor(provider)
+            return tr(
+                "Configure $key em local.properties antes de conectar.",
+                "Configure $key in local.properties before connecting.",
+                "Configura $key en local.properties antes de conectar.",
+            )
+        }
+
+        val verifier = randomUrlSafe(48)
+        val challenge = sha256UrlSafe(verifier)
+        val state = randomUrlSafe(24)
+        savePending(context, PendingPkceSession(provider, verifier, state))
+
+        val authUri = when (provider) {
+            CloudProvider.GOOGLE_DRIVE -> Uri.parse("https://accounts.google.com/o/oauth2/v2/auth")
+                .buildUpon()
+                .appendQueryParameter("client_id", clientId)
+                .appendQueryParameter("redirect_uri", REDIRECT_URI)
+                .appendQueryParameter("response_type", "code")
+                .appendQueryParameter(
+                    "scope",
+                    "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile",
+                )
+                .appendQueryParameter("access_type", "offline")
+                .appendQueryParameter("prompt", "consent")
+                .appendQueryParameter("code_challenge", challenge)
+                .appendQueryParameter("code_challenge_method", "S256")
+                .appendQueryParameter("state", state)
+                .build()
+
+            CloudProvider.ONEDRIVE -> Uri.parse("https://login.microsoftonline.com/common/oauth2/v2.0/authorize")
+                .buildUpon()
+                .appendQueryParameter("client_id", clientId)
+                .appendQueryParameter("redirect_uri", REDIRECT_URI)
+                .appendQueryParameter("response_type", "code")
+                .appendQueryParameter("scope", "Files.ReadWrite.All User.Read offline_access")
+                .appendQueryParameter("code_challenge", challenge)
+                .appendQueryParameter("code_challenge_method", "S256")
+                .appendQueryParameter("state", state)
+                .build()
+
+            CloudProvider.DROPBOX -> Uri.parse("https://www.dropbox.com/oauth2/authorize")
+                .buildUpon()
+                .appendQueryParameter("client_id", clientId)
+                .appendQueryParameter("redirect_uri", REDIRECT_URI)
+                .appendQueryParameter("response_type", "code")
+                .appendQueryParameter("token_access_type", "offline")
+                .appendQueryParameter("code_challenge", challenge)
+                .appendQueryParameter("code_challenge_method", "S256")
+                .appendQueryParameter("state", state)
+                .build()
+
+            else -> return tr("Provedor sem suporte a OAuth.", "Provider does not support OAuth.", "El proveedor no admite OAuth.")
+        }
+
+        return runCatching {
+            val customTabs = CustomTabsIntent.Builder()
+                .setShowTitle(true)
+                .build()
+            customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+            customTabs.launchUrl(context, authUri)
+            null
+        }.getOrElse {
+            runCatching {
+                val fallback = Intent(Intent.ACTION_VIEW, authUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(fallback)
+                null
+            }.getOrElse { err ->
+                err.message ?: tr("Nenhum navegador disponível para OAuth.", "No browser available for OAuth.", "No hay navegador disponible para OAuth.")
+            }
+        }
+    }
+
+    /** Processa o deep link retornado pelo provedor OAuth. */
+    fun handleRedirectUri(context: Context, uri: Uri?) {
+        if (uri == null) return
+        if (uri.scheme != "com.dfdx047.liquidfiles" || uri.host != "oauth2callback") return
+
+        val appCtx = context.applicationContext
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            val desc = uri.getQueryParameter("error_description") ?: error
+            clearPending(appCtx)
+            scope.launch { _oauthEvents.emit(OAuthOutcome.Error(desc)) }
+            return
+        }
+
+        val code = uri.getQueryParameter("code")
+        val state = uri.getQueryParameter("state")
+        val session = loadPending(appCtx)
+        clearPending(appCtx)
+
+        if (code.isNullOrBlank() || session == null || session.state != state) {
+            scope.launch {
+                _oauthEvents.emit(
+                    OAuthOutcome.Error(
+                        tr(
+                            "Sessão OAuth inválida ou expirada.",
+                            "Invalid or expired OAuth session.",
+                            "Sesión OAuth inválida o expirada.",
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+
+        scope.launch {
+            val outcome = exchangeCodeForAccount(appCtx, session, code)
+            _oauthEvents.emit(outcome)
+        }
+    }
+
+    private suspend fun exchangeCodeForAccount(
+        context: Context,
+        session: PendingPkceSession,
+        code: String,
+    ): OAuthOutcome {
+        val provider = session.provider
+        val clientId = clientIdFor(provider)
+        val tokenEndpoint = tokenUrlFor(provider)
+        val bodyBuilder = FormBody.Builder()
+            .add("client_id", clientId)
+            .add("grant_type", "authorization_code")
+            .add("code", code)
+            .add("redirect_uri", REDIRECT_URI)
+            .add("code_verifier", session.codeVerifier)
+        if (provider == CloudProvider.ONEDRIVE) {
+            bodyBuilder.add("scope", "Files.ReadWrite.All User.Read offline_access")
+        }
+
+        return try {
+            val req = Request.Builder()
+                .url(tokenEndpoint)
+                .post(bodyBuilder.build())
+                .build()
+            val json = CloudHttp.client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return OAuthOutcome.Error("OAuth HTTP ${resp.code}: ${extractOAuthError(raw)}")
+                }
+                JSONObject(raw)
+            }
+
+            val accessToken = json.optString("access_token")
+            if (accessToken.isBlank()) {
+                return OAuthOutcome.Error(tr("Token de acesso ausente na resposta.", "Missing access token.", "Falta el token de acceso."))
+            }
+            val refreshToken = json.optString("refresh_token")
+            val expiresInSec = json.optLong("expires_in", 3600L)
+            val expiresAt = System.currentTimeMillis() + expiresInSec * 1000L
+
+            val draft = CloudAccount(
+                id = UUID.randomUUID().toString(),
+                provider = provider,
+                displayName = defaultProviderName(provider),
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                tokenExpiresAt = expiresAt,
+            )
+
+            // Consulta perfil + cota inicial antes de persistir
+            val client = CloudClientFactory.create(context, draft)
+            val info = runCatching { client.testConnection() }.getOrNull()
+            val finalAccount = draft.copy(
+                displayName = info?.accountName?.takeIf { it.isNotBlank() }
+                    ?: defaultProviderName(provider),
+                emailOrUser = info?.accountName.orEmpty(),
+                usedBytes = info?.quota?.usedBytes ?: -1L,
+                totalBytes = info?.quota?.totalBytes ?: -1L,
+            )
+            CloudAccountStore.save(context, finalAccount)
+            OAuthOutcome.Success(finalAccount)
+        } catch (t: Throwable) {
+            OAuthOutcome.Error(t.message ?: "OAuth error")
+        }
+    }
+
+    /** Renova o access_token caso esteja expirado (ou se [force] = true após 401). */
+    suspend fun refreshTokenIfNeeded(
+        context: Context,
+        account: CloudAccount,
+        force: Boolean = false,
+    ): CloudAccount = refreshMutex.withLock {
+        val latest = CloudAccountStore.find(context, account.id) ?: account
+        if (latest.refreshToken.isBlank()) return@withLock latest
+        val now = System.currentTimeMillis()
+        if (!force && latest.tokenExpiresAt > now + 60_000L) return@withLock latest
+
+        val clientId = clientIdFor(latest.provider)
+        if (clientId.isBlank()) return@withLock latest
+
+        val form = FormBody.Builder()
+            .add("client_id", clientId)
+            .add("grant_type", "refresh_token")
+            .add("refresh_token", latest.refreshToken)
+        if (latest.provider == CloudProvider.ONEDRIVE) {
+            form.add("scope", "Files.ReadWrite.All User.Read offline_access")
+        }
+
+        val req = Request.Builder()
+            .url(tokenUrlFor(latest.provider))
+            .post(form.build())
+            .build()
+
+        return@withLock runCatching {
+            CloudHttp.client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use latest
+                val obj = JSONObject(resp.body?.string().orEmpty())
+                val newAccess = obj.optString("access_token")
+                if (newAccess.isBlank()) return@use latest
+                val newRefresh = obj.optString("refresh_token").takeIf { it.isNotBlank() }
+                val expiresIn = obj.optLong("expires_in", 3600L)
+                CloudAccountStore.updateTokens(
+                    context = context,
+                    id = latest.id,
+                    accessToken = newAccess,
+                    refreshToken = newRefresh,
+                    expiresAt = System.currentTimeMillis() + expiresIn * 1000L,
+                ) ?: latest
+            }
+        }.getOrDefault(latest)
+    }
+
+    private fun tokenUrlFor(provider: CloudProvider): String = when (provider) {
+        CloudProvider.GOOGLE_DRIVE -> "https://oauth2.googleapis.com/token"
+        CloudProvider.ONEDRIVE -> "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+        CloudProvider.DROPBOX -> "https://api.dropboxapi.com/oauth2/token"
+        else -> ""
+    }
+
+    private fun defaultProviderName(provider: CloudProvider): String = when (provider) {
+        CloudProvider.GOOGLE_DRIVE -> "Google Drive"
+        CloudProvider.ONEDRIVE -> "OneDrive"
+        CloudProvider.DROPBOX -> "Dropbox"
+        CloudProvider.WEBDAV -> "WebDAV"
+        CloudProvider.S3 -> "S3 Storage"
+    }
+
+    private fun extractOAuthError(raw: String): String {
+        return runCatching {
+            val obj = JSONObject(raw)
+            obj.optString("error_description").ifBlank { obj.optString("error") }
+        }.getOrDefault("").ifBlank { raw.take(120) }
+    }
+
+    private fun randomUrlSafe(byteCount: Int): String {
+        val bytes = ByteArray(byteCount)
+        rng.nextBytes(bytes)
+        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    }
+
+    private fun sha256UrlSafe(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.US_ASCII))
+        return Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    }
+
+    private fun savePending(context: Context, session: PendingPkceSession) {
+        pendingSession = session
+        context.applicationContext.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE)
+            .edit()
+            .putString("provider", session.provider.name)
+            .putString("verifier", session.codeVerifier)
+            .putString("state", session.state)
+            .apply()
+    }
+
+    private fun loadPending(context: Context): PendingPkceSession? {
+        pendingSession?.let { return it }
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE)
+        val pName = prefs.getString("provider", null) ?: return null
+        val verifier = prefs.getString("verifier", null) ?: return null
+        val state = prefs.getString("state", null) ?: return null
+        val provider = runCatching { CloudProvider.valueOf(pName) }.getOrNull() ?: return null
+        return PendingPkceSession(provider, verifier, state)
+    }
+
+    private fun clearPending(context: Context) {
+        pendingSession = null
+        context.applicationContext.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
+    }
+}

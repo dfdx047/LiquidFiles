@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,17 +27,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.SdStorage
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Task
@@ -47,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
 import com.dfdx047.liquidfiles.data.backend.BackendMode
@@ -71,29 +78,37 @@ import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
 import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.root.RootStatus
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuStatus
+import com.dfdx047.liquidfiles.data.cloud.CloudAccount
+import com.dfdx047.liquidfiles.data.cloud.CloudAccountStore
+import com.dfdx047.liquidfiles.data.cloud.CloudProvider
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
+import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.service.LocalNetworkServerService
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.components.GlassButton
+import com.dfdx047.liquidfiles.ui.components.GlassChip
+import com.dfdx047.liquidfiles.ui.components.GlassIconButton
 import com.dfdx047.liquidfiles.ui.components.LiquidGlassCard
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.dialogs.AdbConnectDialog
+import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Gaveta "Armazenamentos & Modos" em vidro fosco: internos, root, Shizuku,
- * SAF e status ao vivo dos privilégios.
+ * Gaveta "Armazenamentos & Modos" enxuta em Liquid Glass com fechamento
+ * imediato (skipPartiallyExpanded = true), nuvem integrada e acesso avançado compacto.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,21 +116,33 @@ fun StorageModeSheet(
     ui: RootUiState,
     viewModel: FileManagerViewModel,
     onMountSaf: () -> Unit,
-    onOpenApps: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenApps: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onOpenTrash: () -> Unit,
     onOpenTasks: () -> Unit = {},
     onOpenNetwork: () -> Unit = {},
     onOpenSafFolder: (uri: String) -> Unit = {},
     onPickSafFolder: () -> Unit = { viewModel.hideSheet(); onMountSaf() },
+    onOpenCloudAccount: (accountId: String) -> Unit = {},
+    onAddCloud: () -> Unit = {},
+    onDeleteCloudAccount: (accountId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = LocalLiquidPalette.current
     val settings by SettingsRepository.settings.collectAsState()
     val directAdb by DirectAdbTcpProvider.state.collectAsState()
     val ftpServer by LocalNetworkServerService.state.collectAsState()
+    val cloudAccounts by CloudAccountStore.accounts.collectAsState()
+    val tasks by TaskQueueManager.tasks.collectAsState()
+    val runningTaskCount = remember(tasks) {
+        tasks.count { it.status == TaskStatus.RUNNING || it.status == TaskStatus.QUEUED }
+    }
+
     var showAdbDialog by remember { mutableStateOf(false) }
+    var privilegesExpanded by remember { mutableStateOf(false) }
+    var pendingDisconnectAccount by remember { mutableStateOf<CloudAccount?>(null) }
     val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(Unit) {
         viewModel.refreshStorage()
@@ -168,6 +195,7 @@ fun StorageModeSheet(
 
     ModalBottomSheet(
         onDismissRequest = { viewModel.hideSheet() },
+        sheetState = sheetState,
         containerColor = palette.surface.copy(alpha = 0.97f),
         scrimColor = Color.Black.copy(alpha = 0.6f),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -186,19 +214,30 @@ fun StorageModeSheet(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 26.dp),
+                .padding(bottom = 24.dp),
         ) {
-            Text(
-                text = s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos"),
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = s("Armazenamentos & Modos", "Storage & Modes", "Almacenamiento y Modos"),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = s("Fechar", "Close", "Cerrar"),
+                    onClick = { viewModel.hideSheet() },
+                    size = 34.dp,
+                )
+            }
             Spacer(Modifier.height(14.dp))
 
-            // ---------------------------------------------------- armazenamentos
+            // ---------------------------------------------------- 1. Armazenamentos
             SectionLabel(s("ARMAZENAMENTOS", "STORAGE", "ALMACENAMIENTO"))
 
-            // Resumo de espaço interno (movido do topo de FilesScreen)
             LiquidGlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -260,7 +299,7 @@ fun StorageModeSheet(
                 }
             }
 
-            // Volumes removíveis detectados (SD Card / USB OTG)
+            // Volumes removíveis (SD / USB OTG)
             ui.externalVolumes.forEach { vol ->
                 val safLinked = ExternalStorage.findMatchingSafUri(vol.uuid) != null
                 val spaceText = if (vol.totalBytes > 0L) {
@@ -318,49 +357,7 @@ fun StorageModeSheet(
                 )
             }
 
-            StorageRow(
-                icon = Icons.Rounded.Shield,
-                tint = Color(0xFFFBBF24),
-                title = s("Raiz do Sistema  /", "System Root  /", "Raíz del sistema  /"),
-                subtitle = if (ui.rootStatus == RootStatus.ACTIVE) {
-                    s("Root ativo — tocar para abrir", "Root active — tap to open", "Root activo — tocar para abrir")
-                } else {
-                    s(
-                        "Requer root (Magisk / KernelSU / APatch)",
-                        "Requires root (Magisk / KernelSU / APatch)",
-                        "Requiere root (Magisk / KernelSU / APatch)",
-                    )
-                },
-                onClick = {
-                    viewModel.openRootTab()
-                    viewModel.hideSheet()
-                },
-            )
-
-            val androidSubProvider = PrivilegedShellRouter.bestAvailable()?.displayName
-                ?: s("Shizuku, ADB Direto ou Root", "Shizuku, Direct ADB, or Root", "Shizuku, ADB Directo o Root")
-            StorageRow(
-                icon = Icons.Rounded.Android,
-                tint = LiquidViolet,
-                title = "/Android/data",
-                subtitle = androidSubProvider,
-                onClick = {
-                    viewModel.openAndroidPrivilegedTab("data")
-                    viewModel.hideSheet()
-                },
-            )
-
-            StorageRow(
-                icon = Icons.Rounded.Android,
-                tint = LiquidViolet,
-                title = "/Android/obb",
-                subtitle = androidSubProvider,
-                onClick = {
-                    viewModel.openAndroidPrivilegedTab("obb")
-                    viewModel.hideSheet()
-                },
-            )
-
+            // Rede Local (SMB / FTP)
             StorageRow(
                 icon = Icons.Rounded.Wifi,
                 tint = Color(0xFF34D399),
@@ -373,8 +370,8 @@ fun StorageModeSheet(
                     )
                 } else {
                     s(
-                        "Conectar a PC/NAS ou compartilhar aparelho via Wi-Fi",
-                        "Connect to PC/NAS or share device over Wi-Fi",
+                        "Conectar a PC/NAS ou compartilhar via Wi-Fi",
+                        "Connect to PC/NAS or share over Wi-Fi",
                         "Conectar a PC/NAS o compartir por Wi-Fi",
                     )
                 },
@@ -406,21 +403,104 @@ fun StorageModeSheet(
                 },
             )
 
-            // ---------------------------------------------------- pastas SAF conectadas (fonte única)
-            SectionLabel(s("PASTAS SAF CONECTADAS", "CONNECTED SAF FOLDERS", "CARPETAS SAF CONECTADAS"))
+            Spacer(Modifier.height(10.dp))
 
-            if (settings.safFolders.isEmpty()) {
+            // Subseção Nuvem
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionLabel(
+                    text = s("NUVEM", "CLOUD", "NUBE"),
+                    modifier = Modifier.weight(1f),
+                )
+                GlassChip(
+                    text = s("Conectar Nuvem", "Connect Cloud", "Conectar Nube"),
+                    icon = Icons.Rounded.Add,
+                    onClick = onAddCloud,
+                )
+            }
+
+            if (cloudAccounts.isNotEmpty()) {
+                cloudAccounts.forEach { acc ->
+                    val quotaText = when {
+                        acc.usedBytes >= 0L && acc.totalBytes > 0L ->
+                            "${formatSize(acc.usedBytes)} / ${formatSize(acc.totalBytes)}"
+                        acc.usedBytes >= 0L ->
+                            s("${formatSize(acc.usedBytes)} usados", "${formatSize(acc.usedBytes)} used", "${formatSize(acc.usedBytes)} usados")
+                        acc.emailOrUser.isNotBlank() -> acc.emailOrUser
+                        else -> providerLabel(acc.provider)
+                    }
+                    StorageRow(
+                        icon = providerIcon(acc.provider),
+                        tint = providerColor(acc.provider),
+                        title = acc.displayName,
+                        subtitle = if (acc.emailOrUser.isNotBlank() && acc.emailOrUser != acc.displayName) {
+                            "${acc.emailOrUser} · $quotaText"
+                        } else {
+                            quotaText
+                        },
+                        onClick = {
+                            onOpenCloudAccount(acc.id)
+                            viewModel.hideSheet()
+                        },
+                        trailing = {
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable { pendingDisconnectAccount = acc },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = s("Desconectar", "Disconnect", "Desconectar"),
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        },
+                    )
+                }
+            } else {
                 Text(
                     text = s(
-                        "Nenhuma pasta conectada. Monte pastas de apps (Termux, emuladores, Android/obb) ou cartões SD via SAF.",
-                        "No folder connected. Mount app folders (Termux, emulators, Android/obb) or SD cards via SAF.",
-                        "Ninguna carpeta conectada. Monta carpetas de apps (Termux, emuladores, Android/obb) o tarjetas SD vía SAF.",
+                        "Google Drive, OneDrive, Dropbox, WebDAV ou S3.",
+                        "Google Drive, OneDrive, Dropbox, WebDAV, or S3.",
+                        "Google Drive, OneDrive, Dropbox, WebDAV o S3.",
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = 6.dp),
                 )
-            } else {
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Subseção Pastas SAF
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionLabel(
+                    text = s("PASTAS SAF", "SAF FOLDERS", "CARPETAS SAF"),
+                    modifier = Modifier.weight(1f),
+                )
+                GlassChip(
+                    text = s("Conectar pasta SAF", "Connect SAF", "Conectar SAF"),
+                    icon = Icons.Rounded.Add,
+                    onClick = {
+                        viewModel.hideSheet()
+                        onPickSafFolder()
+                    },
+                )
+            }
+
+            if (settings.safFolders.isNotEmpty()) {
                 settings.safFolders.forEach { folder ->
                     val decodedSubtitle = runCatching {
                         Uri.decode(folder.uri).substringAfterLast(':').ifBlank { folder.uri }
@@ -444,11 +524,7 @@ fun StorageModeSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = s(
-                                        "Desconectar pasta SAF",
-                                        "Disconnect SAF folder",
-                                        "Desconectar carpeta SAF",
-                                    ),
+                                    contentDescription = s("Desconectar pasta SAF", "Disconnect SAF folder", "Desconectar carpeta SAF"),
                                     tint = TextSecondary,
                                     modifier = Modifier.size(15.dp),
                                 )
@@ -458,193 +534,259 @@ fun StorageModeSheet(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(16.dp))
 
-            GlassButton(
-                text = s("Conectar pasta SAF", "Connect SAF folder", "Conectar carpeta SAF"),
-                onClick = {
-                    viewModel.hideSheet()
-                    onPickSafFolder()
-                },
-                icon = Icons.Rounded.Add,
+            // ---------------------------------------------------- 2. Acesso Avançado (compacto)
+            SectionLabel(
+                text = s("ACESSO AVANÇADO", "ADVANCED ACCESS", "ACCESO AVANZADO"),
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactShortcutChip(
+                    icon = Icons.Rounded.Shield,
+                    tint = Color(0xFFFBBF24),
+                    label = s("Raiz /", "Root /", "Raíz /"),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        viewModel.openRootTab()
+                        viewModel.hideSheet()
+                    },
+                )
+                CompactShortcutChip(
+                    icon = Icons.Rounded.Android,
+                    tint = LiquidViolet,
+                    label = "/Android/data",
+                    modifier = Modifier.weight(1.25f),
+                    onClick = {
+                        viewModel.openAndroidPrivilegedTab("data")
+                        viewModel.hideSheet()
+                    },
+                )
+                CompactShortcutChip(
+                    icon = Icons.Rounded.Android,
+                    tint = LiquidViolet,
+                    label = "/Android/obb",
+                    modifier = Modifier.weight(1.25f),
+                    onClick = {
+                        viewModel.openAndroidPrivilegedTab("obb")
+                        viewModel.hideSheet()
+                    },
+                )
+            }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // ---------------------------------------------------- fase 2: central de biblioteca
-            SectionLabel(s("BIBLIOTECA", "LIBRARY", "BIBLIOTECA"))
+            // Privilégios — Status ao Vivo (linha expansível recolhida por padrão)
+            val rootOk = ui.rootStatus == RootStatus.ACTIVE
+            val shizukuOk = ui.shizukuState.status == ShizukuStatus.CONNECTED
+            val adbOk = directAdb.status == DirectAdbStatus.CONNECTED
 
-            StorageRow(
-                icon = Icons.Rounded.Apps,
-                tint = Color(0xFF4ADE80),
-                title = s("Biblioteca & Apps", "Library & Apps", "Biblioteca y Apps"),
-                subtitle = s(
-                    "Apps, Imagens, Vídeos e Documentos",
-                    "Apps, Images, Videos, and Documents",
-                    "Apps, Imágenes, Vídeos y Documentos",
-                ),
-                onClick = {
-                    onOpenApps()
-                    viewModel.hideSheet()
-                },
-            )
-
-            Spacer(Modifier.height(16.dp))
-
-            // ---------------------------------------------------- configurações
-            SectionLabel("APP")
-
-            StorageRow(
-                icon = Icons.Rounded.Settings,
-                tint = MaterialTheme.colorScheme.primary,
-                title = s("Configurações", "Settings", "Ajustes"),
-                subtitle = s(
-                    "Temas, pasta inicial, arquivos ocultos e Sobre",
-                    "Themes, startup folder, hidden files, and About",
-                    "Temas, carpeta inicial, archivos ocultos y Acerca de",
-                ),
-                onClick = {
-                    onOpenSettings()
-                    viewModel.hideSheet()
-                },
-            )
-
-            StorageRow(
-                icon = Icons.Rounded.Task,
-                tint = MaterialTheme.colorScheme.primary,
-                title = s("Tarefas em segundo plano", "Background Tasks", "Tareas en segundo plano"),
-                subtitle = s(
-                    "Progresso, fila e histórico de operações",
-                    "Operation progress, queue, and history",
-                    "Progreso, cola e historial de operaciones",
-                ),
-                onClick = {
-                    onOpenTasks()
-                    viewModel.hideSheet()
-                },
-            )
-
-            StorageRow(
-                icon = Icons.Rounded.Delete,
-                tint = Color(0xFFFF8A96),
-                title = s("Lixeira", "Trash", "Papelera"),
-                subtitle = s(
-                    "Restaurar ou excluir definitivamente os arquivos excluídos",
-                    "Restore or permanently delete removed files",
-                    "Restaurar o eliminar definitivamente archivos borrados",
-                ),
-                onClick = {
-                    onOpenTrash()
-                    viewModel.hideSheet()
-                },
-            )
-
-            Spacer(Modifier.height(16.dp))
-
-            // ---------------------------------------------------- privilégios
-            SectionLabel(s("PRIVILÉGIOS — STATUS AO VIVO", "PRIVILEGES — LIVE STATUS", "PRIVILEGIOS — ESTADO EN VIVO"))
-
-            StatusRow(
-                title = "Root",
-                statusText = when (ui.rootStatus) {
-                    RootStatus.ACTIVE -> s("Ativo (uid 0)", "Active (uid 0)", "Activo (uid 0)")
-                    RootStatus.AVAILABLE -> s("Disponível — aguardando concessão", "Available — awaiting grant", "Disponible — esperando permiso")
-                    RootStatus.UNAVAILABLE -> s("Indisponível", "Unavailable", "No disponible")
-                    RootStatus.UNKNOWN -> s("Verificando…", "Checking…", "Comprobando…")
-                },
-                statusColor = when (ui.rootStatus) {
-                    RootStatus.ACTIVE -> Color(0xFF4ADE80)
-                    RootStatus.AVAILABLE -> Color(0xFFFBBF24)
-                    RootStatus.UNAVAILABLE -> Color(0xFFFF6B7A)
-                    RootStatus.UNKNOWN -> TextSecondary
-                },
-                actionText = if (ui.rootStatus == RootStatus.ACTIVE) {
-                    s("Abrir /", "Open /", "Abrir /")
-                } else {
-                    s("Ativar root", "Enable root", "Activar root")
-                },
-                onAction = { viewModel.openRootTab(); viewModel.hideSheet() },
-            )
-
-            val sz = ui.shizukuState
-            StatusRow(
-                title = "Shizuku / ADB",
-                statusText = when (sz.status) {
-                    ShizukuStatus.CONNECTED ->
-                        if (sz.isRootPrivilege) s("Conectado (root)", "Connected (root)", "Conectado (root)")
-                        else s("Conectado (ADB · uid 2000)", "Connected (ADB · uid 2000)", "Conectado (ADB · uid 2000)")
-                    ShizukuStatus.NEED_PERMISSION -> s("Sem permissão", "No permission", "Sin permiso")
-                    ShizukuStatus.NOT_RUNNING -> s("Inativo — servidor parado", "Inactive — server stopped", "Inactivo — servidor detenido")
-                    ShizukuStatus.NOT_INSTALLED -> s("Não instalado", "Not installed", "No instalado")
-                },
-                statusColor = when (sz.status) {
-                    ShizukuStatus.CONNECTED -> Color(0xFF4ADE80)
-                    ShizukuStatus.NEED_PERMISSION -> Color(0xFFFBBF24)
-                    else -> Color(0xFFFF6B7A)
-                },
-                actionText = when (sz.status) {
-                    ShizukuStatus.CONNECTED -> s("Verificar", "Verify", "Verificar")
-                    ShizukuStatus.NEED_PERMISSION -> s("Conceder permissão", "Grant permission", "Conceder permiso")
-                    ShizukuStatus.NOT_RUNNING -> s("Abrir Shizuku", "Open Shizuku", "Abrir Shizuku")
-                    ShizukuStatus.NOT_INSTALLED -> s("Instalar", "Install", "Instalar")
-                },
-                onAction = {
-                    when (sz.status) {
-                        ShizukuStatus.CONNECTED -> viewModel.refreshShizuku()
-                        ShizukuStatus.NEED_PERMISSION -> viewModel.requestShizukuPermission()
-                        ShizukuStatus.NOT_RUNNING -> viewModel.openShizukuApp()
-                        ShizukuStatus.NOT_INSTALLED -> openShizukuInstall(context)
-                    }
-                },
-            )
-
-            StatusRow(
-                title = s("ADB Direto (Sem Fio / Local)", "Direct ADB (Wireless / Local)", "ADB Directo (Inalámbrico / Local)"),
-                statusText = when (directAdb.status) {
-                    DirectAdbStatus.CONNECTED ->
-                        s(
-                            "Conectado (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})",
-                            "Connected (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})",
-                            "Conectado (${directAdb.host}:${directAdb.port} · uid ${directAdb.uid})",
-                        )
-                    DirectAdbStatus.CONNECTING -> s("Conectando…", "Connecting…", "Conectando…")
-                    DirectAdbStatus.PAIRING -> s("Pareando…", "Pairing…", "Emparejando…")
-                    DirectAdbStatus.DISCOVERING -> s("Buscando serviço sem fio…", "Searching wireless service…", "Buscando servicio inalámbrico…")
-                    DirectAdbStatus.ERROR -> directAdb.message ?: s("Falha na conexão ADB", "ADB connection failed", "Error en la conexión ADB")
-                    DirectAdbStatus.DISCONNECTED -> s(
-                        "Desconectado — Wireless / tcpip 5555",
-                        "Disconnected — Wireless / tcpip 5555",
-                        "Desconectado — Wireless / tcpip 5555",
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { privilegesExpanded = !privilegesExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = s("Privilégios", "Privileges", "Privilegios"),
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f),
                     )
-                },
-                statusColor = when (directAdb.status) {
-                    DirectAdbStatus.CONNECTED -> Color(0xFF4ADE80)
-                    DirectAdbStatus.CONNECTING,
-                    DirectAdbStatus.PAIRING,
-                    DirectAdbStatus.DISCOVERING -> Color(0xFFFBBF24)
-                    DirectAdbStatus.ERROR -> Color(0xFFFF6B7A)
-                    DirectAdbStatus.DISCONNECTED -> TextSecondary
-                },
-                actionText = if (directAdb.status == DirectAdbStatus.CONNECTED) {
-                    s("Desconectar", "Disconnect", "Desconectar")
-                } else {
-                    s("Conectar", "Connect", "Conectar")
-                },
-                onAction = {
-                    if (directAdb.status == DirectAdbStatus.CONNECTED) {
-                        DirectAdbTcpProvider.disconnect()
-                    } else {
-                        showAdbDialog = true
+                    StatusPillDot("Root", rootOk)
+                    StatusPillDot("Shizuku", shizukuOk)
+                    StatusPillDot("ADB", adbOk)
+                    Icon(
+                        imageVector = if (privilegesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                AnimatedVisibility(visible = privilegesExpanded) {
+                    Column(modifier = Modifier.padding(top = 10.dp)) {
+                        StatusRow(
+                            title = "Root",
+                            statusText = when (ui.rootStatus) {
+                                RootStatus.ACTIVE -> s("Ativo (uid 0)", "Active (uid 0)", "Activo (uid 0)")
+                                RootStatus.AVAILABLE -> s("Disponível", "Available", "Disponible")
+                                RootStatus.UNAVAILABLE -> s("Indisponível", "Unavailable", "No disponible")
+                                RootStatus.UNKNOWN -> s("Verificando…", "Checking…", "Comprobando…")
+                            },
+                            statusColor = when (ui.rootStatus) {
+                                RootStatus.ACTIVE -> Color(0xFF4ADE80)
+                                RootStatus.AVAILABLE -> Color(0xFFFBBF24)
+                                RootStatus.UNAVAILABLE -> Color(0xFFFF6B7A)
+                                RootStatus.UNKNOWN -> TextSecondary
+                            },
+                            actionText = if (rootOk) s("Abrir /", "Open /", "Abrir /") else s("Ativar", "Enable", "Activar"),
+                            onAction = { viewModel.openRootTab(); viewModel.hideSheet() },
+                        )
+
+                        val sz = ui.shizukuState
+                        StatusRow(
+                            title = "Shizuku / ADB",
+                            statusText = when (sz.status) {
+                                ShizukuStatus.CONNECTED ->
+                                    if (sz.isRootPrivilege) s("Conectado (root)", "Connected (root)", "Conectado (root)")
+                                    else s("Conectado (ADB · uid 2000)", "Connected (ADB · uid 2000)", "Conectado (ADB · uid 2000)")
+                                ShizukuStatus.NEED_PERMISSION -> s("Sem permissão", "No permission", "Sin permiso")
+                                ShizukuStatus.NOT_RUNNING -> s("Inativo", "Inactive", "Inactivo")
+                                ShizukuStatus.NOT_INSTALLED -> s("Não instalado", "Not installed", "No instalado")
+                            },
+                            statusColor = when (sz.status) {
+                                ShizukuStatus.CONNECTED -> Color(0xFF4ADE80)
+                                ShizukuStatus.NEED_PERMISSION -> Color(0xFFFBBF24)
+                                else -> Color(0xFFFF6B7A)
+                            },
+                            actionText = when (sz.status) {
+                                ShizukuStatus.CONNECTED -> s("Verificar", "Verify", "Verificar")
+                                ShizukuStatus.NEED_PERMISSION -> s("Permitir", "Grant", "Permitir")
+                                ShizukuStatus.NOT_RUNNING -> s("Abrir", "Open", "Abrir")
+                                ShizukuStatus.NOT_INSTALLED -> s("Instalar", "Install", "Instalar")
+                            },
+                            onAction = {
+                                when (sz.status) {
+                                    ShizukuStatus.CONNECTED -> viewModel.refreshShizuku()
+                                    ShizukuStatus.NEED_PERMISSION -> viewModel.requestShizukuPermission()
+                                    ShizukuStatus.NOT_RUNNING -> viewModel.openShizukuApp()
+                                    ShizukuStatus.NOT_INSTALLED -> openShizukuInstall(context)
+                                }
+                            },
+                        )
+
+                        StatusRow(
+                            title = s("ADB Direto", "Direct ADB", "ADB Directo"),
+                            statusText = when (directAdb.status) {
+                                DirectAdbStatus.CONNECTED -> "${directAdb.host}:${directAdb.port}"
+                                DirectAdbStatus.CONNECTING -> s("Conectando…", "Connecting…", "Conectando…")
+                                DirectAdbStatus.PAIRING -> s("Pareando…", "Pairing…", "Emparejando…")
+                                DirectAdbStatus.DISCOVERING -> s("Buscando…", "Searching…", "Buscando…")
+                                DirectAdbStatus.ERROR -> directAdb.message ?: s("Falha ADB", "ADB failed", "Error ADB")
+                                DirectAdbStatus.DISCONNECTED -> s("Desconectado", "Disconnected", "Desconectado")
+                            },
+                            statusColor = when (directAdb.status) {
+                                DirectAdbStatus.CONNECTED -> Color(0xFF4ADE80)
+                                DirectAdbStatus.CONNECTING,
+                                DirectAdbStatus.PAIRING,
+                                DirectAdbStatus.DISCOVERING -> Color(0xFFFBBF24)
+                                DirectAdbStatus.ERROR -> Color(0xFFFF6B7A)
+                                DirectAdbStatus.DISCONNECTED -> TextSecondary
+                            },
+                            actionText = if (adbOk) {
+                                s("Desconectar", "Disconnect", "Desconectar")
+                            } else {
+                                s("Conectar", "Connect", "Conectar")
+                            },
+                            onAction = {
+                                if (adbOk) DirectAdbTcpProvider.disconnect() else showAdbDialog = true
+                            },
+                        )
                     }
-                },
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // ---------------------------------------------------- 3. Utilitários rápidos
+            SectionLabel(
+                text = s("UTILITÁRIOS RÁPIDOS", "QUICK UTILITIES", "UTILIDADES RÁPIDAS"),
+                modifier = Modifier.padding(bottom = 8.dp),
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassButton(
+                    text = s("Lixeira", "Trash", "Papelera"),
+                    icon = Icons.Rounded.Delete,
+                    contentColor = Color(0xFFFF8A96),
+                    onClick = {
+                        onOpenTrash()
+                        viewModel.hideSheet()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                GlassButton(
+                    text = if (runningTaskCount > 0) {
+                        s("Tarefas ($runningTaskCount)", "Tasks ($runningTaskCount)", "Tareas ($runningTaskCount)")
+                    } else {
+                        s("Tarefas", "Tasks", "Tareas")
+                    },
+                    icon = Icons.Rounded.Task,
+                    onClick = {
+                        onOpenTasks()
+                        viewModel.hideSheet()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
     if (showAdbDialog) {
         AdbConnectDialog(onDismiss = { showAdbDialog = false })
     }
+
+    pendingDisconnectAccount?.let { acc ->
+        GlassDialog(
+            onDismiss = { pendingDisconnectAccount = null },
+            title = s("Desconectar nuvem?", "Disconnect cloud?", "¿Desconectar nube?"),
+            confirmText = s("Desconectar", "Disconnect", "Desconectar"),
+            danger = true,
+            onConfirm = {
+                pendingDisconnectAccount = null
+                onDeleteCloudAccount(acc.id)
+            },
+        ) {
+            Text(
+                text = s(
+                    "Remover \"${acc.displayName}\" do dispositivo? Seus arquivos na nuvem não serão apagados.",
+                    "Remove \"${acc.displayName}\" from this device? Your cloud files will not be deleted.",
+                    "¿Quitar \"${acc.displayName}\" del dispositivo? Tus archivos en la nube no se borrarán.",
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+private fun providerIcon(provider: CloudProvider): ImageVector = when (provider) {
+    CloudProvider.GOOGLE_DRIVE -> Icons.Rounded.CloudQueue
+    CloudProvider.ONEDRIVE -> Icons.Rounded.Cloud
+    CloudProvider.DROPBOX -> Icons.Rounded.FolderShared
+    CloudProvider.WEBDAV -> Icons.Rounded.Dns
+    CloudProvider.S3 -> Icons.Rounded.Storage
+}
+
+private fun providerColor(provider: CloudProvider): Color = when (provider) {
+    CloudProvider.GOOGLE_DRIVE -> Color(0xFF4ADE80)
+    CloudProvider.ONEDRIVE -> Color(0xFF38BDF8)
+    CloudProvider.DROPBOX -> Color(0xFF60A5FA)
+    CloudProvider.WEBDAV -> Color(0xFFA78BFA)
+    CloudProvider.S3 -> Color(0xFFFBBF24)
+}
+
+private fun providerLabel(provider: CloudProvider): String = when (provider) {
+    CloudProvider.GOOGLE_DRIVE -> "Google Drive"
+    CloudProvider.ONEDRIVE -> "OneDrive"
+    CloudProvider.DROPBOX -> "Dropbox"
+    CloudProvider.WEBDAV -> "WebDAV"
+    CloudProvider.S3 -> "S3 Compatible"
 }
 
 private fun openShizukuInstall(context: Context) {
@@ -658,14 +800,61 @@ private fun openShizukuInstall(context: Context) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall,
         color = TextSecondary,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(bottom = 8.dp),
+        modifier = modifier,
     )
+}
+
+@Composable
+private fun CompactShortcutChip(
+    icon: ImageVector,
+    tint: Color,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .liquidGlass(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        Text(
+            text = label,
+            color = TextPrimary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun StatusPillDot(label: String, active: Boolean) {
+    val dotColor = if (active) Color(0xFF4ADE80) else TextSecondary.copy(alpha = 0.45f)
+    Row(
+        modifier = Modifier
+            .background(dotColor.copy(alpha = if (active) 0.14f else 0.08f), RoundedCornerShape(50))
+            .border(1.dp, dotColor.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+        Text(
+            text = label,
+            color = if (active) Color(0xFF4ADE80) else TextSecondary,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
 }
 
 @Composable
@@ -680,32 +869,40 @@ private fun StorageRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 3.dp)
             .liquidGlass(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(38.dp)
+                .size(36.dp)
                 .background(tint.copy(alpha = 0.14f), CircleShape)
                 .border(1.dp, tint.copy(alpha = 0.35f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
         }
         Column(
             Modifier
                 .weight(1f)
                 .padding(horizontal = 12.dp),
         ) {
-            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            Text(
+                title,
+                color = TextPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 subtitle,
                 color = TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (trailing != null) {
@@ -732,9 +929,7 @@ private fun StatusRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .liquidGlass(RoundedCornerShape(18.dp))
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
@@ -742,11 +937,11 @@ private fun StatusRow(
                 .weight(1f)
                 .padding(end = 10.dp),
         ) {
-            Text(title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
+            Text(title, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .background(statusColor, CircleShape),
                 )
                 Spacer(Modifier.width(6.dp))
@@ -754,6 +949,8 @@ private fun StatusRow(
                     statusText,
                     color = statusColor,
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

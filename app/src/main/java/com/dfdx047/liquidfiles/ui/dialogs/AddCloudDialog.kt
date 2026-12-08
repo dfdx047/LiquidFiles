@@ -1,0 +1,598 @@
+package com.dfdx047.liquidfiles.ui.dialogs
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderShared
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.dfdx047.liquidfiles.data.cloud.CloudAccount
+import com.dfdx047.liquidfiles.data.cloud.CloudAccountStore
+import com.dfdx047.liquidfiles.data.cloud.CloudConnectionResult
+import com.dfdx047.liquidfiles.data.cloud.CloudOAuthManager
+import com.dfdx047.liquidfiles.data.cloud.CloudProvider
+import com.dfdx047.liquidfiles.data.cloud.OAuthOutcome
+import com.dfdx047.liquidfiles.data.cloud.S3Client
+import com.dfdx047.liquidfiles.data.cloud.WebDavClient
+import com.dfdx047.liquidfiles.data.cloud.WebDavPreset
+import com.dfdx047.liquidfiles.ui.components.GlassButton
+import com.dfdx047.liquidfiles.ui.components.GlassChip
+import com.dfdx047.liquidfiles.ui.components.GlassIconButton
+import com.dfdx047.liquidfiles.ui.components.liquidGlass
+import com.dfdx047.liquidfiles.ui.i18n.s
+import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.theme.TextPrimary
+import com.dfdx047.liquidfiles.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+
+private enum class AddCloudStep {
+    PICKER,
+    WEBDAV,
+    S3,
+}
+
+/**
+ * Diálogo Liquid Glass para conectar uma nova conta na nuvem:
+ *  - OAuth 2.0 PKCE em 1 toque (Google Drive, OneDrive, Dropbox)
+ *  - Formulário compacto WebDAV com presets (Nextcloud, Koofr, pCloud, Custom) + Testar Conexão
+ *  - Formulário S3 Compatível (R2, Backblaze B2, MinIO, Wasabi, AWS S3) + Testar Conexão
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AddCloudDialog(
+    onDismiss: () -> Unit,
+    onConnected: (CloudAccount) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var step by remember { mutableStateOf(AddCloudStep.PICKER) }
+    var feedback by remember { mutableStateOf<CloudConnectionResult?>(null) }
+    var waitingOAuth by remember { mutableStateOf<CloudProvider?>(null) }
+    var testing by remember { mutableStateOf(false) }
+
+    // Campos WebDAV
+    var selectedPreset by remember { mutableStateOf(WebDavPreset.NEXTCLOUD) }
+    var webdavName by remember { mutableStateOf("Nextcloud") }
+    var webdavUrl by remember { mutableStateOf("") }
+    var webdavUser by remember { mutableStateOf("") }
+    var webdavPass by remember { mutableStateOf("") }
+    var showWebdavPass by remember { mutableStateOf(false) }
+
+    // Campos S3
+    var s3Name by remember { mutableStateOf("") }
+    var s3Endpoint by remember { mutableStateOf("https://s3.us-east-1.amazonaws.com") }
+    var s3Bucket by remember { mutableStateOf("") }
+    var s3Region by remember { mutableStateOf("us-east-1") }
+    var s3AccessKey by remember { mutableStateOf("") }
+    var s3SecretKey by remember { mutableStateOf("") }
+    var s3PathStyle by remember { mutableStateOf(true) }
+    var showS3Secret by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        CloudOAuthManager.oauthEvents.collect { outcome ->
+            waitingOAuth = null
+            when (outcome) {
+                is OAuthOutcome.Success -> onConnected(outcome.account)
+                is OAuthOutcome.Error -> feedback = CloudConnectionResult(false, outcome.message)
+            }
+        }
+    }
+
+    fun buildWebDavAccount(): CloudAccount = CloudAccount(
+        provider = CloudProvider.WEBDAV,
+        displayName = webdavName.trim().ifBlank { selectedPreset.label },
+        emailOrUser = webdavUser.trim(),
+        endpointUrl = webdavUrl.trim(),
+        username = webdavUser.trim(),
+        password = webdavPass,
+    )
+
+    fun buildS3Account(): CloudAccount = CloudAccount(
+        provider = CloudProvider.S3,
+        displayName = s3Name.trim().ifBlank { s3Bucket.trim().ifBlank { "S3" } },
+        emailOrUser = s3Bucket.trim(),
+        endpointUrl = s3Endpoint.trim(),
+        bucket = s3Bucket.trim(),
+        region = s3Region.trim().ifBlank { "us-east-1" },
+        accessKeyId = s3AccessKey.trim(),
+        secretAccessKey = s3SecretKey.trim(),
+        s3PathStyle = s3PathStyle,
+    )
+
+    val title = when (step) {
+        AddCloudStep.PICKER -> s("Conectar Nuvem", "Connect Cloud", "Conectar Nube")
+        AddCloudStep.WEBDAV -> "WebDAV"
+        AddCloudStep.S3 -> s("S3 Compatível", "S3 Compatible", "S3 Compatible")
+    }
+
+    val canSaveForm = when (step) {
+        AddCloudStep.PICKER -> false
+        AddCloudStep.WEBDAV -> webdavUrl.isNotBlank()
+        AddCloudStep.S3 -> s3Bucket.isNotBlank() && s3AccessKey.isNotBlank() && s3SecretKey.isNotBlank()
+    }
+
+    GlassDialog(
+        onDismiss = onDismiss,
+        title = title,
+        confirmText = when (step) {
+            AddCloudStep.PICKER -> s("Fechar", "Close", "Cerrar")
+            AddCloudStep.WEBDAV, AddCloudStep.S3 -> s("Salvar", "Save", "Guardar")
+        },
+        confirmEnabled = if (step == AddCloudStep.PICKER) true else canSaveForm && !testing,
+        dismissText = if (step == AddCloudStep.PICKER) s("Fechar", "Close", "Cerrar") else null,
+        onConfirm = {
+            when (step) {
+                AddCloudStep.PICKER -> onDismiss()
+                AddCloudStep.WEBDAV -> {
+                    val acc = buildWebDavAccount().let { base ->
+                        val quota = feedback?.quota
+                        if (quota != null) base.copy(usedBytes = quota.usedBytes, totalBytes = quota.totalBytes) else base
+                    }
+                    CloudAccountStore.save(context, acc)
+                    onConnected(acc)
+                }
+                AddCloudStep.S3 -> {
+                    val acc = buildS3Account()
+                    CloudAccountStore.save(context, acc)
+                    onConnected(acc)
+                }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (step != AddCloudStep.PICKER) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GlassIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = s("Voltar", "Back", "Volver"),
+                        onClick = {
+                            feedback = null
+                            step = AddCloudStep.PICKER
+                        },
+                        size = 34.dp,
+                    )
+                    Text(
+                        text = s("Escolher outro provedor", "Choose another provider", "Elegir otro proveedor"),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+
+            when (step) {
+                AddCloudStep.PICKER -> {
+                    Text(
+                        text = s(
+                            "Selecione um serviço em nuvem para acessar e enviar arquivos.",
+                            "Select a cloud service to browse and upload files.",
+                            "Selecciona un servicio en la nube para explorar y subir archivos.",
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                    )
+
+                    FlowRow(
+                        maxItemsInEachRow = 2,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        ProviderCard(
+                            title = "Google Drive",
+                            subtitle = "OAuth 2.0",
+                            icon = Icons.Rounded.CloudQueue,
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                feedback = null
+                                waitingOAuth = CloudProvider.GOOGLE_DRIVE
+                                val err = CloudOAuthManager.startOAuth(context, CloudProvider.GOOGLE_DRIVE)
+                                if (err != null) {
+                                    waitingOAuth = null
+                                    feedback = CloudConnectionResult(false, err)
+                                }
+                            },
+                        )
+                        ProviderCard(
+                            title = "OneDrive",
+                            subtitle = "Microsoft Graph",
+                            icon = Icons.Rounded.Cloud,
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                feedback = null
+                                waitingOAuth = CloudProvider.ONEDRIVE
+                                val err = CloudOAuthManager.startOAuth(context, CloudProvider.ONEDRIVE)
+                                if (err != null) {
+                                    waitingOAuth = null
+                                    feedback = CloudConnectionResult(false, err)
+                                }
+                            },
+                        )
+                        ProviderCard(
+                            title = "Dropbox",
+                            subtitle = "API v2",
+                            icon = Icons.Rounded.FolderShared,
+                            tint = Color(0xFF60A5FA),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                feedback = null
+                                waitingOAuth = CloudProvider.DROPBOX
+                                val err = CloudOAuthManager.startOAuth(context, CloudProvider.DROPBOX)
+                                if (err != null) {
+                                    waitingOAuth = null
+                                    feedback = CloudConnectionResult(false, err)
+                                }
+                            },
+                        )
+                        ProviderCard(
+                            title = "WebDAV",
+                            subtitle = "Nextcloud · Koofr · NAS",
+                            icon = Icons.Rounded.Dns,
+                            tint = Color(0xFFA78BFA),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                feedback = null
+                                step = AddCloudStep.WEBDAV
+                            },
+                        )
+                    }
+
+                    ProviderCard(
+                        title = s("S3 Compatível", "S3 Compatible", "S3 Compatible"),
+                        subtitle = "Cloudflare R2 · Backblaze B2 · MinIO · AWS S3",
+                        icon = Icons.Rounded.Storage,
+                        tint = Color(0xFFFBBF24),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            feedback = null
+                            step = AddCloudStep.S3
+                        },
+                    )
+
+                    if (waitingOAuth != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = s(
+                                    "Conclua o login no navegador e retorne ao LiquidFiles…",
+                                    "Complete sign-in in browser and return to LiquidFiles…",
+                                    "Completa el inicio de sesión en el navegador y vuelve…",
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                            )
+                        }
+                    }
+                }
+
+                AddCloudStep.WEBDAV -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WebDavPreset.entries.forEach { preset ->
+                            GlassChip(
+                                text = preset.label,
+                                selected = selectedPreset == preset,
+                                onClick = {
+                                    selectedPreset = preset
+                                    webdavName = preset.label
+                                    if (preset == WebDavPreset.KOOFR || preset == WebDavPreset.PCLOUD) {
+                                        webdavUrl = preset.defaultUrl
+                                    }
+                                    feedback = null
+                                },
+                            )
+                        }
+                    }
+                    GlassTextField(
+                        value = webdavName,
+                        onValueChange = { webdavName = it },
+                        placeholder = s("Nome de exibição", "Display name", "Nombre visible"),
+                    )
+                    GlassTextField(
+                        value = webdavUrl,
+                        onValueChange = { webdavUrl = it; feedback = null },
+                        placeholder = selectedPreset.hint,
+                        keyboardType = KeyboardType.Uri,
+                    )
+                    GlassTextField(
+                        value = webdavUser,
+                        onValueChange = { webdavUser = it; feedback = null },
+                        placeholder = s("Usuário / E-mail", "Username / Email", "Usuario / Correo"),
+                    )
+                    MaskedGlassField(
+                        value = webdavPass,
+                        onValueChange = { webdavPass = it; feedback = null },
+                        placeholder = s("Senha / App Password", "Password / App Password", "Contraseña / App Password"),
+                        revealed = showWebdavPass,
+                        onToggleReveal = { showWebdavPass = !showWebdavPass },
+                    )
+                    GlassButton(
+                        text = if (testing) {
+                            s("Testando…", "Testing…", "Probando…")
+                        } else {
+                            s("Testar Conexão", "Test Connection", "Probar Conexión")
+                        },
+                        enabled = webdavUrl.isNotBlank() && !testing,
+                        onClick = {
+                            testing = true
+                            feedback = null
+                            scope.launch {
+                                feedback = WebDavClient(buildWebDavAccount()).testConnection()
+                                testing = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                AddCloudStep.S3 -> {
+                    GlassTextField(
+                        value = s3Name,
+                        onValueChange = { s3Name = it },
+                        placeholder = s("Nome da conta (ex: Meu R2)", "Account name (e.g. My R2)", "Nombre de cuenta (ej: Mi R2)"),
+                    )
+                    GlassTextField(
+                        value = s3Endpoint,
+                        onValueChange = { s3Endpoint = it; feedback = null },
+                        placeholder = "Endpoint (https://...)",
+                        keyboardType = KeyboardType.Uri,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassTextField(
+                            value = s3Bucket,
+                            onValueChange = { s3Bucket = it; feedback = null },
+                            placeholder = "Bucket",
+                            modifier = Modifier.weight(1.3f),
+                        )
+                        GlassTextField(
+                            value = s3Region,
+                            onValueChange = { s3Region = it; feedback = null },
+                            placeholder = "Region",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    GlassTextField(
+                        value = s3AccessKey,
+                        onValueChange = { s3AccessKey = it; feedback = null },
+                        placeholder = "Access Key ID",
+                    )
+                    MaskedGlassField(
+                        value = s3SecretKey,
+                        onValueChange = { s3SecretKey = it; feedback = null },
+                        placeholder = "Secret Access Key",
+                        revealed = showS3Secret,
+                        onToggleReveal = { showS3Secret = !showS3Secret },
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { s3PathStyle = !s3PathStyle },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s("Usar Path-Style (R2 / MinIO / B2)", "Use Path-Style (R2 / MinIO / B2)", "Usar Path-Style (R2 / MinIO / B2)"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(checked = s3PathStyle, onCheckedChange = { s3PathStyle = it })
+                    }
+                    GlassButton(
+                        text = if (testing) {
+                            s("Testando…", "Testing…", "Probando…")
+                        } else {
+                            s("Testar Conexão", "Test Connection", "Probar Conexión")
+                        },
+                        enabled = canSaveForm && !testing,
+                        onClick = {
+                            testing = true
+                            feedback = null
+                            scope.launch {
+                                feedback = S3Client(buildS3Account()).testConnection()
+                                testing = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            feedback?.let { res ->
+                val color = if (res.ok) Color(0xFF4ADE80) else Color(0xFFFF8A96)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(color.copy(alpha = 0.12f))
+                        .border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (res.ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = color,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (res.ok && res.accountName.isNotBlank()) {
+                            "${tr("Conexão bem-sucedida", "Connection successful", "Conexión exitosa")}: ${res.accountName}"
+                        } else {
+                            res.message
+                        },
+                        color = color,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .liquidGlass(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(tint.copy(alpha = 0.16f), CircleShape)
+                .border(1.dp, tint.copy(alpha = 0.38f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            text = title,
+            color = TextPrimary,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        Text(
+            text = subtitle,
+            color = TextSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun MaskedGlassField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    revealed: Boolean,
+    onToggleReveal: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = TextSecondary.copy(alpha = 0.6f),
+                    style = TextStyle(fontSize = 15.sp),
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleReveal),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}

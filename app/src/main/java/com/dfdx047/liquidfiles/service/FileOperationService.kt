@@ -23,6 +23,7 @@ import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
+import com.dfdx047.liquidfiles.data.cloud.CloudFileBackend
 import com.dfdx047.liquidfiles.data.network.FtpFileBackend
 import com.dfdx047.liquidfiles.data.network.SmbFileBackend
 import com.dfdx047.liquidfiles.data.tasks.ConflictInfo
@@ -456,6 +457,11 @@ class FileOperationService : Service() {
                 val ftpA = a as? FtpFileBackend
                 val ftpB = b as? FtpFileBackend
                 ftpA != null && ftpB != null && ftpA.server.id == ftpB.server.id
+            }
+            BackendMode.CLOUD -> {
+                val cloudA = a as? CloudFileBackend
+                val cloudB = b as? CloudFileBackend
+                cloudA != null && cloudB != null && cloudA.account.id == cloudB.account.id
             }
             else -> true
         }

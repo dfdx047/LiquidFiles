@@ -9,6 +9,8 @@ import com.dfdx047.liquidfiles.data.backend.root.RootFileBackend
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
 import com.dfdx047.liquidfiles.data.backend.saf.SafFileBackend
 import com.dfdx047.liquidfiles.data.backend.saf.SafStore
+import com.dfdx047.liquidfiles.data.cloud.CloudAccountStore
+import com.dfdx047.liquidfiles.data.cloud.CloudFileBackend
 import com.dfdx047.liquidfiles.data.network.FtpFileBackend
 import com.dfdx047.liquidfiles.data.network.NetworkStore
 import com.dfdx047.liquidfiles.data.network.SmbFileBackend
@@ -54,6 +56,7 @@ class BackendRouter(private val context: Context) {
         }
         BackendMode.SMB -> NetworkStore.find(context, safRootId)?.let { SmbFileBackend(it) }
         BackendMode.FTP -> NetworkStore.find(context, safRootId)?.let { FtpFileBackend(it) }
+        BackendMode.CLOUD -> CloudAccountStore.find(context, safRootId)?.let { CloudFileBackend(context, it) }
     }
 
     /**
@@ -99,5 +102,6 @@ class BackendRouter(private val context: Context) {
         BackendMode.SAF -> "" // raiz da árvore SAF
         BackendMode.SMB -> NetworkStore.find(context, safRootId)?.initialBrowsePath() ?: ""
         BackendMode.FTP -> NetworkStore.find(context, safRootId)?.initialBrowsePath() ?: "/"
+        BackendMode.CLOUD -> "/"
     }
 }

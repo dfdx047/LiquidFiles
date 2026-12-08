@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -166,6 +167,10 @@ import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.ExternalVolume
+import com.dfdx047.liquidfiles.data.cloud.CloudAccount
+import com.dfdx047.liquidfiles.data.cloud.CloudAccountStore
+import com.dfdx047.liquidfiles.data.cloud.CloudOAuthManager
+import com.dfdx047.liquidfiles.data.cloud.OAuthOutcome
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.isEditableTextName
@@ -200,6 +205,7 @@ import com.dfdx047.liquidfiles.ui.components.isViewableImageName
 import com.dfdx047.liquidfiles.ui.components.isWideLayout
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.components.rememberAutoHideTracker
+import com.dfdx047.liquidfiles.ui.dialogs.AddCloudDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CompressDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFileDialog
 import com.dfdx047.liquidfiles.ui.dialogs.CreateFolderDialog
@@ -213,6 +219,7 @@ import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.dialogs.PackageInspectorSheet
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
+import com.dfdx047.liquidfiles.ui.dialogs.SendToCloudDialog
 import com.dfdx047.liquidfiles.ui.i18n.AppLang
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
 import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
@@ -260,6 +267,8 @@ fun FilesScreen(
     var archivePasswordTarget by remember { mutableStateOf<String?>(null) }
     var archivePasswordDraft by remember { mutableStateOf("") }
     var isDragSelecting by remember { mutableStateOf(false) }
+    var addCloudDialogOpen by remember { mutableStateOf(false) }
+    var sendToCloudEntries by remember { mutableStateOf<List<BackendEntry>?>(null) }
 
     // Revogação de permissão detectada ao voltar do sistema
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -284,6 +293,23 @@ fun FilesScreen(
     // Fase 4: personalizações de UI/UX (opacidade, barra superior, painel duplo, FAB)
     val settings by SettingsRepository.settings.collectAsState()
     val networkServers by NetworkStore.servers.collectAsState()
+    val cloudAccounts by CloudAccountStore.accounts.collectAsState()
+
+    LaunchedEffect(Unit) {
+        CloudOAuthManager.oauthEvents.collect { outcome ->
+            when (outcome) {
+                is OAuthOutcome.Success -> {
+                    addCloudDialogOpen = false
+                    viewModel.openCloudAccount(outcome.account.id)
+                }
+                is OAuthOutcome.Error -> {
+                    if (!addCloudDialogOpen) {
+                        viewModel.showMessage(outcome.message)
+                    }
+                }
+            }
+        }
+    }
 
     // Etapa 3: fila de tarefas em segundo plano — pílula discreta na top bar
     val queueTasks by TaskQueueManager.tasks.collectAsState()
@@ -343,6 +369,7 @@ fun FilesScreen(
         ui.safRoots.firstOrNull { it.id == id }?.displayName
             ?: settings.safFolders.firstOrNull { it.uri == id }?.label
             ?: networkServers.firstOrNull { it.id == id }?.name
+            ?: cloudAccounts.firstOrNull { it.id == id }?.displayName
     }
 
     // ------------------------------------------------------------ Etapa 2: abas laterais com swipe
@@ -523,6 +550,7 @@ fun FilesScreen(
                     safRoots = ui.safRoots,
                     safFolders = settings.safFolders,
                     networkServers = networkServers,
+                    cloudAccounts = cloudAccounts,
                     compact = compact,
                     onSelect = { viewModel.switchTab(it) },
                     onClose = { viewModel.closeTab(it) },
@@ -538,7 +566,8 @@ fun FilesScreen(
                 tab != null &&
                 tab.mode != BackendMode.SAF &&
                 tab.mode != BackendMode.SMB &&
-                tab.mode != BackendMode.FTP
+                tab.mode != BackendMode.FTP &&
+                tab.mode != BackendMode.CLOUD
             ) {
                 ShortcutRow(
                     currentPath = tab.currentPath,
@@ -559,6 +588,7 @@ fun FilesScreen(
                         ui.safRoots.firstOrNull { it.id == id }?.displayName
                             ?: settings.safFolders.firstOrNull { it.uri == id }?.label
                             ?: networkServers.firstOrNull { it.id == id }?.name
+                            ?: cloudAccounts.firstOrNull { it.id == id }?.displayName
                     }
                     val panelId = panelTab.id
                     DualPanelSurface(
@@ -829,6 +859,15 @@ fun FilesScreen(
                                 onClick = { compressDialogOpen = true },
                                 size = 40.dp,
                             )
+                            if (cloudAccounts.isNotEmpty()) {
+                                GlassIconButton(
+                                    icon = Icons.Rounded.CloudUpload,
+                                    contentDescription = s("Enviar para a Nuvem", "Send to Cloud", "Enviar a la Nube"),
+                                    onClick = { sendToCloudEntries = selectedEntries },
+                                    size = 40.dp,
+                                    tint = Color(0xFF818CF8),
+                                )
+                            }
                             if (selectedEntries.any { isApkOrObb(it) }) {
                                 GlassChip(
                                     text = s("Empacotar como XAPK", "Pack as XAPK", "Empaquetar como XAPK"),
@@ -917,6 +956,38 @@ fun FilesScreen(
             onOpenNetwork = onOpenNetwork,
             onOpenSafFolder = onOpenSafFolder,
             onPickSafFolder = onPickSafFolder,
+            onOpenCloudAccount = { accountId -> viewModel.openCloudAccount(accountId) },
+            onAddCloud = {
+                viewModel.hideSheet()
+                addCloudDialogOpen = true
+            },
+            onDeleteCloudAccount = { accountId ->
+                CloudAccountStore.delete(context, accountId)
+                viewModel.onCloudAccountDeleted(accountId)
+            },
+        )
+    }
+
+    if (addCloudDialogOpen) {
+        AddCloudDialog(
+            onDismiss = { addCloudDialogOpen = false },
+            onConnected = { acc ->
+                addCloudDialogOpen = false
+                viewModel.openCloudAccount(acc.id)
+            },
+        )
+    }
+
+    sendToCloudEntries?.let { uploadItems ->
+        SendToCloudDialog(
+            entries = uploadItems,
+            accounts = cloudAccounts,
+            onDismiss = { sendToCloudEntries = null },
+            onConfirm = { accountId, targetDir ->
+                sendToCloudEntries = null
+                viewModel.sendToCloud(uploadItems, accountId, targetDir)
+                viewModel.clearSelection()
+            },
         )
     }
 
@@ -1004,6 +1075,7 @@ fun FilesScreen(
             entry = entry,
             isPackage = isPackageName(entry.name),
             hasOtherTab = ui.tabs.size >= 2,
+            hasCloudAccounts = cloudAccounts.isNotEmpty(),
             onAction = { action ->
                 when (action) {
                     FileAction.OPEN -> viewModel.openEntry(entry)
@@ -1022,6 +1094,8 @@ fun FilesScreen(
                         viewModel.transferEntriesToOtherTab(listOf(entry), move = false)
                     FileAction.MOVE_TO_OTHER_TAB ->
                         viewModel.transferEntriesToOtherTab(listOf(entry), move = true)
+                    FileAction.SEND_TO_CLOUD ->
+                        sendToCloudEntries = listOf(entry)
                 }
             },
             onDismiss = { contextMenuEntry = null },
@@ -2008,6 +2082,7 @@ private fun PrivilegeBadge(mode: BackendMode?) {
         BackendMode.SAF -> "SAF" to Color(0xFF60A5FA)
         BackendMode.SMB -> "SMB" to Color(0xFF38BDF8)
         BackendMode.FTP -> "FTP" to Color(0xFF34D399)
+        BackendMode.CLOUD -> s("NUVEM", "CLOUD", "NUBE") to Color(0xFF818CF8)
         else -> return
     }
     Row(
@@ -2041,11 +2116,12 @@ private fun modeColor(mode: BackendMode, accent: Color): Color = when (mode) {
     BackendMode.SAF -> Color(0xFF60A5FA)
     BackendMode.SMB -> Color(0xFF38BDF8)
     BackendMode.FTP -> Color(0xFF34D399)
+    BackendMode.CLOUD -> Color(0xFF818CF8)
 }
 
 private fun tabLabel(tab: BrowserTabState, safRootName: String?): String {
     if (tab.mode == BackendMode.SAF) return safRootName ?: "SAF"
-    if (tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP) {
+    if (tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP || tab.mode == BackendMode.CLOUD) {
         val last = tab.currentPath.trim('/').substringAfterLast('/')
         return last.ifBlank { safRootName ?: tab.mode.name }
     }
@@ -2062,6 +2138,7 @@ private fun TabStrip(
     safRoots: List<com.dfdx047.liquidfiles.data.backend.saf.SafRoot>,
     safFolders: List<SavedSafFolder>,
     networkServers: List<NetworkServer>,
+    cloudAccounts: List<CloudAccount>,
     compact: Boolean,
     onSelect: (Int) -> Unit,
     onClose: (Int) -> Unit,
@@ -2085,6 +2162,7 @@ private fun TabStrip(
                     safRoots.firstOrNull { it.id == id }?.displayName
                         ?: safFolders.firstOrNull { it.uri == id }?.label
                         ?: networkServers.firstOrNull { it.id == id }?.name
+                        ?: cloudAccounts.firstOrNull { it.id == id }?.displayName
                 }
                 Row(
                     modifier = Modifier

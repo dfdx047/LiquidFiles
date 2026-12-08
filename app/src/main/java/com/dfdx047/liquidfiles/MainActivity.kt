@@ -46,6 +46,7 @@ import com.dfdx047.liquidfiles.data.backend.BackendRouter
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.adb.DirectAdbTcpProvider
 import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
+import com.dfdx047.liquidfiles.data.cloud.CloudOAuthManager
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.update.AppUpdater
@@ -84,12 +85,19 @@ class MainActivity : ComponentActivity() {
         ShizukuManager.init(this)
         DirectAdbTcpProvider.init(this)
         FileOpener.cleanOldCache(this)
+        CloudOAuthManager.handleRedirectUri(this, intent?.data)
         setContent {
             val settings by SettingsRepository.settings.collectAsState()
             LiquidFilesTheme(settings = settings) {
                 LiquidRoot()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        CloudOAuthManager.handleRedirectUri(this, intent.data)
     }
 }
 

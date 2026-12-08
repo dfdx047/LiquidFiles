@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -226,6 +227,8 @@ enum class FileAction {
     COPY_TO_OTHER_TAB,
     /** Etapa 2: movimento direto para o currentPath da outra aba (um toque). */
     MOVE_TO_OTHER_TAB,
+    /** Envia o item diretamente para uma conta em nuvem conectada. */
+    SEND_TO_CLOUD,
 }
 
 /**
@@ -241,6 +244,7 @@ fun FileActionsSheet(
     entry: BackendEntry,
     isPackage: Boolean,
     hasOtherTab: Boolean = false,
+    hasCloudAccounts: Boolean = false,
     onAction: (FileAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -357,6 +361,20 @@ fun FileActionsSheet(
                     ),
                 ) {
                     onAction(FileAction.MOVE_TO_OTHER_TAB)
+                    onDismiss()
+                }
+            }
+            if (hasCloudAccounts) {
+                ActionRow(
+                    Icons.Rounded.CloudUpload,
+                    s("Enviar para a Nuvem", "Send to Cloud", "Enviar a la Nube"),
+                    s(
+                        "Faz upload em segundo plano para Google Drive, OneDrive, Dropbox, WebDAV ou S3",
+                        "Uploads in background to Google Drive, OneDrive, Dropbox, WebDAV, or S3",
+                        "Sube en segundo plano a Google Drive, OneDrive, Dropbox, WebDAV o S3",
+                    ),
+                ) {
+                    onAction(FileAction.SEND_TO_CLOUD)
                     onDismiss()
                 }
             }

@@ -1,5 +1,13 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-08 — Nuvem Modular (Drive / OneDrive / Dropbox / WebDAV / S3), Sheet Enxuta & Inspeção Instantânea
+
+- **Armazenamento em Nuvem (`data/cloud/`)**: arquitetura modular com `CloudProviderClient` + `CloudFileBackend` (`BackendMode.CLOUD`), suporte a **Google Drive** (REST v3 + lixeira), **OneDrive** (Microsoft Graph + upload session), **Dropbox** (API v2 + sessions), **WebDAV** (`PROPFIND`/`MKCOL`/`MOVE`/`PUT` streaming com presets Nextcloud, Koofr, pCloud, Custom) e **S3 Compatível** (AWS Signature v4 leve + Multipart Upload para R2/B2/MinIO/Wasabi/S3).
+- **OAuth 2.0 PKCE & Criptografia**: `CloudOAuthManager` (Chrome Custom Tabs + deep link `com.dfdx047.liquidfiles://oauth2callback` + refresh automático), Client IDs centralizados em `local.properties` (`BuildConfig`) e armazenamento AES-256-GCM no Android Keystore via `CloudAccountStore`.
+- **UI de Nuvem & Upload**: `AddCloudDialog` (OAuth 1-tap + Testar Conexão WebDAV/S3), seção **Nuvem** em `StorageModeSheet`, ação **Enviar para a Nuvem** em `FileActionsSheet` e seleção múltipla com `SendToCloudDialog` (navegação de pastas + **Nova pasta**).
+- **Sheet Enxuta & Fechamento Imediato**: `StorageModeSheet` com `skipPartiallyExpanded = true`, botão fechar no cabeçalho, remoção de itens duplicados do dock, **Acesso Avançado** compacto e **Privilégios** recolhidos por padrão.
+- **Inspeção de Pacotes sem Flash**: `inspectPackage` agora aplica debounce de `250ms` antes de exibir `BusyOverlay`, abrindo `PackageInspectorSheet` diretamente sem piscar sobre a lista.
+
 ## 2026-12-07 — RELEASE v0.3.0-beta (Atualização): Auto-Update Trilíngue, Biblioteca, Rede Local SMB/FTP e UI Refinada
 
 - **Auto-Update & Fallback Inglês**: `AppUpdater` (GitHub Releases + parser trilíngue + `update.json` + download em `cacheDir/updates/` + `FileProvider`), `UpdateDialog` Liquid Glass (`PT · EN · ES`), verificação silenciosa a cada 24h, checagem manual em Configurações/Sobre e `AppLanguage.resolve` com fallback para Inglês (`en`).

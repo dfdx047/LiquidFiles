@@ -85,3 +85,12 @@
 -dontwarn org.slf4j.**
 -dontwarn javax.naming.**
 -dontwarn javax.security.**
+
+# ---------- Nuvem (OkHttp / WebDAV / S3 / OAuth PKCE) ----------
+-keep class com.dfdx047.liquidfiles.data.cloud.** { *; }
+-keep interface com.dfdx047.liquidfiles.data.cloud.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
