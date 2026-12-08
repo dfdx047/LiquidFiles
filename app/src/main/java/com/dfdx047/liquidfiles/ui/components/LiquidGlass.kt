@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
@@ -221,18 +223,25 @@ fun GlassButton(
         label = "buttonScale",
     )
     val palette = LocalLiquidPalette.current
+    val resolvedContentColor = when {
+        !enabled -> TextPrimary.copy(alpha = 0.45f)
+        fill && contentColor == TextPrimary -> MaterialTheme.colorScheme.onPrimary
+        else -> contentColor
+    }
     val backgroundModifier = if (fill) {
+        val fillAlpha = if (enabled) 0.90f else 0.24f
+        val borderAlpha = if (enabled) 0.30f else 0.12f
         Modifier
             .clip(RoundedCornerShape(50))
             .background(
                 Brush.linearGradient(
                     listOf(
-                        palette.accent.copy(alpha = 0.88f),
-                        palette.accent2.copy(alpha = 0.82f),
+                        palette.accent.copy(alpha = fillAlpha),
+                        palette.accent2.copy(alpha = (fillAlpha * 0.92f)),
                     )
                 )
             )
-            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(50))
+            .border(1.dp, Color.White.copy(alpha = borderAlpha), RoundedCornerShape(50))
     } else {
         Modifier.liquidGlass(RoundedCornerShape(50))
     }
@@ -254,14 +263,17 @@ fun GlassButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (enabled) contentColor else Color.White.copy(alpha = 0.3f),
+                tint = resolvedContentColor,
                 modifier = Modifier.size(18.dp),
             )
         }
         Text(
             text = text,
-            color = if (enabled) contentColor else Color.White.copy(alpha = 0.3f),
+            color = resolvedContentColor,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
         )
     }
@@ -290,37 +302,44 @@ fun GlassChip(
         selected -> palette.accent
         else -> TextPrimary
     }
-    Row(
-        modifier = modifier
-            .graphicsLayerScale(scale)
-            .then(
-                if (selected) {
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.accent.copy(alpha = 0.16f))
-                        .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(50))
-                } else {
-                    Modifier.liquidGlass(RoundedCornerShape(50))
-                }
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClick = onClick,
-            )
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(16.dp),
+        Row(
+            modifier = modifier
+                .graphicsLayerScale(scale)
+                .then(
+                    if (selected) {
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.accent.copy(alpha = 0.16f))
+                            .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    } else {
+                        Modifier.liquidGlass(RoundedCornerShape(50))
+                    }
+                )
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = text,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
             )
         }
-        Text(text = text, color = contentColor, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
-    }
 }

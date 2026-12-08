@@ -71,11 +71,17 @@ object GoogleDriveNativeAuth {
             }
         } catch (t: Throwable) {
             val apiEx = (t as? ApiException) ?: (t.cause as? ApiException)
-            val isDevErr = apiEx?.statusCode == CommonStatusCodes.DEVELOPER_ERROR ||
-                apiEx?.statusCode == CommonStatusCodes.SIGN_IN_REQUIRED
+            val code = apiEx?.statusCode
+            // 10 = DEVELOPER_ERROR (SHA-1/App não registrado); 28444 = Play Services config
+            val isDevErr = code == CommonStatusCodes.DEVELOPER_ERROR || code == 28444
+            val msg = if (apiEx != null) {
+                "Play Services (${apiEx.statusCode}): ${apiEx.localizedMessage ?: t.message}"
+            } else {
+                t.message ?: "Google Play Services error"
+            }
             NativeAuthStep.Failed(
-                message = apiEx?.localizedMessage ?: t.message ?: "Google Play Services error",
-                isDeveloperError = apiEx?.statusCode == CommonStatusCodes.DEVELOPER_ERROR,
+                message = msg,
+                isDeveloperError = isDevErr,
             )
         }
     }

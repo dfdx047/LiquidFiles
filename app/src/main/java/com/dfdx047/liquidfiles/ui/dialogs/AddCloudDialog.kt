@@ -108,6 +108,7 @@ private enum class AddCloudStep {
 fun AddCloudDialog(
     onDismiss: () -> Unit,
     onConnected: (CloudAccount) -> Unit,
+    onConnectDriveViaSaf: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -162,11 +163,15 @@ fun AddCloudDialog(
         )
     }
 
-    fun openOAuthSetup(provider: CloudProvider, nativeHint: String? = null) {
+    fun openOAuthSetup(
+        provider: CloudProvider,
+        nativeHint: String? = null,
+        initialError: String? = null,
+    ) {
         setupProvider = provider
         setupClientIdDraft = CloudAccountStore.getCustomClientId(context, provider)
         setupNativeHint = nativeHint
-        feedback = null
+        feedback = initialError?.takeIf { it.isNotBlank() }?.let { CloudConnectionResult(false, it) }
         step = AddCloudStep.OAUTH_SETUP
     }
 
@@ -213,15 +218,21 @@ fun AddCloudDialog(
                     waitingOAuth = null
                     val hasFallbackClientId = CloudOAuthManager.clientIdFor(context, CloudProvider.GOOGLE_DRIVE).isNotBlank()
                     if (hasFallbackClientId) {
-                        launchOAuthOrSetup(CloudProvider.GOOGLE_DRIVE)
+                        val err = CloudOAuthManager.startOAuth(context, CloudProvider.GOOGLE_DRIVE)
+                        if (err != null) {
+                            feedback = CloudConnectionResult(false, err)
+                        } else {
+                            waitingOAuth = CloudProvider.GOOGLE_DRIVE
+                        }
                     } else if (res.isDeveloperError) {
                         openOAuthSetup(
                             CloudProvider.GOOGLE_DRIVE,
                             nativeHint = tr(
-                                "Para ativar o login nativo em 1 toque, registre o pacote + SHA-1 abaixo no Google Cloud Console (OAuth Android) — ou cole um Client ID OAuth.",
-                                "To enable 1-tap native sign-in, register package + SHA-1 below in Google Cloud Console (Android OAuth) — or paste an OAuth Client ID.",
-                                "Para activar el inicio nativo en 1 toque, registra el paquete + SHA-1 en Google Cloud Console (OAuth Android) o pega un Client ID.",
+                                "Você pode conectar o Google Drive em 1 toque via SAF (se o app Drive estiver instalado) ou configurar o OAuth nativo/PKCE abaixo.",
+                                "You can connect Google Drive in 1 tap via SAF (if Drive app is installed) or configure native/PKCE OAuth below.",
+                                "Puedes conectar Google Drive en 1 toque vía SAF (si tienes la app Drive) o configurar OAuth nativo/PKCE abajo.",
                             ),
+                            initialError = res.message,
                         )
                     } else {
                         feedback = CloudConnectionResult(false, res.message)
@@ -471,6 +482,23 @@ fun AddCloudDialog(
                         color = TextSecondary,
                     )
 
+                    if (setupProvider == CloudProvider.GOOGLE_DRIVE) {
+                        GlassButton(
+                            text = s(
+                                "Abrir Google Drive via SAF (1 toque)",
+                                "Open Google Drive via SAF (1-tap)",
+                                "Abrir Google Drive vía SAF (1 toque)",
+                            ),
+                            icon = Icons.Rounded.CloudQueue,
+                            fill = true,
+                            onClick = {
+                                onDismiss()
+                                onConnectDriveViaSaf()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
                     if (setupProvider == CloudProvider.GOOGLE_DRIVE && appSha1.isNotBlank()) {
                         Column(
                             modifier = Modifier
@@ -489,14 +517,19 @@ fun AddCloudDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 GlassChip(
                                     text = s("Copiar SHA-1", "Copy SHA-1", "Copiar SHA-1"),
                                     icon = Icons.Rounded.ContentCopy,
+                                    modifier = Modifier.weight(1f),
                                     onClick = { copyToClipboard("SHA-1", appSha1) },
                                 )
                                 GlassChip(
-                                    text = s("Tentar 1 toque de novo", "Retry 1-tap", "Reintentar"),
+                                    text = s("Tentar 1 toque", "Retry 1-tap", "Reintentar"),
+                                    modifier = Modifier.weight(1f),
                                     onClick = {
                                         step = AddCloudStep.PICKER
                                         launchGoogleDriveAuto()
@@ -510,14 +543,17 @@ fun AddCloudDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val uriToCopy = CloudOAuthManager.redirectUriFor(setupProvider)
                         GlassChip(
-                            text = s("Copiar Callback URI", "Copy Callback URI", "Copiar Callback URI"),
+                            text = s("Copiar URI", "Copy URI", "Copiar URI"),
                             icon = Icons.Rounded.ContentCopy,
-                            onClick = { copyToClipboard("Redirect URI", CloudOAuthManager.REDIRECT_URI) },
+                            modifier = Modifier.weight(1f),
+                            onClick = { copyToClipboard("Redirect URI", uriToCopy) },
                         )
                         GlassChip(
                             text = s("Abrir Console", "Open Console", "Abrir Consola"),
                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 val url = CloudOAuthManager.consoleUrlFor(setupProvider)
                                 runCatching {

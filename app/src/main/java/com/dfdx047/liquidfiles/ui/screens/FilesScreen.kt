@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
@@ -1031,6 +1032,12 @@ fun FilesScreen(
             onConnected = { acc ->
                 addCloudDialogOpen = false
                 viewModel.openCloudAccount(acc.id)
+            },
+            onConnectDriveViaSaf = {
+                addCloudDialogOpen = false
+                val driveHintUri = Uri.parse("content://com.google.android.apps.docs.storage/root")
+                runCatching { safLauncher.launch(driveHintUri) }
+                    .onFailure { onPickSafFolder() }
             },
         )
     }

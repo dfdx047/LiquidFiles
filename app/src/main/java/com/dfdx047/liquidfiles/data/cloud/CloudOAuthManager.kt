@@ -41,7 +41,12 @@ private data class PendingPkceSession(
 object CloudOAuthManager {
 
     const val REDIRECT_URI = "com.dfdx047.liquidfiles://oauth2callback"
+    /** Google OAuth Android exige formato reverse-DNS com barra simples (`:/`). */
+    const val GOOGLE_REDIRECT_URI = "com.dfdx047.liquidfiles:/oauth2callback"
     private const val PREFS_PENDING = "liquidfiles_cloud_oauth_pending"
+
+    fun redirectUriFor(provider: CloudProvider): String =
+        if (provider == CloudProvider.GOOGLE_DRIVE) GOOGLE_REDIRECT_URI else REDIRECT_URI
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshMutex = Mutex()
@@ -98,11 +103,12 @@ object CloudOAuthManager {
         val state = randomUrlSafe(24)
         savePending(context, PendingPkceSession(provider, verifier, state))
 
+        val redirectUri = redirectUriFor(provider)
         val authUri = when (provider) {
             CloudProvider.GOOGLE_DRIVE -> Uri.parse("https://accounts.google.com/o/oauth2/v2/auth")
                 .buildUpon()
                 .appendQueryParameter("client_id", clientId)
-                .appendQueryParameter("redirect_uri", REDIRECT_URI)
+                .appendQueryParameter("redirect_uri", redirectUri)
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter(
                     "scope",
@@ -118,7 +124,7 @@ object CloudOAuthManager {
             CloudProvider.ONEDRIVE -> Uri.parse("https://login.microsoftonline.com/common/oauth2/v2.0/authorize")
                 .buildUpon()
                 .appendQueryParameter("client_id", clientId)
-                .appendQueryParameter("redirect_uri", REDIRECT_URI)
+                .appendQueryParameter("redirect_uri", redirectUri)
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("scope", "Files.ReadWrite.All User.Read offline_access")
                 .appendQueryParameter("code_challenge", challenge)
@@ -129,7 +135,7 @@ object CloudOAuthManager {
             CloudProvider.DROPBOX -> Uri.parse("https://www.dropbox.com/oauth2/authorize")
                 .buildUpon()
                 .appendQueryParameter("client_id", clientId)
-                .appendQueryParameter("redirect_uri", REDIRECT_URI)
+                .appendQueryParameter("redirect_uri", redirectUri)
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("token_access_type", "offline")
                 .appendQueryParameter("code_challenge", challenge)
@@ -158,10 +164,12 @@ object CloudOAuthManager {
         }
     }
 
-    /** Processa o deep link retornado pelo provedor OAuth. */
+    /** Processa o deep link retornado pelo provedor OAuth (`:/oauth2callback` ou `://oauth2callback`). */
     fun handleRedirectUri(context: Context, uri: Uri?) {
         if (uri == null) return
-        if (uri.scheme != "com.dfdx047.liquidfiles" || uri.host != "oauth2callback") return
+        val isCallback = uri.scheme == "com.dfdx047.liquidfiles" &&
+            (uri.host == "oauth2callback" || uri.path == "/oauth2callback")
+        if (!isCallback) return
 
         val appCtx = context.applicationContext
         val error = uri.getQueryParameter("error")
@@ -210,7 +218,7 @@ object CloudOAuthManager {
             .add("client_id", clientId)
             .add("grant_type", "authorization_code")
             .add("code", code)
-            .add("redirect_uri", REDIRECT_URI)
+            .add("redirect_uri", redirectUriFor(provider))
             .add("code_verifier", session.codeVerifier)
         if (provider == CloudProvider.ONEDRIVE) {
             bodyBuilder.add("scope", "Files.ReadWrite.All User.Read offline_access")

@@ -516,8 +516,14 @@ private fun SettingsBody(
                 // ------------------------------------------------ Visualização e interação
                 SectionLabel(s("VISUALIZAÇÃO E INTERAÇÃO", "VIEW & INTERACTION", "VISTA E INTERACCIÓN"))
 
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Rounded.Language,
@@ -533,6 +539,7 @@ private fun SettingsBody(
                             )
                         }
                         FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -583,7 +590,10 @@ private fun SettingsBody(
                 )
 
                 val langForDetails = LocalAppLang.current
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
                     Column {
                         Text(
                             text = s("Nível de detalhes", "Detail level", "Nivel de detalles"),
@@ -996,8 +1006,14 @@ private fun SettingsBody(
                     onCheckedChange = { SettingsRepository.setAutoCheckUpdates(it) },
                 )
 
-                LiquidGlassCard(shape = RoundedCornerShape(20.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Rounded.SystemUpdate,
