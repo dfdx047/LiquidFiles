@@ -973,7 +973,7 @@ class FileOperationService : Service() {
         private const val CHANNEL_ID = "liquidfiles_tasks"
         private const val NOTIFICATION_ID = 4242
         private const val REQUEST_CANCEL = 1001
-        private const val CHUNK_BYTES = 64 * 1024
+        private const val CHUNK_BYTES = 512 * 1024
 
         const val ACTION_CANCEL = "com.dfdx047.liquidfiles.service.FileOperationService.CANCEL"
 

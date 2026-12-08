@@ -415,7 +415,7 @@ fun ExtractDialog(
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var inPlace by remember { mutableStateOf(false) }
-    var verifyFirst by remember { mutableStateOf(true) }
+    var verifyFirst by remember { mutableStateOf(false) }
     var plan by remember { mutableStateOf<SpacePlan?>(null) }
     var cachedEntries by remember { mutableStateOf<List<ArchiveEntryInfo>?>(null) }
     var loading by remember { mutableStateOf(true) }

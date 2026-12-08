@@ -3,6 +3,10 @@
 # Regras de keep seguras para evitar crash em release.
 # =============================================================
 
+# ---------- Motor Nativo JNI (libliquidfiles_archive.so — NEON / Multi-core) ----------
+-keep class com.dfdx047.liquidfiles.data.archive.NativeArchiveBridge { *; }
+-keep interface com.dfdx047.liquidfiles.data.archive.NativeProgressCallback { *; }
+
 # ---------- Shizuku (binder/AIDL — carregado por reflection) ----------
 -keep class rikka.shizuku.** { *; }
 -keep interface rikka.shizuku.** { *; }

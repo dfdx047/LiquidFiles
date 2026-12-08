@@ -27,6 +27,8 @@ import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStrea
 import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorOutputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -37,7 +39,11 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.zip.CRC32
+import kotlinx.coroutines.CancellationException
 
 /**
  * Implementação JVM do [ArchiveEngine] (Etapa 4B).
@@ -66,11 +72,18 @@ class JvmArchiveEngine : ArchiveEngine {
     )
 
     private companion object {
-        /** Buffer de E/S usado em cópias, drenagem e verificação. */
-        const val COPY_BUFFER_SIZE = 64 * 1024
+        /** Buffer de E/S de 512 KB para saturar UFS/flash e reduzir syscalls. */
+        const val COPY_BUFFER_SIZE = 512 * 1024
 
-        /** Formatos que dependem do módulo nativo (ainda não empacotado). */
+        /** Formatos que dependem de código nativo dedicado ainda não empacotado. */
         val NATIVE_ONLY_FORMATS = setOf(ArchiveFormat.RAR, ArchiveFormat.TAR_ZST)
+    }
+
+    private fun isSplitZipFile(file: File): Boolean {
+        val lower = file.name.lowercase()
+        if (Regex("""\.z\d{2,}$""").containsMatchIn(lower)) return true
+        val parent = file.parentFile ?: return false
+        return File(parent, "${file.nameWithoutExtension}.z01").isFile
     }
 
     // ------------------------------------------------------------------
@@ -355,6 +368,41 @@ class JvmArchiveEngine : ArchiveEngine {
      * explícito => `false`; erros de acesso/senha propagam como exceção.
      */
     private fun verifyZip(archive: File, password: String?, onProgress: ArchiveProgressListener?): VerifyResult {
+        if (password == null && NativeArchiveBridge.isNativeAvailable() && !isSplitZipFile(archive)) {
+            var nativeErr: String? = null
+            var bridgeFailure: Throwable? = null
+            val emitter = ProgressEmitter(onProgress)
+            val callback = object : NativeProgressCallback {
+                override fun onProgress(currentFile: String?, bytesProcessed: Long, totalBytes: Long): Boolean {
+                    val label = currentFile?.let {
+                        tr("Verificando: $it", "Verifying: $it", "Verificando: $it")
+                    }
+                    return try {
+                        emitter.emit(label, bytesProcessed, totalBytes, force = currentFile == null)
+                        true
+                    } catch (t: Throwable) {
+                        bridgeFailure = t
+                        false
+                    }
+                }
+
+                override fun onEntryDone(entryPath: String) = Unit
+                override fun onError(message: String) {
+                    nativeErr = message
+                }
+            }
+            when (NativeArchiveBridge.verifyZip(archive.absolutePath, callback)) {
+                NativeArchiveBridge.RESULT_OK -> return VerifyResult(true, listZip(archive, null))
+                NativeArchiveBridge.RESULT_CANCELLED -> throw (bridgeFailure ?: CancellationException("Verification cancelled"))
+                NativeArchiveBridge.RESULT_ERROR -> {
+                    if (nativeErr?.contains("CRC-32", ignoreCase = true) == true) {
+                        return VerifyResult(false, listZip(archive, null))
+                    }
+                    throw IOException(nativeErr ?: "Native ZIP verification failed")
+                }
+                // RESULT_FALLBACK_JVM: segue para Zip4j
+            }
+        }
         openZip(archive, password).use { zip ->
             val headers = zip.fileHeaders
             if (password == null && headers.any { it.isEncrypted }) {
@@ -584,13 +632,17 @@ class JvmArchiveEngine : ArchiveEngine {
             .filter { !it.isDirectory }
             .sumOf { it.sizeBytes }
 
-        when (format) {
-            ArchiveFormat.ZIP -> extractZip(archiveFile, dest, options, journal, totalBytes, onProgress)
-            ArchiveFormat.SEVEN_Z -> extractSevenZ(archiveFile, dest, options, journal, totalBytes, onProgress)
-            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2,
-            ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZ4 ->
-                extractTarFamily(format, archiveFile, dest, options, journal, totalBytes, onProgress)
-            else -> throw UnsupportedOperationException(nativeRequiredMessage(format))
+        try {
+            when (format) {
+                ArchiveFormat.ZIP -> extractZip(archiveFile, dest, options, journal, totalBytes, onProgress)
+                ArchiveFormat.SEVEN_Z -> extractSevenZ(archiveFile, dest, options, journal, totalBytes, onProgress)
+                ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2,
+                ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZ4 ->
+                    extractTarFamily(format, archiveFile, dest, options, journal, totalBytes, onProgress)
+                else -> throw UnsupportedOperationException(nativeRequiredMessage(format))
+            }
+        } finally {
+            journal?.flush()
         }
 
         // Sucesso: no modo in-place remove o original (e volumes divididos) e
@@ -605,19 +657,37 @@ class JvmArchiveEngine : ArchiveEngine {
     }
 
     /**
-     * Wrapper em memória do journal persistente: centraliza a checagem
-     * "pulou?" e os checkpoints por entrada (cada `markDone` grava em disco).
+     * Wrapper em memória do journal persistente: centraliza a checagem "pulou?"
+     * e grava checkpoints em lotes (a cada 50 entradas ou 500 ms), sempre com
+     * [flush] garantido no `finally` de [extract].
      */
     private class JournalContext(var state: ArchiveJournalState?) {
+        private var pendingCount = 0
+        private var lastSaveAt = System.currentTimeMillis()
 
         fun isDone(entryPath: String): Boolean =
             state?.completedEntries?.contains(entryPath) == true
 
         fun markDone(entryPath: String) {
-            state = state?.let { ArchiveJournal.markEntryDone(it, entryPath) }
+            val s = state ?: return
+            state = s.copy(completedEntries = s.completedEntries + entryPath)
+            pendingCount++
+            val now = System.currentTimeMillis()
+            if (pendingCount >= 50 || now - lastSaveAt >= 500L) {
+                flush()
+            }
+        }
+
+        fun flush() {
+            val s = state ?: return
+            if (pendingCount == 0) return
+            ArchiveJournal.save(s)
+            pendingCount = 0
+            lastSaveAt = System.currentTimeMillis()
         }
 
         fun markTruncated(offset: Long) {
+            flush()
             state = state?.let { ArchiveJournal.markTruncated(it, offset) }
         }
     }
@@ -630,6 +700,47 @@ class JvmArchiveEngine : ArchiveEngine {
         totalBytes: Long,
         onProgress: ArchiveProgressListener?,
     ) {
+        if (options.password == null && NativeArchiveBridge.isNativeAvailable() && !isSplitZipFile(archiveFile)) {
+            var nativeErr: String? = null
+            var bridgeFailure: Throwable? = null
+            val emitter = ProgressEmitter(onProgress)
+            val completed = journal?.state?.completedEntries ?: emptySet()
+            val callback = object : NativeProgressCallback {
+                override fun onProgress(currentFile: String?, bytesProcessed: Long, totalBytes: Long): Boolean {
+                    return try {
+                        emitter.emit(currentFile, bytesProcessed, totalBytes, force = currentFile == null)
+                        true
+                    } catch (t: Throwable) {
+                        bridgeFailure = t
+                        false
+                    }
+                }
+
+                override fun onEntryDone(entryPath: String) {
+                    journal?.markDone(entryPath)
+                }
+
+                override fun onError(message: String) {
+                    nativeErr = message
+                }
+            }
+            when (NativeArchiveBridge.extractZip(archiveFile.absolutePath, dest.absolutePath, completed, callback)) {
+                NativeArchiveBridge.RESULT_OK -> {
+                    journal?.flush()
+                    return
+                }
+                NativeArchiveBridge.RESULT_CANCELLED -> {
+                    journal?.flush()
+                    throw (bridgeFailure ?: CancellationException("Extraction cancelled"))
+                }
+                NativeArchiveBridge.RESULT_ERROR -> {
+                    journal?.flush()
+                    throw IOException(nativeErr ?: "Native ZIP extraction failed")
+                }
+                // RESULT_FALLBACK_JVM: arquivo criptografado, dividido ou método exótico -> cai no Zip4j
+            }
+        }
+
         val emitter = ProgressEmitter(onProgress)
         openZip(archiveFile, options.password).use { zip ->
             val headers = zip.fileHeaders
@@ -677,7 +788,7 @@ class JvmArchiveEngine : ArchiveEngine {
                     target.parentFile?.mkdirs()
                     try {
                         zip.getInputStream(header).use { input ->
-                            target.outputStream().use { output ->
+                            BufferedOutputStream(target.outputStream(), COPY_BUFFER_SIZE).use { output ->
                                 while (true) {
                                     val n = input.read(buffer)
                                     if (n < 0) break
@@ -744,7 +855,7 @@ class JvmArchiveEngine : ArchiveEngine {
                         try {
                             if (entry.hasStream()) {
                                 zf.getInputStream(entry).use { input ->
-                                    target.outputStream().use { output ->
+                                    BufferedOutputStream(target.outputStream(), COPY_BUFFER_SIZE).use { output ->
                                         while (true) {
                                             val n = input.read(buffer)
                                             if (n < 0) break
@@ -830,7 +941,7 @@ class JvmArchiveEngine : ArchiveEngine {
                     emitter.emit(label, startProcessed, repTotal, force = true)
                     target.parentFile?.mkdirs()
                     try {
-                        target.outputStream().use { output ->
+                        BufferedOutputStream(target.outputStream(), COPY_BUFFER_SIZE).use { output ->
                             while (true) {
                                 val n = tar.read(buffer)
                                 if (n < 0) break
@@ -1020,7 +1131,7 @@ class JvmArchiveEngine : ArchiveEngine {
         }
     }
 
-    /** ZIP via Zip4j: STORE/DEFLATE + senha opcional com AES-256, com progresso por chunk. */
+    /** ZIP nativo multi-core (NEON + HW CRC32) quando sem senha; fallback para Zip4j com AES-256. */
     private fun compressZip(
         sources: List<File>,
         output: File,
@@ -1029,6 +1140,38 @@ class JvmArchiveEngine : ArchiveEngine {
         processed: LongRef,
         totalBytes: Long,
     ) {
+        if (options.password == null && NativeArchiveBridge.isNativeAvailable()) {
+            val baseDone = processed.value
+            var nativeErr: String? = null
+            var bridgeFailure: Throwable? = null
+            val callback = object : NativeProgressCallback {
+                override fun onProgress(currentFile: String?, bytesProcessed: Long, totalBytesLocal: Long): Boolean {
+                    return try {
+                        val combined = (baseDone + bytesProcessed).coerceAtMost(totalBytes)
+                        emitter.emit(currentFile, combined, totalBytes, force = currentFile == null)
+                        true
+                    } catch (t: Throwable) {
+                        bridgeFailure = t
+                        false
+                    }
+                }
+
+                override fun onEntryDone(entryPath: String) = Unit
+                override fun onError(message: String) {
+                    nativeErr = message
+                }
+            }
+            when (NativeArchiveBridge.compressZip(sources.map { it.absolutePath }, output.absolutePath, options.level, callback)) {
+                NativeArchiveBridge.RESULT_OK -> {
+                    processed.value = baseDone + sources.sumOf { sizeOfTree(it) }
+                    return
+                }
+                NativeArchiveBridge.RESULT_CANCELLED -> throw (bridgeFailure ?: CancellationException("Compression cancelled"))
+                NativeArchiveBridge.RESULT_ERROR -> throw IOException(nativeErr ?: "Native ZIP compression failed")
+                // RESULT_FALLBACK_JVM: segue para Zip4j
+            }
+        }
+
         val useStore = options.level == CompressionLevel.STORE && options.password == null
         val baseParams = ZipParameters().apply {
             compressionMethod = if (useStore) CompressionMethod.STORE else CompressionMethod.DEFLATE
@@ -1186,7 +1329,7 @@ class JvmArchiveEngine : ArchiveEngine {
         processed: LongRef,
         totalBytes: Long,
     ) {
-        FileOutputStream(output).use { fileOut ->
+        BufferedOutputStream(FileOutputStream(output), COPY_BUFFER_SIZE).use { fileOut ->
             val compOut = outputCompressorFor(format, fileOut, options.level)
             TarArchiveOutputStream(compOut).use { tarOut ->
                 tarOut.setLongFileMode(TarArchiveOutputStream.LONGFILE_GNU)
@@ -1198,6 +1341,8 @@ class JvmArchiveEngine : ArchiveEngine {
                 // compressor; os marcadores fazem parte dos dados comprimidos.
                 tarOut.finish()
                 if (compOut is XZCompressorOutputStream) {
+                    compOut.finish()
+                } else if (compOut is ParallelGzipOutputStream) {
                     compOut.finish()
                 }
             }
@@ -1227,7 +1372,7 @@ class JvmArchiveEngine : ArchiveEngine {
             emitter.emit(label, processed.value, totalBytes, force = true)
             val fileEntry = TarArchiveEntry(source, entryName)
             tarOut.putArchiveEntry(fileEntry)
-            FileInputStream(source).use { input ->
+            BufferedInputStream(FileInputStream(source), COPY_BUFFER_SIZE).use { input ->
                 val buffer = ByteArray(COPY_BUFFER_SIZE)
                 while (true) {
                     val read = input.read(buffer)
@@ -1248,10 +1393,17 @@ class JvmArchiveEngine : ArchiveEngine {
         level: CompressionLevel,
     ): OutputStream = when (format) {
         ArchiveFormat.TAR -> output
-        ArchiveFormat.TAR_GZ -> GzipCompressorOutputStream(
-            output,
-            GzipParameters().apply { compressionLevel = gzipLevelFor(level) },
-        )
+        ArchiveFormat.TAR_GZ -> {
+            val zLevel = gzipLevelFor(level)
+            if (zLevel > 0 && NativeArchiveBridge.isNativeAvailable()) {
+                ParallelGzipOutputStream(output, zLevel)
+            } else {
+                GzipCompressorOutputStream(
+                    output,
+                    GzipParameters().apply { compressionLevel = zLevel },
+                )
+            }
+        }
         ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(output, bzip2LevelFor(level))
         ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(output, xzPresetFor(level))
         ArchiveFormat.TAR_LZ4 -> FramedLZ4CompressorOutputStream(output)
@@ -1311,4 +1463,134 @@ class JvmArchiveEngine : ArchiveEngine {
         } else {
             file.length().coerceAtLeast(0L)
         }
+
+    /**
+     * Stream GZIP paralelo multi-core (RFC 1952) usando blocos de 1 MB
+     * comprimidos em paralelo via JNI + CRC32 acelerado por hardware ARMv8.
+     */
+    private class ParallelGzipOutputStream(
+        private val out: OutputStream,
+        private val level: Int,
+        private val blockSize: Int = 1024 * 1024,
+    ) : OutputStream() {
+
+        private val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+        private val pool = Executors.newFixedThreadPool(threads)
+        private val pending = ArrayDeque<Future<BlockResult>>()
+        private var currentBuf = ByteArray(blockSize)
+        private var currentPos = 0
+        private var totalInputBytes = 0L
+        private var totalCrc = 0L
+        private var hasCrc = false
+        private var finished = false
+        private var closed = false
+
+        private class BlockResult(
+            val comp: ByteArray,
+            val rawLen: Int,
+            val crc: Long,
+        )
+
+        init {
+            // Cabeçalho RFC 1952 padrão (10 bytes)
+            out.write(byteArrayOf(0x1f, 0x8b.toByte(), 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03))
+        }
+
+        override fun write(b: Int) {
+            currentBuf[currentPos++] = b.toByte()
+            if (currentPos == blockSize) {
+                submitBlock(isFinal = false)
+            }
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            var pos = off
+            var rem = len
+            while (rem > 0) {
+                val space = blockSize - currentPos
+                val chunk = minOf(rem, space)
+                System.arraycopy(b, pos, currentBuf, currentPos, chunk)
+                currentPos += chunk
+                pos += chunk
+                rem -= chunk
+                if (currentPos == blockSize) {
+                    submitBlock(isFinal = false)
+                }
+            }
+        }
+
+        private fun submitBlock(isFinal: Boolean) {
+            val data = currentBuf
+            val size = currentPos
+            currentBuf = if (isFinal) ByteArray(0) else ByteArray(blockSize)
+            currentPos = 0
+            totalInputBytes += size
+            val fut = pool.submit(Callable {
+                val crc = NativeArchiveBridge.crc32(data, size, 0L)
+                    ?: CRC32().apply { update(data, 0, size) }.value
+                val comp = NativeArchiveBridge.deflateBlock(data, size, level, isFinal)
+                    ?: throw IOException("Native deflateBlock failed")
+                BlockResult(comp, size, crc)
+            })
+            pending.addLast(fut)
+            // Mantém até 2x núcleos em voo para limitar uso de RAM
+            while (pending.size > threads * 2) {
+                drainOne()
+            }
+        }
+
+        private fun drainOne() {
+            val res = pending.removeFirst().get()
+            if (res.comp.isNotEmpty()) {
+                out.write(res.comp)
+            }
+            if (res.rawLen > 0) {
+                totalCrc = if (!hasCrc) {
+                    hasCrc = true
+                    res.crc
+                } else {
+                    NativeArchiveBridge.crc32Combine(totalCrc, res.crc, res.rawLen.toLong())
+                        ?: throw IOException("Native crc32Combine failed")
+                }
+            }
+        }
+
+        fun finish() {
+            if (finished) return
+            finished = true
+            try {
+                // Bloco final usa Z_FINISH (encerra o stream deflate RFC 1951)
+                submitBlock(isFinal = true)
+                while (pending.isNotEmpty()) {
+                    drainOne()
+                }
+                // Trailer RFC 1952: CRC32 (4 bytes LE) + ISIZE mod 2^32 (4 bytes LE)
+                val isize = totalInputBytes and 0xFFFFFFFFL
+                val trailer = ByteArray(8)
+                trailer[0] = (totalCrc and 0xFF).toByte()
+                trailer[1] = ((totalCrc ushr 8) and 0xFF).toByte()
+                trailer[2] = ((totalCrc ushr 16) and 0xFF).toByte()
+                trailer[3] = ((totalCrc ushr 24) and 0xFF).toByte()
+                trailer[4] = (isize and 0xFF).toByte()
+                trailer[5] = ((isize ushr 8) and 0xFF).toByte()
+                trailer[6] = ((isize ushr 16) and 0xFF).toByte()
+                trailer[7] = ((isize ushr 24) and 0xFF).toByte()
+                out.write(trailer)
+                out.flush()
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            try {
+                if (!finished) finish()
+            } finally {
+                pool.shutdownNow()
+                out.close()
+            }
+        }
+    }
 }

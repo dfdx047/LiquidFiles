@@ -18,6 +18,14 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "com.dfdx047.liquidfiles"
     compileSdk = 35
+    ndkVersion = "28.2.13676358"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.dfdx047.liquidfiles"
@@ -25,6 +33,10 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "0.4.0-beta"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
 
     signingConfigs {

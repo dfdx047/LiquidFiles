@@ -1,25 +1,29 @@
 package com.dfdx047.liquidfiles.data.archive
 
+/** Callback invocado na thread chamadora pelo motor nativo (`libliquidfiles_archive.so`). */
+interface NativeProgressCallback {
+    /** Retorna `false` para cancelar a operação imediatamente. */
+    fun onProgress(currentFile: String?, bytesProcessed: Long, totalBytes: Long): Boolean
+    fun onEntryDone(entryPath: String)
+    fun onError(message: String)
+}
+
 /**
- * Ponte JNI para o motor nativo futuro (Rust, empacotado como
- * `libliquidfiles_archive.so`).
+ * Ponte JNI para o motor nativo em C++ (`libliquidfiles_archive.so`) usando
+ * `libdeflate` com detecção runtime de ARM64 NEON / ARMv8 CRC32 / PMULL e
+ * paralelismo multi-core.
  *
- * Etapa 4A: a biblioteca ainda NÃO está empacotada — chamadas aos métodos
- * [external] lançam [UnsatisfiedLinkError]. Por isso:
- *
- * 1. Sempre cheque [isNativeAvailable] antes de delegar ao nativo.
- * 2. Use os wrappers seguros (`listRarEntries`, `extractRar`, `compress`),
- *    que engolem [UnsatisfiedLinkError] e devolvem `null`/`false` em vez de
- *    derrubar o app.
- *
- * Responsabilidades previstas do motor Rust (Etapas futuras):
- * - Suporte a RAR/RAR5 (leitura e, se possível, escrita).
- * - Futuras migrações de formatos lentos na JVM para código nativo.
+ * Sempre cheque [isNativeAvailable] antes de delegar ao nativo; os wrappers
+ * abaixo capturam [UnsatisfiedLinkError] para degradação segura ao motor JVM.
  */
 object NativeArchiveBridge {
 
-    /** Nome da biblioteca futura (será `libliquidfiles_archive.so`). */
     private const val NATIVE_LIB = "liquidfiles_archive"
+
+    const val RESULT_OK = 0
+    const val RESULT_FALLBACK_JVM = 1
+    const val RESULT_CANCELLED = 2
+    const val RESULT_ERROR = -1
 
     @Volatile
     private var loadAttempted = false
@@ -27,10 +31,6 @@ object NativeArchiveBridge {
     @Volatile
     private var libraryLoaded = false
 
-    /**
-     * Tenta carregar a biblioteca Rust uma única vez (thread-safe) e informa
-     * se o motor nativo está disponível.
-     */
     @Synchronized
     fun isNativeAvailable(): Boolean {
         if (!loadAttempted) {
@@ -41,25 +41,44 @@ object NativeArchiveBridge {
     }
 
     // -------------------------------------------------------------------------
-    // Métodos nativos futuros (Rust).
-    //
-    // As assinaturas usam apenas tipos amigáveis ao JNI (String, primitivos e
-    // arrays); conversões para modelos Kotlin acontecem nos wrappers abaixo.
-    // Enquanto a `.so` não existir, TODAS lançam UnsatisfiedLinkError — os
-    // wrappers cuidam disso.
+    // JNI C++ (NEON / Multi-core libdeflate + zlib)
     // -------------------------------------------------------------------------
 
-    /**
-     * Lista as entradas de um arquivo RAR/RAR5 via motor nativo.
-     * Retorna entradas serializadas (uma String por entrada) ou `null` em erro.
-     */
+    external fun nativeHardwareInfo(): String?
+
+    external fun nativeExtractZip(
+        archivePath: String,
+        destDir: String,
+        completedEntries: Array<String>?,
+        callback: NativeProgressCallback?,
+    ): Int
+
+    external fun nativeVerifyZip(
+        archivePath: String,
+        callback: NativeProgressCallback?,
+    ): Int
+
+    external fun nativeCompressZip(
+        sourcePaths: Array<String>,
+        outputPath: String,
+        levelIndex: Int,
+        callback: NativeProgressCallback?,
+    ): Int
+
+    external fun nativeCrc32(data: ByteArray, len: Int, prevCrc: Long): Long
+
+    external fun nativeCrc32Combine(crc1: Long, crc2: Long, len2: Long): Long
+
+    external fun nativeDeflateBlock(
+        input: ByteArray,
+        len: Int,
+        level: Int,
+        isFinal: Boolean,
+    ): ByteArray?
+
+    // Legado RAR (ainda não empacotado nesta versão)
     external fun nativeListRarEntries(archivePath: String, password: String?): Array<String>?
 
-    /**
-     * Extrai um arquivo RAR via motor nativo.
-     *
-     * @return `true` quando a extração concluiu sem erros.
-     */
     external fun nativeExtractRar(
         archivePath: String,
         destDir: String,
@@ -68,12 +87,6 @@ object NativeArchiveBridge {
         resumeFromJournal: Boolean,
     ): Boolean
 
-    /**
-     * Compacta usando um formato não coberto pelas bibliotecas JVM.
-     *
-     * @param format nome do formato (ex.: `"rar5"`).
-     * @param level nome do nível de compressão (ex.: `"NORMAL"`).
-     */
     external fun nativeCompress(
         sourcePaths: Array<String>,
         outputPath: String,
@@ -84,24 +97,60 @@ object NativeArchiveBridge {
     ): Boolean
 
     // -------------------------------------------------------------------------
-    // Wrappers seguros — nunca vazam UnsatisfiedLinkError para o chamador.
+    // Wrappers seguros
     // -------------------------------------------------------------------------
 
-    /**
-     * Lista entradas RAR via motor nativo.
-     *
-     * @return array de entradas serializadas, ou `null` quando a biblioteca
-     *   nativa não está disponível ou a operação falhou.
-     */
+    fun hardwareInfo(): String? = runNative { nativeHardwareInfo() }
+
+    fun extractZip(
+        archivePath: String,
+        destDir: String,
+        completedEntries: Set<String>,
+        callback: NativeProgressCallback,
+    ): Int = runNative {
+        nativeExtractZip(
+            archivePath,
+            destDir,
+            if (completedEntries.isEmpty()) null else completedEntries.toTypedArray(),
+            callback,
+        )
+    } ?: RESULT_FALLBACK_JVM
+
+    fun verifyZip(
+        archivePath: String,
+        callback: NativeProgressCallback,
+    ): Int = runNative {
+        nativeVerifyZip(archivePath, callback)
+    } ?: RESULT_FALLBACK_JVM
+
+    fun compressZip(
+        sourcePaths: List<String>,
+        outputPath: String,
+        level: CompressionLevel,
+        callback: NativeProgressCallback,
+    ): Int = runNative {
+        val levelIdx = when (level) {
+            CompressionLevel.STORE -> 0
+            CompressionLevel.FAST -> 1
+            CompressionLevel.NORMAL -> 2
+            CompressionLevel.MAXIMUM -> 3
+            CompressionLevel.ULTRA -> 4
+        }
+        nativeCompressZip(sourcePaths.toTypedArray(), outputPath, levelIdx, callback)
+    } ?: RESULT_FALLBACK_JVM
+
+    fun crc32(data: ByteArray, len: Int, prevCrc: Long = 0L): Long? =
+        runNative { nativeCrc32(data, len, prevCrc) }
+
+    fun crc32Combine(crc1: Long, crc2: Long, len2: Long): Long? =
+        runNative { nativeCrc32Combine(crc1, crc2, len2) }
+
+    fun deflateBlock(input: ByteArray, len: Int, level: Int, isFinal: Boolean): ByteArray? =
+        runNative { nativeDeflateBlock(input, len, level, isFinal) }
+
     fun listRarEntries(archivePath: String, password: String?): Array<String>? =
         runNative { nativeListRarEntries(archivePath, password) }
 
-    /**
-     * Extrai RAR via motor nativo.
-     *
-     * @return `true` apenas quando a biblioteca está disponível E a extração
-     *   concluiu; `false` caso contrário.
-     */
     fun extractRar(
         archivePath: String,
         destDir: String,
@@ -112,12 +161,6 @@ object NativeArchiveBridge {
         nativeExtractRar(archivePath, destDir, password, inPlace, resumeFromJournal)
     } ?: false
 
-    /**
-     * Compacta via motor nativo.
-     *
-     * @return `true` apenas quando a biblioteca está disponível E a operação
-     *   concluiu; `false` caso contrário.
-     */
     fun compress(
         sourcePaths: List<String>,
         outputPath: String,
@@ -136,14 +179,11 @@ object NativeArchiveBridge {
         )
     } ?: false
 
-    /** Executa [block] somente com a biblioteca carregada; captura o erro de link. */
     private inline fun <T> runNative(block: () -> T): T? {
         if (!isNativeAvailable()) return null
         return try {
             block()
         } catch (_: UnsatisfiedLinkError) {
-            // Biblioteca ausente/parcial: degradação silenciosa (o chamador
-            // decide o fallback — ex.: pedir motor JVM ou avisar o usuário).
             null
         }
     }
