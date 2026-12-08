@@ -4,6 +4,34 @@ Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas 
 
 ---
 
+## v0.5.0-beta — 2026-12-08
+
+### English
+- **Modular Cloud Storage (`data/cloud/`)**: added `BackendMode.CLOUD` with `CloudProviderClient` and `CloudFileBackend`, supporting **Google Drive** (REST API v3 + resumable upload + native trash), **OneDrive** (Microsoft Graph + chunked upload session), **Dropbox** (API v2 + upload session), **WebDAV** (`PROPFIND`/`MKCOL`/`MOVE`/`PUT` streaming with presets for Nextcloud, Koofr, pCloud, and Custom), and **S3 Compatible** (lightweight AWS Signature v4 + Multipart Upload for Cloudflare R2, Backblaze B2, MinIO, Wasabi, and AWS S3).
+- **OAuth 2.0 PKCE & Encrypted Keystore Storage**: added `CloudOAuthManager` (Chrome Custom Tabs + `com.dfdx047.liquidfiles://oauth2callback` deep link + automatic token refresh), `BuildConfig` Client IDs via `local.properties`, and AES-256-GCM encryption via Android Keystore in `CloudAccountStore`, plus `AddCloudDialog` (connection tester) and **Send to Cloud** (`SendToCloudDialog` with cloud folder browser + **New folder** button).
+- **Native Multi-Core Archive Engine (JNI + NEON)**: added C++17 `libliquidfiles_archive.so` powered by vendored `libdeflate v1.27` with ARM64 NEON SIMD and ARMv8 hardware CRC32/PMULL acceleration plus parallel multi-core worker pools for fast ZIP and TAR.GZ compression and extraction.
+- **Long-Press Range Selection**: holding any second item while selection mode is active selects the entire contiguous range between anchor and target in both `FilesScreen` and `AppsScreen`.
+- **Streamlined `StorageModeSheet`**: enabled instant 1-gesture/1-tap dismiss (`skipPartiallyExpanded = true`), added a discreet header Close button, removed duplicate Apps/Settings entries, integrated the **Cloud** section, made **Advanced Access** (`Root /`, `/Android/data`, `/Android/obb`) compact, collapsed **Privileges — Live Status** by default, and paired Trash/Tasks side by side.
+- **Flash-Free Package Inspection**: added a 250 ms debounce before showing `BusyOverlay` when inspecting `.apk`, `.xapk`, `.apks`, or `.apkm` files so `PackageInspectorSheet` opens directly without flashing over the list.
+
+### Português (Brasil)
+- **Armazenamento em Nuvem Modular (`data/cloud/`)**: adicionado `BackendMode.CLOUD` com `CloudProviderClient` e `CloudFileBackend`, suportando **Google Drive** (REST API v3 + upload resumable + lixeira nativa), **OneDrive** (Microsoft Graph + upload session), **Dropbox** (API v2 + upload session), **WebDAV** (`PROPFIND`/`MKCOL`/`MOVE`/`PUT` em streaming com presets Nextcloud, Koofr, pCloud e Custom) e **S3 Compatível** (AWS Signature v4 leve + Multipart Upload para Cloudflare R2, Backblaze B2, MinIO, Wasabi e AWS S3).
+- **OAuth 2.0 PKCE & Criptografia Keystore**: adicionados `CloudOAuthManager` (Chrome Custom Tabs + deep link `com.dfdx047.liquidfiles://oauth2callback` + refresh automático), Client IDs via `local.properties` (`BuildConfig`), armazenamento criptografado AES-256-GCM no Android Keystore em `CloudAccountStore`, `AddCloudDialog` (com **Testar Conexão**) e ação **Enviar para a Nuvem** (`SendToCloudDialog` com navegação de pastas + botão **Nova pasta**).
+- **Motor Nativo Multi-Core (JNI + NEON)**: nova biblioteca C++17 `libliquidfiles_archive.so` com `libdeflate v1.27`, aceleração ARM64 NEON SIMD + CRC32/PMULL por hardware e pool multi-core para compactação e extração ultrarrápida em ZIP e TAR.GZ.
+- **Seleção de Intervalo por Toque Longo**: segurar um segundo item com o modo de seleção ativo seleciona todos os itens entre o primeiro e o segundo na `FilesScreen` e na `AppsScreen`.
+- **Gaveta `StorageModeSheet` Enxuta**: fechamento imediato em 1 gesto/toque (`skipPartiallyExpanded = true`), botão discreto de fechar no cabeçalho, remoção de atalhos duplicados do dock, seção **Nuvem** integrada, **Acesso Avançado** compacto (`Raiz /`, `/Android/data`, `/Android/obb`), **Privilégios — Status ao Vivo** recolhidos por padrão e botões compactos de **Lixeira** e **Tarefas**.
+- **Inspeção de Pacotes Sem Flash**: adicionado debounce de 250 ms antes de exibir `BusyOverlay` ao inspecionar `.apk`, `.xapk`, `.apks` ou `.apkm`, abrindo o `PackageInspectorSheet` diretamente sem piscar sobre a lista.
+
+### Español
+- **Almacenamiento en la Nube Modular (`data/cloud/`)**: añadido `BackendMode.CLOUD` con `CloudProviderClient` y `CloudFileBackend`, compatible con **Google Drive** (REST API v3 + subida reanudable + papelera nativa), **OneDrive** (Microsoft Graph + sesión de subida), **Dropbox** (API v2 + sesión de subida), **WebDAV** (`PROPFIND`/`MKCOL`/`MOVE`/`PUT` en streaming con ajustes rápidos Nextcloud, Koofr, pCloud y Custom) y **S3 Compatible** (AWS Signature v4 ligero + Multipart Upload para Cloudflare R2, Backblaze B2, MinIO, Wasabi y AWS S3).
+- **OAuth 2.0 PKCE y Almacenamiento Cifrado Keystore**: añadidos `CloudOAuthManager` (Chrome Custom Tabs + enlace profundo `com.dfdx047.liquidfiles://oauth2callback` + renovación automática), Client IDs en `local.properties` (`BuildConfig`), cifrado AES-256-GCM en Android Keystore con `CloudAccountStore`, `AddCloudDialog` (con **Probar Conexión**) y **Enviar a la Nube** (`SendToCloudDialog` con explorador de carpetas + botón **Nueva carpeta**).
+- **Motor Nativo Multi-Core (JNI + NEON)**: nueva librería C++17 `libliquidfiles_archive.so` basada en `libdeflate v1.27` con aceleración ARM64 NEON SIMD y CRC32/PMULL por hardware junto a ejecución paralela para comprimir y extraer ZIP y TAR.GZ.
+- **Selección de Rango por Pulsación Larga**: mantener pulsado otro elemento durante el modo de selección selecciona todos los elementos intermedios tanto en `FilesScreen` como en `AppsScreen`.
+- **`StorageModeSheet` Simplificada**: cierre inmediato con un gesto/toque (`skipPartiallyExpanded = true`), botón discreto de cerrar en el encabezado, eliminación de accesos duplicados del dock, sección **Nube** integrada, **Acceso Avanzado** compacto (`Raíz /`, `/Android/data`, `/Android/obb`), **Privilegios — Estado en Vivo** contraído por defecto y botones compactos de **Papelera** y **Tareas**.
+- **Inspección de Paquetes Sin Parpadeos**: añadido debounce de 250 ms antes de mostrar `BusyOverlay` al inspeccionar `.apk`, `.xapk`, `.apks` o `.apkm`, abriendo `PackageInspectorSheet` directamente sin parpadear sobre la lista.
+
+---
+
 ## v0.4.0-beta — 2026-12-08
 
 ### English
