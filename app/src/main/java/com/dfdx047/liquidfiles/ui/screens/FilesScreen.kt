@@ -570,6 +570,7 @@ fun FilesScreen(
                         FileList(
                             items = panelItems,
                             selection = panelTab.selectedPaths,
+                            lastSelectedPath = panelTab.lastSelectedPath,
                             folderCounts = panelTab.folderCounts,
                             query = panelTab.query,
                             currentPath = "${panelTab.currentPath}|${panelTab.archiveContextPath.orEmpty()}|${panelTab.archiveInternalDir}",
@@ -596,9 +597,9 @@ fun FilesScreen(
                                 viewModel.switchTab(panelId)
                                 viewModel.toggleSelection(entry.path, panelId)
                             },
-                            onSetSelection = { next ->
+                            onSetSelection = { next, anchor ->
                                 viewModel.switchTab(panelId)
-                                viewModel.setSelection(panelId, next)
+                                viewModel.setSelection(panelId, next, anchor)
                             },
                             onDragSelectingChanged = { isDragSelecting = it },
                         )
@@ -647,6 +648,7 @@ fun FilesScreen(
                         FileList(
                             items = pageItems,
                             selection = pageTab.selectedPaths,
+                            lastSelectedPath = pageTab.lastSelectedPath,
                             folderCounts = pageTab.folderCounts,
                             query = pageTab.query,
                             currentPath = "${pageTab.currentPath}|${pageTab.archiveContextPath.orEmpty()}|${pageTab.archiveInternalDir}",
@@ -680,9 +682,9 @@ fun FilesScreen(
                                 viewModel.switchTab(pageId)
                                 viewModel.toggleSelection(entry.path, pageId)
                             },
-                            onSetSelection = { next ->
+                            onSetSelection = { next, anchor ->
                                 viewModel.switchTab(pageId)
-                                viewModel.setSelection(pageId, next)
+                                viewModel.setSelection(pageId, next, anchor)
                             },
                             onDragSelectingChanged = { isDragSelecting = it },
                         )
@@ -2277,6 +2279,7 @@ private fun ShortcutRow(
 private fun FileList(
     items: List<BackendEntry>,
     selection: Set<String>,
+    lastSelectedPath: String? = null,
     folderCounts: Map<String, Int> = emptyMap(),
     query: String,
     currentPath: String = "",
@@ -2292,7 +2295,7 @@ private fun FileList(
     onItemMoreClick: (BackendEntry) -> Unit,
     onItemBodyClick: (BackendEntry) -> Unit,
     onItemCornerSelect: (BackendEntry) -> Unit,
-    onSetSelection: (Set<String>) -> Unit = {},
+    onSetSelection: (Set<String>, String?) -> Unit = { _, _ -> },
     onDragSelectingChanged: (Boolean) -> Unit = {},
     /** Etapa 2: índice do primeiro item visível a restaurar (scroll por aba). */
     restoreIndex: Int = 0,
@@ -2366,15 +2369,31 @@ private fun FileList(
         val haptics = LocalHapticFeedback.current
         val currentItems by rememberUpdatedState(items)
         val currentSelection by rememberUpdatedState(selection)
+        val currentLastSelectedPath by rememberUpdatedState(lastSelectedPath)
         val latestOnSetSelection by rememberUpdatedState(onSetSelection)
         val latestOnDragChanged by rememberUpdatedState(onDragSelectingChanged)
         val latestDragToSelectEnabled by rememberUpdatedState(dragToSelectEnabled)
+
+        fun resolveRangeAnchorIndex(pressedIdx: Int, baseSelection: Set<String>): Int {
+            if (baseSelection.isEmpty()) return pressedIdx
+            val list = currentItems
+            val lastPath = currentLastSelectedPath
+            if (lastPath != null && lastPath in baseSelection) {
+                val idx = list.indexOfFirst { it.path == lastPath }
+                if (idx >= 0) return idx
+            }
+            return list.indices
+                .filter { list[it].path in baseSelection }
+                .minByOrNull { kotlin.math.abs(it - pressedIdx) }
+                ?: pressedIdx
+        }
 
         fun applyRangeSelection(
             anchorIndex: Int,
             targetIndex: Int,
             baseSelection: Set<String>,
             selectMode: Boolean,
+            anchorPath: String? = null,
         ) {
             val list = currentItems
             if (list.isEmpty()) return
@@ -2385,7 +2404,7 @@ private fun FileList(
                 rangePaths.add(list[i].path)
             }
             val next = if (selectMode) baseSelection + rangePaths else baseSelection - rangePaths
-            latestOnSetSelection(next)
+            latestOnSetSelection(next, anchorPath)
         }
 
         if (isGridView) {
@@ -2464,13 +2483,24 @@ private fun FileList(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                            val anchorIdx = hitTestGridIndex(lp.position.x, lp.position.y) ?: return@awaitEachGesture
-                            val anchorEntry = currentItems.getOrNull(anchorIdx) ?: return@awaitEachGesture
+                            val pressedIdx = hitTestGridIndex(lp.position.x, lp.position.y) ?: return@awaitEachGesture
+                            val pressedEntry = currentItems.getOrNull(pressedIdx) ?: return@awaitEachGesture
 
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             val baseSelection = currentSelection
-                            val selectMode = anchorEntry.path !in baseSelection
-                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
+                            val selectMode = pressedEntry.path !in baseSelection
+                            val anchorIdx = if (baseSelection.isNotEmpty() && selectMode) {
+                                resolveRangeAnchorIndex(pressedIdx, baseSelection)
+                            } else {
+                                pressedIdx
+                            }
+                            applyRangeSelection(
+                                anchorIndex = anchorIdx,
+                                targetIndex = pressedIdx,
+                                baseSelection = baseSelection,
+                                selectMode = selectMode,
+                                anchorPath = if (selectMode) pressedEntry.path else null,
+                            )
                             if (!latestDragToSelectEnabled) {
                                 lp.consume()
                                 while (true) {
@@ -2481,7 +2511,7 @@ private fun FileList(
                                 }
                                 return@awaitEachGesture
                             }
-                            var currentIdx = anchorIdx
+                            var currentIdx = pressedIdx
                             var lastPointerPos = lp.position
                             dragging = true
                             latestOnDragChanged(true)
@@ -2494,7 +2524,8 @@ private fun FileList(
                                         hitTestGridIndex(lastPointerPos.x, lastPointerPos.y)?.let { idx ->
                                             if (idx != currentIdx) {
                                                 currentIdx = idx
-                                                applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                                val targetPath = if (selectMode) currentItems.getOrNull(currentIdx)?.path else null
+                                                applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode, targetPath)
                                             }
                                         }
                                         delay(16)
@@ -2512,7 +2543,8 @@ private fun FileList(
                                     hitTestGridIndex(ch.position.x, ch.position.y)?.let { idx ->
                                         if (idx != currentIdx) {
                                             currentIdx = idx
-                                            applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                            val targetPath = if (selectMode) currentItems.getOrNull(currentIdx)?.path else null
+                                            applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode, targetPath)
                                         }
                                     }
                                     val h = gridHeightPx
@@ -2628,13 +2660,24 @@ private fun FileList(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                            val anchorIdx = hitTestListIndex(lp.position.y) ?: return@awaitEachGesture
-                            val anchorEntry = currentItems.getOrNull(anchorIdx) ?: return@awaitEachGesture
+                            val pressedIdx = hitTestListIndex(lp.position.y) ?: return@awaitEachGesture
+                            val pressedEntry = currentItems.getOrNull(pressedIdx) ?: return@awaitEachGesture
 
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             val baseSelection = currentSelection
-                            val selectMode = anchorEntry.path !in baseSelection
-                            applyRangeSelection(anchorIdx, anchorIdx, baseSelection, selectMode)
+                            val selectMode = pressedEntry.path !in baseSelection
+                            val anchorIdx = if (baseSelection.isNotEmpty() && selectMode) {
+                                resolveRangeAnchorIndex(pressedIdx, baseSelection)
+                            } else {
+                                pressedIdx
+                            }
+                            applyRangeSelection(
+                                anchorIndex = anchorIdx,
+                                targetIndex = pressedIdx,
+                                baseSelection = baseSelection,
+                                selectMode = selectMode,
+                                anchorPath = if (selectMode) pressedEntry.path else null,
+                            )
                             if (!latestDragToSelectEnabled) {
                                 lp.consume()
                                 while (true) {
@@ -2645,7 +2688,7 @@ private fun FileList(
                                 }
                                 return@awaitEachGesture
                             }
-                            var currentIdx = anchorIdx
+                            var currentIdx = pressedIdx
                             var lastPointerY = lp.position.y
                             dragging = true
                             latestOnDragChanged(true)
@@ -2658,7 +2701,8 @@ private fun FileList(
                                         hitTestListIndex(lastPointerY)?.let { idx ->
                                             if (idx != currentIdx) {
                                                 currentIdx = idx
-                                                applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                                val targetPath = if (selectMode) currentItems.getOrNull(currentIdx)?.path else null
+                                                applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode, targetPath)
                                             }
                                         }
                                         delay(16)
@@ -2676,7 +2720,8 @@ private fun FileList(
                                     hitTestListIndex(ch.position.y)?.let { idx ->
                                         if (idx != currentIdx) {
                                             currentIdx = idx
-                                            applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode)
+                                            val targetPath = if (selectMode) currentItems.getOrNull(currentIdx)?.path else null
+                                            applyRangeSelection(anchorIdx, currentIdx, baseSelection, selectMode, targetPath)
                                         }
                                     }
                                     val h = listHeightPx

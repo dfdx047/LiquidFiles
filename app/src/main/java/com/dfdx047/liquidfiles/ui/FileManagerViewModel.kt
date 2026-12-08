@@ -78,6 +78,7 @@ data class BrowserTabState(
     val ascending: Boolean = true,
     val showHidden: Boolean = false,
     val selectedPaths: Set<String> = emptySet(),
+    val lastSelectedPath: String? = null,
     /** Etapa 2: índice do primeiro item visível (scroll preservado por aba). */
     val scrollIndex: Int = 0,
     /** Etapa 2: offset de rolagem em pixels do item [scrollIndex]. */
@@ -577,17 +578,34 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSelection(path: String, tabId: Int? = null) {
         val targetId = tabId ?: activeTab?.id ?: return
         updateTab(targetId) {
-            it.copy(selectedPaths = if (path in it.selectedPaths) it.selectedPaths - path else it.selectedPaths + path)
+            val adding = path !in it.selectedPaths
+            val next = if (adding) it.selectedPaths + path else it.selectedPaths - path
+            val nextAnchor = when {
+                next.isEmpty() -> null
+                adding -> path
+                it.lastSelectedPath == path -> next.lastOrNull()
+                else -> it.lastSelectedPath
+            }
+            it.copy(selectedPaths = next, lastSelectedPath = nextAnchor)
         }
     }
 
-    fun setSelection(tabId: Int, paths: Set<String>) {
-        updateTab(tabId) { it.copy(selectedPaths = paths) }
+    fun setSelection(tabId: Int, paths: Set<String>, anchorPath: String? = null) {
+        updateTab(tabId) {
+            val nextAnchor = if (paths.isEmpty()) {
+                null
+            } else {
+                anchorPath?.takeIf { p -> p in paths }
+                    ?: it.lastSelectedPath?.takeIf { p -> p in paths }
+                    ?: paths.lastOrNull()
+            }
+            it.copy(selectedPaths = paths, lastSelectedPath = nextAnchor)
+        }
     }
 
     fun clearSelection() {
         val tab = activeTab ?: return
-        if (tab.selectionActive) updateTab(tab.id) { it.copy(selectedPaths = emptySet()) }
+        if (tab.selectionActive) updateTab(tab.id) { it.copy(selectedPaths = emptySet(), lastSelectedPath = null) }
     }
 
     // ---------------------------------------------------------------- transferência (cross-aba/backend)

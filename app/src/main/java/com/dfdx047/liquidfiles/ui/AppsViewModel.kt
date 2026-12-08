@@ -45,6 +45,7 @@ data class AppsUiState(
     val selection: Set<String> = emptySet(),
     val mediaSelection: Set<String> = emptySet(),
     val selectionMode: Boolean = false,
+    val lastSelectedKey: String? = null,
     val isPrivileged: Boolean = false,
     val message: String? = null,
     val busy: Boolean = false,
@@ -117,6 +118,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             selection = emptySet(),
             mediaSelection = emptySet(),
             selectionMode = false,
+            lastSelectedKey = null,
         )
         refresh()
     }
@@ -153,26 +155,94 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleSelection(packageName: String) {
-        val next = if (packageName in uiState.selection) {
-            uiState.selection - packageName
-        } else {
-            uiState.selection + packageName
+        val adding = packageName !in uiState.selection
+        val next = if (adding) uiState.selection + packageName else uiState.selection - packageName
+        val nextAnchor = when {
+            next.isEmpty() -> null
+            adding -> packageName
+            uiState.lastSelectedKey == packageName -> next.lastOrNull()
+            else -> uiState.lastSelectedKey
         }
         uiState = uiState.copy(
             selectionMode = next.isNotEmpty(),
             selection = next,
+            lastSelectedKey = nextAnchor,
+        )
+    }
+
+    fun longPressSelection(packageName: String) {
+        if (!uiState.selectionMode || packageName in uiState.selection) {
+            toggleSelection(packageName)
+            return
+        }
+        val apps = uiState.apps
+        val pressedIdx = apps.indexOfFirst { it.packageName == packageName }
+        if (pressedIdx < 0) {
+            toggleSelection(packageName)
+            return
+        }
+        val anchorKey = uiState.lastSelectedKey
+        val anchorIdx = if (anchorKey != null && anchorKey in uiState.selection) {
+            apps.indexOfFirst { it.packageName == anchorKey }.takeIf { it >= 0 }
+        } else {
+            null
+        } ?: apps.indices
+            .filter { apps[it].packageName in uiState.selection }
+            .minByOrNull { kotlin.math.abs(it - pressedIdx) }
+            ?: pressedIdx
+        val lo = minOf(anchorIdx, pressedIdx)
+        val hi = maxOf(anchorIdx, pressedIdx)
+        val range = (lo..hi).map { apps[it].packageName }.toSet()
+        uiState = uiState.copy(
+            selectionMode = true,
+            selection = uiState.selection + range,
+            lastSelectedKey = packageName,
         )
     }
 
     fun toggleMediaSelection(path: String) {
-        val next = if (path in uiState.mediaSelection) {
-            uiState.mediaSelection - path
-        } else {
-            uiState.mediaSelection + path
+        val adding = path !in uiState.mediaSelection
+        val next = if (adding) uiState.mediaSelection + path else uiState.mediaSelection - path
+        val nextAnchor = when {
+            next.isEmpty() -> null
+            adding -> path
+            uiState.lastSelectedKey == path -> next.lastOrNull()
+            else -> uiState.lastSelectedKey
         }
         uiState = uiState.copy(
             selectionMode = next.isNotEmpty(),
             mediaSelection = next,
+            lastSelectedKey = nextAnchor,
+        )
+    }
+
+    fun longPressMediaSelection(path: String) {
+        if (!uiState.selectionMode || path in uiState.mediaSelection) {
+            toggleMediaSelection(path)
+            return
+        }
+        val items = uiState.items
+        val pressedIdx = items.indexOfFirst { it.path == path }
+        if (pressedIdx < 0) {
+            toggleMediaSelection(path)
+            return
+        }
+        val anchorKey = uiState.lastSelectedKey
+        val anchorIdx = if (anchorKey != null && anchorKey in uiState.mediaSelection) {
+            items.indexOfFirst { it.path == anchorKey }.takeIf { it >= 0 }
+        } else {
+            null
+        } ?: items.indices
+            .filter { items[it].path in uiState.mediaSelection }
+            .minByOrNull { kotlin.math.abs(it - pressedIdx) }
+            ?: pressedIdx
+        val lo = minOf(anchorIdx, pressedIdx)
+        val hi = maxOf(anchorIdx, pressedIdx)
+        val range = (lo..hi).map { items[it].path }.toSet()
+        uiState = uiState.copy(
+            selectionMode = true,
+            mediaSelection = uiState.mediaSelection + range,
+            lastSelectedKey = path,
         )
     }
 
@@ -181,6 +251,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             selection = emptySet(),
             mediaSelection = emptySet(),
             selectionMode = false,
+            lastSelectedKey = null,
         )
     }
 

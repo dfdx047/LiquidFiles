@@ -479,7 +479,7 @@ fun AppsScreen(
                                     if (ui.selectionMode) viewModel.toggleSelection(app.packageName)
                                     else viewModel.openDetails(app.packageName)
                                 },
-                                onLongPress = { viewModel.toggleSelection(app.packageName) },
+                                onLongPress = { viewModel.longPressSelection(app.packageName) },
                             )
                         }
                     }
@@ -508,7 +508,7 @@ fun AppsScreen(
                                     if (ui.selectionMode) viewModel.toggleSelection(app.packageName)
                                     else viewModel.openDetails(app.packageName)
                                 },
-                                onLongPress = { viewModel.toggleSelection(app.packageName) },
+                                onLongPress = { viewModel.longPressSelection(app.packageName) },
                             )
                         }
                     }
@@ -541,7 +541,7 @@ fun AppsScreen(
                                     if (ui.selectionMode) viewModel.toggleMediaSelection(item.path)
                                     else openMediaItem(item, index)
                                 },
-                                onLongPress = { viewModel.toggleMediaSelection(item.path) },
+                                onLongPress = { viewModel.longPressMediaSelection(item.path) },
                                 onMoreClick = { contextItem = item },
                             )
                         }
@@ -571,7 +571,7 @@ fun AppsScreen(
                                     if (ui.selectionMode) viewModel.toggleMediaSelection(item.path)
                                     else openMediaItem(item, index)
                                 },
-                                onLongPress = { viewModel.toggleMediaSelection(item.path) },
+                                onLongPress = { viewModel.longPressMediaSelection(item.path) },
                                 onMoreClick = { contextItem = item },
                             )
                         }
