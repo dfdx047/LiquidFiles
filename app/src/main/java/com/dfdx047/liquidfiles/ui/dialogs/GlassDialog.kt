@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -27,7 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
@@ -81,9 +83,11 @@ fun GlassDialog(
         }
     }
 
-    BasicAlertDialog(
+    // Dialog puro (não BasicAlertDialog): este limita o conteúdo a 560dp e o
+    // véu escuro virava uma "caixa" no meio da tela em paisagem.
+    Dialog(
         onDismissRequest = { requestDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         AnimatedVisibility(
             visible = !closing,
@@ -100,7 +104,10 @@ fun GlassDialog(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { requestDismiss() }
-                    .imePadding(),
+                    .systemBarsPadding()
+                    .displayCutoutPadding()
+                    .imePadding()
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -120,7 +127,15 @@ fun GlassDialog(
                         color = TextPrimary,
                     )
                     Spacer(Modifier.height(14.dp))
-                    content()
+                    // Conteúdo rolável entre título e botões fixos: em paisagem
+                    // (telas baixas como o Odin 2 Mini) nada fica cortado.
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        content()
+                    }
                     Spacer(Modifier.height(22.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -150,7 +165,8 @@ fun GlassDialog(
 }
 
 private fun Modifier.widthInMax(): Modifier =
-    this.then(Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp))
+    // widthIn ANTES de fillMaxWidth: largura = min(espaço disponível, 560dp).
+    this.then(Modifier.widthIn(max = 560.dp).fillMaxWidth())
 
 /** Linha de texto rótulo/valor para o diálogo de detalhes. */
 @Composable

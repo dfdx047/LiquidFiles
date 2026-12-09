@@ -1,5 +1,6 @@
 package com.dfdx047.liquidfiles.ui.dialogs
 
+import com.dfdx047.liquidfiles.data.FileNames
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -112,19 +113,28 @@ import kotlinx.coroutines.withContext
 fun CreateFolderDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     val defaultName = s("Nova Pasta", "New Folder", "Nueva carpeta")
     var name by remember { mutableStateOf(defaultName) }
+    val problem = FileNames.validate(name)
     GlassDialog(
         onDismiss = onDismiss,
         title = s("Nova pasta", "New folder", "Nueva carpeta"),
         confirmText = s("Criar", "Create", "Crear"),
-        confirmEnabled = name.isNotBlank(),
-        onConfirm = { onCreate(name.trim()) },
+        confirmEnabled = problem == null,
+        onConfirm = { if (problem == null) onCreate(name.trim()) },
     ) {
         GlassTextField(
             value = name,
             onValueChange = { name = it },
             placeholder = s("Nome da pasta", "Folder name", "Nombre de la carpeta"),
-            onImeDone = { if (name.isNotBlank()) onCreate(name.trim()) },
+            onImeDone = { if (problem == null) onCreate(name.trim()) },
         )
+        if (problem != null && problem != FileNames.Problem.EMPTY) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = FileNames.message(problem),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFF8A96),
+            )
+        }
     }
 }
 
@@ -151,7 +161,8 @@ fun CreateFileDialog(
         ext.isBlank() -> name.trim()
         else -> "${name.trim()}.${ext.trim().trimStart('.')}"
     }
-    val valid = finalName.isNotBlank() && !finalName.contains('/')
+    val problem = FileNames.validate(finalName)
+    val valid = problem == null
 
     GlassDialog(
         onDismiss = onDismiss,
@@ -199,7 +210,8 @@ fun CreateFileDialog(
             if (finalName.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = s("Será criado: $finalName", "Will create: $finalName", "Se creará: $finalName"),
+                    text = problem?.let { FileNames.message(it) }
+                        ?: s("Será criado: $finalName", "Will create: $finalName", "Se creará: $finalName"),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (valid) MaterialTheme.colorScheme.primary else Color(0xFFFF8A96),
                 )

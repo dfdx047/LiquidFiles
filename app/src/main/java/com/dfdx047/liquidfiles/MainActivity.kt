@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
@@ -287,7 +288,7 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                     TrashScreen(
                         onClose = { showTrash = false },
                         onRestored = { viewModel.reloadAllTabs() },
@@ -302,7 +303,7 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                     TasksScreen(onClose = { showTasks = false })
                 }
             }
@@ -313,7 +314,7 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                     AppsScreen(
                         viewModel = appsViewModel,
                         onClose = { showApps = false },
@@ -347,7 +348,7 @@ private fun LiquidRoot() {
                 enter = overlayEnter,
                 exit = overlayExit,
             ) {
-                Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                     NetworkScreen(
                         onClose = { showNetwork = false },
                         onConnectServer = { server ->
@@ -368,7 +369,7 @@ private fun LiquidRoot() {
                 exit = overlayExit,
             ) {
                 activeEditor?.let { req ->
-                    Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+                    Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                         TextEditorScreen(
                             entry = req.entry,
                             backendMode = req.backendMode,
@@ -443,7 +444,7 @@ private fun LiquidRoot() {
             enter = overlayEnter,
             exit = overlayExit,
         ) {
-            Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+            Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                 SettingsScreen(
                     onClose = { showSettings = false },
                     onOpenOnboarding = {
@@ -460,7 +461,7 @@ private fun LiquidRoot() {
             enter = overlayEnter,
             exit = overlayExit,
         ) {
-            Box(Modifier.fillMaxSize().background(overlayScrimColor)) {
+            Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                 WelcomeScreen(
                     isReplay = true,
                     initialStep = 0,
@@ -489,5 +490,15 @@ private fun LiquidRoot() {
                 onDismiss = { availableUpdate = null },
             )
         }
+    }
+}
+/**
+ * Faz uma sobreposição de tela cheia (editor, lixeira, tarefas…) "capturar" o
+ * hit-test: sem um nó de entrada de ponteiro, toques em áreas vazias do
+ * overlay atravessavam para a lista de arquivos por baixo.
+ */
+private fun Modifier.blockTouchesBelow(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent()
     }
 }

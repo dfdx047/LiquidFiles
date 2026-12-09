@@ -66,6 +66,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -109,6 +114,7 @@ import androidx.compose.material.icons.rounded.Task
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.South
 import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.ViewList
@@ -190,6 +196,7 @@ import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.GlobalClipboardState
 import com.dfdx047.liquidfiles.ui.RootUiState
+import com.dfdx047.liquidfiles.ui.StorageInfo
 import com.dfdx047.liquidfiles.ui.SortBy
 import com.dfdx047.liquidfiles.ui.BrowserTabState
 import com.dfdx047.liquidfiles.ui.crumbsFor
@@ -377,6 +384,10 @@ fun FilesScreen(
     LaunchedEffect(tab?.id, tab?.currentPath, tab?.archiveInternalDir) {
         tracker.reset()
     }
+    // Entrou em outra pasta (ex.: tocou num resultado da busca): fecha a busca.
+    LaunchedEffect(tab?.id, tab?.currentPath) {
+        if (tab?.query.isNullOrEmpty()) searchExpanded = false
+    }
     val safRootName = tab?.safRootId?.let { id ->
         ui.safRoots.firstOrNull { it.id == id }?.displayName
             ?: settings.safFolders.firstOrNull { it.uri == id }?.label
@@ -391,8 +402,15 @@ fun FilesScreen(
     //  - toque na TabStrip / abertura de aba → animateScrollToPage
     val pagerState = rememberPagerState(pageCount = { ui.tabs.size })
     val currentUi by rememberUpdatedState(ui)
+    // Rolagem programática em curso (toque na TabStrip, abrir SD/volume, nova aba):
+    // durante a animação o pager atravessa páginas intermediárias e NÃO pode
+    // ativar essas abas — senão a ação seguinte (ex.: abrir o cartão SD) edita a
+    // aba errada e o pager fica parado no meio de duas páginas.
+    var programmaticPagerScroll by remember { mutableStateOf(false) }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.collect { page ->
+        // settledPage só muda quando o swipe do usuário assenta numa página.
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (programmaticPagerScroll) return@collect
             val snapshot = currentUi
             val pageTab = snapshot.tabs.getOrNull(page)
             if (pageTab != null && pageTab.id != snapshot.activeTabId) {
@@ -402,8 +420,20 @@ fun FilesScreen(
     }
     LaunchedEffect(ui.activeTabId, ui.tabs.size) {
         val idx = ui.tabs.indexOfFirst { it.id == ui.activeTabId }
-        if (idx >= 0 && idx != pagerState.currentPage) {
-            runCatching { pagerState.animateScrollToPage(idx) }
+        if (idx < 0) return@LaunchedEffect
+        val misaligned = idx != pagerState.currentPage ||
+            kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.001f
+        if (misaligned) {
+            programmaticPagerScroll = true
+            try {
+                runCatching { pagerState.animateScrollToPage(idx) }
+                // Garante alinhamento exato mesmo se a animação for interrompida.
+                if (pagerState.currentPage != idx || pagerState.currentPageOffsetFraction != 0f) {
+                    runCatching { pagerState.scrollToPage(idx) }
+                }
+            } finally {
+                programmaticPagerScroll = false
+            }
         }
     }
 
@@ -802,6 +832,9 @@ fun FilesScreen(
             // itens copiados/movidos pendentes.
             ClipboardActionBar(
                 clipboard = ui.clipboard,
+                destinationLabel = tab?.let { t ->
+                    t.currentPath.trimEnd('/').substringAfterLast('/').ifBlank { safRootName ?: t.currentPath.ifBlank { "/" } }
+                }.orEmpty(),
                 onPaste = { viewModel.pasteHere() },
                 onCreateFolder = { dialog = FilesDialog.CreateFolder(enterAfter = true) },
                 onCancel = { viewModel.cancelPending() },
@@ -1305,6 +1338,9 @@ private fun TopBar(
     val gap = if (compact) 5.dp else 7.dp
     val crumbScroll = rememberScrollState()
     var overflowOpen by remember { mutableStateOf(false) }
+    var overflowAnchorBottomPx by remember { mutableStateOf(0f) }
+    // Altura da janela da Activity (lida FORA do Popup: dentro dele LocalView é a janela do popup).
+    val rootHeightPx = LocalView.current.rootView.height
 
     LaunchedEffect(tab?.id, tab?.currentPath, tab?.archiveInternalDir) {
         delay(50)
@@ -1470,7 +1506,11 @@ private fun TopBar(
                 tint = if (searchExpanded) palette.accent else TextPrimary,
             )
 
-            Box {
+            Box(
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    overflowAnchorBottomPx = coords.positionInWindow().y + coords.size.height
+                },
+            ) {
                 GlassIconButton(
                     icon = Icons.Rounded.MoreVert,
                     contentDescription = s("Mais opções", "More options", "Más opciones"),
@@ -1486,12 +1526,21 @@ private fun TopBar(
                     onDismissRequest = { overflowOpen = false },
                     properties = PopupProperties(focusable = true),
                 ) {
+                    // Paisagem (Odin 2 Mini, 1080 px de altura): limita a altura ao
+                    // espaço visível abaixo do botão e permite rolar todas as opções.
+                    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+                    val maxMenuHeight = with(density) {
+                        val free = rootHeightPx - overflowAnchorBottomPx - navBottomPx - 16.dp.toPx()
+                        free.coerceAtLeast(160.dp.toPx()).toDp()
+                    }
                     Column(
                         modifier = Modifier
                             .width(256.dp)
+                            .heightIn(max = maxMenuHeight)
                             .clip(RoundedCornerShape(22.dp))
                             .background(palette.surface.copy(alpha = if (palette.pureBlack) 0.96f else 0.92f))
                             .liquidGlass(RoundedCornerShape(22.dp))
+                            .verticalScroll(rememberScrollState())
                             .padding(vertical = 10.dp),
                     ) {
                         // ---- Ordenar por + direção
@@ -1909,6 +1958,7 @@ private fun ActiveTaskProgressPill(
 @Composable
 private fun ClipboardActionBar(
     clipboard: GlobalClipboardState?,
+    destinationLabel: String,
     onPaste: () -> Unit,
     onCreateFolder: () -> Unit,
     onCancel: () -> Unit,
@@ -1936,10 +1986,12 @@ private fun ClipboardActionBar(
                             if (clipboard.isMove) "move" else "copy",
                         "$count ${if (count == 1) "elemento" else "elementos"} — " +
                             if (clipboard.isMove) "mover" else "copiar",
-                    ),
+                    ) + if (destinationLabel.isNotBlank()) " → $destinationLabel" else "",
                     color = TextSecondary,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 420.dp),
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -2283,24 +2335,35 @@ private fun TabStrip(
                                 Modifier.liquidGlass(RoundedCornerShape(50))
                             }
                         )
-                        .clickable { onSelect(tab.id) }
-                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = if (tabs.size > 1) 6.dp else 12.dp),
+                        .clip(RoundedCornerShape(50)),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    Box(Modifier.size(7.dp).background(color, CircleShape))
-                    Text(
-                        text = tabLabel(tab, safName),
-                        color = if (active) TextPrimary else TextSecondary,
-                        style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 120.dp),
-                    )
+                    // Rótulo e "×" são alvos IRMÃOS: um toque direto no rótulo tem
+                    // prioridade sobre a área de toque expandida (48dp) do "×" —
+                    // antes, tocar no nome de abas curtas (ex.: "0") fechava a aba.
+                    Row(
+                        modifier = Modifier
+                            .clickable { onSelect(tab.id) }
+                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = if (tabs.size > 1) 4.dp else 12.dp)
+                            .widthIn(min = 36.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).background(color, CircleShape))
+                        Text(
+                            text = tabLabel(tab, safName),
+                            color = if (active) TextPrimary else TextSecondary,
+                            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 120.dp),
+                        )
+                    }
                     if (tabs.size > 1) {
                         Box(
                             modifier = Modifier
-                                .size(20.dp)
+                                .padding(end = 4.dp)
+                                .size(26.dp)
                                 .clip(CircleShape)
                                 .clickable { onClose(tab.id) },
                             contentAlignment = Alignment.Center,
@@ -2329,6 +2392,16 @@ private fun TabStrip(
 
 @Composable
 private fun StorageCard(ui: RootUiState, compact: Boolean) {
+    // Mostra o volume da aba ativa (cartão SD / USB OTG) em vez de sempre o interno.
+    val activePath = ui.tabs.firstOrNull { it.id == ui.activeTabId }
+        ?.takeIf { it.mode == BackendMode.LOCAL || it.mode == BackendMode.ROOT }
+        ?.currentPath.orEmpty()
+    val volume = ui.externalVolumes.firstOrNull { vol ->
+        val vp = vol.path?.trimEnd('/') ?: return@firstOrNull false
+        vol.totalBytes > 0L && (activePath == vp || activePath.startsWith("$vp/"))
+    }
+    val storage = if (volume != null) StorageInfo(volume.totalBytes, volume.availableBytes) else ui.storage
+    val title = volume?.label ?: s("Armazenamento interno", "Internal storage", "Almacenamiento interno")
     LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -2342,19 +2415,21 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Rounded.Storage,
+                    imageVector = if (volume != null) Icons.Rounded.SdStorage else Icons.Rounded.Storage,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = s("Armazenamento interno", "Internal storage", "Almacenamiento interno"),
+                    text = title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                     color = TextPrimary,
                     style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                 )
-                Spacer(Modifier.weight(1f))
-                val storage = ui.storage
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (storage != null) {
                         s(
@@ -2370,8 +2445,7 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
                 )
             }
             Spacer(Modifier.height(9.dp))
-            GlassProgressBar(fraction = ui.storage?.fractionUsed ?: 0f)
-            val storage = ui.storage
+            GlassProgressBar(fraction = storage?.fractionUsed ?: 0f)
             if (storage != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(

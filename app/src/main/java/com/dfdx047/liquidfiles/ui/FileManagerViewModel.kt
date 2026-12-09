@@ -1,5 +1,6 @@
 package com.dfdx047.liquidfiles.ui
 
+import com.dfdx047.liquidfiles.data.FileNames
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -362,7 +363,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             if (hadArchive) loadDirectory(tab.id)
             return
         }
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack + joined, selectedPaths = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = it.pathStack + joined, selectedPaths = emptySet(), query = "") }
         rememberLocalPath(tab, joined)
         loadDirectory(tab.id)
     }
@@ -376,7 +377,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             if (hadArchive) loadDirectory(tab.id)
             return
         }
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack + path, selectedPaths = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = it.pathStack + path, selectedPaths = emptySet(), query = "") }
         rememberLocalPath(tab, path)
         loadDirectory(tab.id)
     }
@@ -391,7 +392,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
         val idx = tab.pathStack.indexOf(path)
         val newStack = if (idx >= 0) tab.pathStack.take(idx + 1) else listOf(path)
-        updateTab(tab.id) { it.copy(pathStack = newStack, selectedPaths = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = newStack, selectedPaths = emptySet(), query = "") }
         rememberLocalPath(tab, path)
         loadDirectory(tab.id)
     }
@@ -409,7 +410,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             return true
         }
         if (!tab.canGoBack) return false
-        updateTab(tab.id) { it.copy(pathStack = it.pathStack.dropLast(1), selectedPaths = emptySet()) }
+        updateTab(tab.id) { it.copy(pathStack = it.pathStack.dropLast(1), selectedPaths = emptySet(), query = "") }
         rememberLocalPath(tab, uiState.tabs.first { it.id == tab.id }.currentPath)
         loadDirectory(tab.id)
         return true
@@ -476,7 +477,18 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            updateTab(tabId) { it.copy(items = filtered, folderCounts = initialCounts, isLoading = false) }
+            updateTab(tabId) {
+                // Seleção fantasma: após excluir/mover, itens que sumiram da
+                // listagem saem da seleção (e o modo seleção encerra se vazio).
+                val pruned = pruneSelectionTo(it.selectedPaths, filtered)
+                it.copy(
+                    items = filtered,
+                    folderCounts = initialCounts,
+                    isLoading = false,
+                    selectedPaths = pruned,
+                    lastSelectedPath = it.lastSelectedPath?.takeIf { p -> p in pruned },
+                )
+            }
             launchFolderCounts(tabId, tab.mode, tab.safRootId, showHidden, filtered, version)
         }
     }
@@ -604,6 +616,30 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             }
             it.copy(selectedPaths = paths, lastSelectedPath = nextAnchor)
         }
+    }
+
+    /**
+     * Remove [paths] (e descendentes) da seleção e da listagem de TODAS as abas
+     * imediatamente — usado logo após exclusão/movimentação, antes mesmo do
+     * recarregamento, para não deixar itens apagados marcados na UI.
+     */
+    private fun dropPathsFromTabs(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        uiState = uiState.copy(
+            tabs = uiState.tabs.map { t ->
+                val nextSel = removeAffectedPaths(t.selectedPaths, paths)
+                val nextItems = t.items.filterNot { e -> isAffectedPath(e.path, paths) }
+                if (nextSel.size == t.selectedPaths.size && nextItems.size == t.items.size) {
+                    t
+                } else {
+                    t.copy(
+                        selectedPaths = nextSel,
+                        items = nextItems,
+                        lastSelectedPath = t.lastSelectedPath?.takeIf { it in nextSel },
+                    )
+                }
+            },
+        )
     }
 
     fun clearSelection() {
@@ -815,30 +851,45 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- operações de arquivo
 
-    fun createFolder(name: String, enterAfter: Boolean = false) {
+    fun createFolder(name: String, enterAfter: Boolean = false, onCreated: ((String) -> Unit)? = null) {
         val tab = activeTab ?: return
-        if (name.isBlank()) return
+        val clean = name.trim()
+        FileNames.validate(clean)?.let { showMessage(FileNames.message(it)); return }
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
             showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
             return
         }
-        val target = joinPath(tab.currentPath, name.trim())
+        val target = joinPath(tab.currentPath, clean)
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = tr("Criando pasta…", "Creating folder…", "Creando carpeta…"))
-            val ok = try {
-                withContext(Dispatchers.IO) { backend.mkdir(target) }
+            val outcome = try {
+                withContext(Dispatchers.IO) {
+                    when {
+                        runCatching { backend.exists(target) }.getOrDefault(false) -> CreateOutcome.EXISTS
+                        runCatching { backend.mkdir(target) }.getOrDefault(false) -> CreateOutcome.CREATED
+                        else -> CreateOutcome.FAILED
+                    }
+                }
             } finally {
                 backend.close()
                 uiState = uiState.copy(busyMessage = null)
             }
+            val ok = outcome == CreateOutcome.CREATED
             showMessage(
-                if (ok) {
-                    tr("Pasta \"$name\" criada", "Folder \"$name\" created", "Carpeta \"$name\" creada")
-                } else {
-                    tr("Não foi possível criar a pasta", "Could not create folder", "No se pudo crear la carpeta")
+                when (outcome) {
+                    CreateOutcome.CREATED ->
+                        tr("Pasta \"$clean\" criada", "Folder \"$clean\" created", "Carpeta \"$clean\" creada")
+                    CreateOutcome.EXISTS -> tr(
+                        "Já existe um item chamado \"$clean\"",
+                        "An item named \"$clean\" already exists",
+                        "Ya existe un elemento llamado \"$clean\"",
+                    )
+                    CreateOutcome.FAILED ->
+                        tr("Não foi possível criar a pasta", "Could not create folder", "No se pudo crear la carpeta")
                 },
             )
+            if (ok) onCreated?.invoke(target)
             invalidateFolderCountCache(tab)
             if (ok && enterAfter) {
                 navigateToResolved(tab.id, target)
@@ -860,7 +911,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         val tab = activeTab ?: return
         val clean = name.trim()
-        if (clean.isEmpty()) return
+        FileNames.validate(clean)?.let { showMessage(FileNames.message(it)); return }
         val backend = router.backendFor(tab.mode, tab.safRootId)
         if (backend == null) {
             showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
@@ -869,19 +920,33 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val target = joinPath(tab.currentPath, clean)
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = tr("Criando arquivo…", "Creating file…", "Creando archivo…"))
-            val ok = try {
+            // Checa existência ANTES: no Root/Shizuku o createFile padrão abre um
+            // stream de escrita, que truncaria um arquivo existente (perda de dados).
+            val outcome = try {
                 withContext(Dispatchers.IO) {
-                    runCatching { backend.createFile(target, mimeForName(clean)) }.getOrDefault(false)
+                    when {
+                        runCatching { backend.exists(target) }.getOrDefault(false) -> CreateOutcome.EXISTS
+                        runCatching { backend.createFile(target, mimeForName(clean)) }.getOrDefault(false) ->
+                            CreateOutcome.CREATED
+                        else -> CreateOutcome.FAILED
+                    }
                 }
             } finally {
                 backend.close()
                 uiState = uiState.copy(busyMessage = null)
             }
+            val ok = outcome == CreateOutcome.CREATED
             showMessage(
-                if (ok) {
-                    tr("Arquivo \"$clean\" criado", "File \"$clean\" created", "Archivo \"$clean\" creado")
-                } else {
-                    tr("Não foi possível criar o arquivo", "Could not create file", "No se pudo crear el archivo")
+                when (outcome) {
+                    CreateOutcome.CREATED ->
+                        tr("Arquivo \"$clean\" criado", "File \"$clean\" created", "Archivo \"$clean\" creado")
+                    CreateOutcome.EXISTS -> tr(
+                        "Já existe um item chamado \"$clean\"",
+                        "An item named \"$clean\" already exists",
+                        "Ya existe un elemento llamado \"$clean\"",
+                    )
+                    CreateOutcome.FAILED ->
+                        tr("Não foi possível criar o arquivo", "Could not create file", "No se pudo crear el archivo")
                 },
             )
             invalidateFolderCountCache(tab)
@@ -908,10 +973,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val clean = newName.trim()
-        if (clean.isEmpty()) {
-            showMessage(tr("Nome inválido", "Invalid name", "Nombre inválido"))
-            return
-        }
+        FileNames.validate(clean)?.let { showMessage(FileNames.message(it)); return }
+        if (clean == entry.name) return
         val parent = if (tab.mode != BackendMode.SAF && tab.mode != BackendMode.SMB && entry.path.startsWith("/")) {
             entry.path.substringBeforeLast('/').ifEmpty { "/" }
         } else {
@@ -920,6 +983,24 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val newPath = joinPath(parent, clean)
         viewModelScope.launch {
             uiState = uiState.copy(busyMessage = tr("Renomeando…", "Renaming…", "Renombrando…"))
+            // File.renameTo sobrescreve o destino em Linux: recusa colisão (exceto
+            // troca só de maiúsculas/minúsculas no mesmo item).
+            val collides = withContext(Dispatchers.IO) {
+                !clean.equals(entry.name, ignoreCase = true) &&
+                    runCatching { backend.exists(newPath) }.getOrDefault(false)
+            }
+            if (collides) {
+                backend.close()
+                uiState = uiState.copy(busyMessage = null)
+                showMessage(
+                    tr(
+                        "Já existe um item chamado \"$clean\"",
+                        "An item named \"$clean\" already exists",
+                        "Ya existe un elemento llamado \"$clean\"",
+                    ),
+                )
+                return@launch
+            }
             val ok = try {
                 withContext(Dispatchers.IO) { backend.rename(entry.path, newPath) }
             } finally {
@@ -982,6 +1063,22 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 uiState = uiState.copy(busyMessage = null)
             }
             val (ok, wentToTrash) = result
+            // Remove da seleção/listagem o que realmente sumiu (total ou parcial).
+            val gone = if (ok) {
+                entries.map { it.path }
+            } else {
+                withContext(Dispatchers.IO) {
+                    val checker = router.backendFor(tab.mode, tab.safRootId)
+                    try {
+                        entries.filter { e ->
+                            checker != null && runCatching { checker.stat(e.path) == null }.getOrDefault(false)
+                        }.map { it.path }
+                    } finally {
+                        checker?.close()
+                    }
+                }
+            }
+            dropPathsFromTabs(gone)
             val n = entries.size
             showMessage(
                 when {
@@ -1052,7 +1149,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun navigateToResolved(tabId: Int, path: String) {
         val tab = findTab(tabId) ?: return
-        updateTab(tabId) { it.copy(pathStack = it.pathStack + path, selectedPaths = emptySet()) }
+        updateTab(tabId) { it.copy(pathStack = it.pathStack + path, selectedPaths = emptySet(), query = "") }
         // Tocar numa pasta também conta como "última pasta aberta"
         rememberLocalPath(tab, path)
         loadDirectory(tabId)
@@ -2210,3 +2307,24 @@ fun crumbsFor(
         seg to ("/" + segments.take(i + 1).joinToString("/"))
     }
 }
+
+/** Mantém em [selected] apenas os caminhos ainda presentes em [items]. */
+internal fun pruneSelectionTo(selected: Set<String>, items: List<BackendEntry>): Set<String> {
+    if (selected.isEmpty()) return selected
+    val present = items.mapTo(HashSet(items.size)) { it.path }
+    val kept = selected.filterTo(LinkedHashSet()) { it in present }
+    return if (kept.size == selected.size) selected else kept
+}
+
+/** `true` se [path] é um dos [removed] ou está dentro de algum deles. */
+internal fun isAffectedPath(path: String, removed: Collection<String>): Boolean =
+    removed.any { r -> path == r || path.startsWith(r.trimEnd('/') + "/") }
+
+/** Remove de [selected] os [removed] e seus descendentes. */
+internal fun removeAffectedPaths(selected: Set<String>, removed: Collection<String>): Set<String> {
+    if (selected.isEmpty() || removed.isEmpty()) return selected
+    val kept = selected.filterTo(LinkedHashSet()) { !isAffectedPath(it, removed) }
+    return if (kept.size == selected.size) selected else kept
+}
+
+private enum class CreateOutcome { CREATED, EXISTS, FAILED }
