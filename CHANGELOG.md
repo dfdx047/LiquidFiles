@@ -4,6 +4,118 @@ Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas 
 
 ---
 
+## v0.6.0-beta — 2026-12-10
+
+### English
+- **Automation / Rules (new, main menu ⋮)**:
+  - Persistent rules (DataStore) you can create, edit, enable/disable and delete, with a short run history and "last run" on each card.
+  - Filters: source folder (optionally with subfolders), extensions, name starts with / contains, minimum age (1 h, 1 d, 7 d, 30 d).
+  - Actions: **Move**, **Copy**, **Rename** with tokens (`{name}`, `{date}`, `{time}`, `{ext}`, e.g. `{date}_{name}` or `pre_{name}_suf`) and **Send to Trash** (reversible).
+  - Conflict policy: **Skip**, **Auto-rename** (`name (1).ext`) or **Overwrite**.
+  - **Simulate** (dry-run) shows exactly what would happen, using the same plan as the real run; **Run now** per rule, **Run all**.
+  - Triggers: manual, **on app open** (background, 15-minute debounce) and **periodic** every 6/12/24 h via WorkManager (first run after one full interval).
+  - Moved/copied files are indexed by the MediaScanner, so they show up in the Gallery immediately.
+  - 1-tap presets: **Telegram → Gallery**, **WhatsApp → Gallery** (copy + skip, safe to run repeatedly) and **Clean APKs from Downloads** (to Trash, older than 1 day).
+- **Archives**:
+  - Open and extract **RAR / RAR5** (including solid archives) and **.tar.zst** via libarchive.
+  - Single-file **.gz / .bz2 / .xz** are now supported.
+  - New **TAR.BZ2** and **TAR.XZ** compression; the XZ level is capped by available memory (fixes out-of-memory on "Maximum").
+  - Wrong password on 7z/ZIP now asks again instead of reporting "corrupted archive"; the password field is masked and shows the file name.
+  - Encrypted RAR shows a clear "not supported" message; failed extractions no longer leave empty folders behind.
+  - Fixes: search no longer persists inside archives, the list no longer shows a single item after clearing search, and the "Enter password" button is clickable again.
+- **Faster file operations**:
+  - Move on the same volume is an instant atomic rename; copy+delete only across volumes (e.g. internal → SD card).
+  - Copies use `FileChannel.transferTo` in 8 MB chunks (≈1.46 GB in ~2 s on Odin 2 Mini) and 1 MB buffers elsewhere.
+  - SAF folders listed with a single query plus a URI cache (no more `findFile` loops).
+  - APK/XAPK install streams with 1 MB buffers.
+  - Progress shows %, X MB / Y MB, current file and MB/s, throttled to ~80 ms; Cancel is responsive and removes partial files and empty folders.
+- **APK tools & Root**:
+  - Fixed APK tools crash and v1 signature digests.
+  - Signing with custom JKS/PKCS#12 keystores works.
+  - XAPK/.apks pack & install with correct naming.
+  - Fixed a race condition in Root folder listing.
+- **UI fixes**:
+  - SD card tab and storage card stay in sync; the storage card opens the storage sheet during move/copy so the SD card is reachable.
+  - No more "ghost" selections after delete/move.
+  - Menus and dialogs fit in landscape.
+  - Safe create/rename with name validation.
+  - "New Folder" button in the paste bar.
+- **Quality**: new unit tests (automation engine, persistence, selection, file names, I/O, archives); lint errors fixed.
+
+### Português (Brasil)
+- **Automação / Regras (novo, menu ⋮)**:
+  - Regras persistentes (DataStore) para criar, editar, ativar/desativar e excluir, com histórico curto e "última execução" em cada card.
+  - Filtros: pasta de origem (com subpastas opcionais), extensões, nome começa com / contém, idade mínima (1 h, 1 d, 7 d, 30 d).
+  - Ações: **Mover**, **Copiar**, **Renomear** com tokens (`{name}`, `{date}`, `{time}`, `{ext}`, ex.: `{date}_{name}` ou `pre_{name}_suf`) e **Enviar à Lixeira** (reversível).
+  - Política de conflito: **Pular**, **Auto-renomear** (`nome (1).ext`) ou **Sobrescrever**.
+  - **Simular** (dry-run) mostra exatamente o que aconteceria, com o mesmo plano da execução real; **Executar agora** por regra e **Executar todas**.
+  - Gatilhos: manual, **ao abrir o app** (em segundo plano, intervalo mínimo de 15 min) e **periódico** a cada 6/12/24 h via WorkManager (primeira execução após um intervalo inteiro).
+  - Arquivos movidos/copiados são indexados pelo MediaScanner e aparecem na Galeria na hora.
+  - Presets de 1 toque: **Telegram → Galeria**, **WhatsApp → Galeria** (cópia + pular, pode rodar várias vezes sem duplicar) e **Limpar APKs de Downloads** (para a Lixeira, mais antigos que 1 dia).
+- **Arquivos compactados**:
+  - Abre e extrai **RAR / RAR5** (inclusive sólidos) e **.tar.zst** via libarchive.
+  - Suporte a **.gz / .bz2 / .xz** de arquivo único.
+  - Nova compressão **TAR.BZ2** e **TAR.XZ**; o nível do XZ é limitado pela memória disponível (corrige falta de memória no "Máxima").
+  - Senha errada em 7z/ZIP agora pede de novo em vez de dizer "arquivo corrompido"; o campo de senha é mascarado e mostra o nome do arquivo.
+  - RAR criptografado mostra aviso claro de "não suportado"; extrações que falham não deixam pastas vazias.
+  - Correções: a busca não persiste mais dentro de arquivos compactados, a lista não mostra só um item após limpar a busca, e o botão "Informar senha" voltou a ser clicável.
+- **Operações de arquivo mais rápidas**:
+  - Mover no mesmo volume é um rename atômico instantâneo; copiar+apagar só entre volumes (ex.: interno → cartão SD).
+  - Cópias usam `FileChannel.transferTo` em blocos de 8 MB (≈1,46 GB em ~2 s no Odin 2 Mini) e buffers de 1 MB nos demais casos.
+  - Pastas SAF listadas com uma única consulta + cache de URIs (sem laços de `findFile`).
+  - Instalação de APK/XAPK em streaming com buffer de 1 MB.
+  - O progresso mostra %, X MB / Y MB, arquivo atual e MB/s, atualizado a cada ~80 ms; Cancelar responde na hora e remove arquivos parciais e pastas vazias.
+- **Ferramentas APK & Root**:
+  - Corrigido travamento das ferramentas APK e os digests da assinatura v1.
+  - Assinatura com keystore JKS/PKCS#12 própria funcionando.
+  - Empacotar e instalar XAPK/.apks com nomes corretos.
+  - Corrigida condição de corrida na listagem Root.
+- **Correções de interface**:
+  - Aba e card do cartão SD sincronizados; o card de armazenamento abre a folha de armazenamentos durante mover/copiar, para alcançar o cartão SD.
+  - Fim das seleções "fantasma" após excluir/mover.
+  - Menus e diálogos cabem em paisagem.
+  - Criar/renomear com validação de nome.
+  - Botão "Nova Pasta" na barra de colar.
+- **Qualidade**: novos testes de unidade (motor de automação, persistência, seleção, nomes de arquivo, E/S, arquivos compactados); erros de lint corrigidos.
+
+### Español
+- **Automatización / Reglas (nuevo, menú ⋮)**:
+  - Reglas persistentes (DataStore) para crear, editar, activar/desactivar y eliminar, con historial corto y "última ejecución" en cada tarjeta.
+  - Filtros: carpeta de origen (con subcarpetas opcionales), extensiones, nombre empieza con / contiene, antigüedad mínima (1 h, 1 d, 7 d, 30 d).
+  - Acciones: **Mover**, **Copiar**, **Renombrar** con tokens (`{name}`, `{date}`, `{time}`, `{ext}`, p. ej. `{date}_{name}` o `pre_{name}_suf`) y **Enviar a la Papelera** (reversible).
+  - Política de conflicto: **Omitir**, **Auto-renombrar** (`nombre (1).ext`) o **Sobrescribir**.
+  - **Simular** (dry-run) muestra exactamente lo que ocurriría, con el mismo plan que la ejecución real; **Ejecutar ahora** por regla y **Ejecutar todas**.
+  - Disparadores: manual, **al abrir la app** (en segundo plano, intervalo mínimo de 15 min) y **periódico** cada 6/12/24 h vía WorkManager (primera ejecución tras un intervalo completo).
+  - Los archivos movidos/copiados se indexan con el MediaScanner y aparecen en la Galería al instante.
+  - Reglas de 1 toque: **Telegram → Galería**, **WhatsApp → Galería** (copiar + omitir, se puede repetir sin duplicar) y **Limpiar APKs de Descargas** (a la Papelera, con más de 1 día).
+- **Archivos comprimidos**:
+  - Abre y extrae **RAR / RAR5** (incluidos sólidos) y **.tar.zst** vía libarchive.
+  - Soporte para **.gz / .bz2 / .xz** de un solo archivo.
+  - Nueva compresión **TAR.BZ2** y **TAR.XZ**; el nivel de XZ se limita según la memoria disponible (corrige falta de memoria en "Máxima").
+  - Contraseña incorrecta en 7z/ZIP ahora vuelve a pedirla en lugar de indicar "archivo dañado"; el campo de contraseña está oculto y muestra el nombre del archivo.
+  - RAR cifrado muestra un aviso claro de "no soportado"; las extracciones fallidas ya no dejan carpetas vacías.
+  - Correcciones: la búsqueda ya no persiste dentro de archivos comprimidos, la lista ya no muestra un solo elemento tras limpiar la búsqueda y el botón "Introducir contraseña" vuelve a funcionar.
+- **Operaciones de archivo más rápidas**:
+  - Mover en el mismo volumen es un renombrado atómico instantáneo; copiar+borrar solo entre volúmenes (p. ej. interno → tarjeta SD).
+  - Las copias usan `FileChannel.transferTo` en bloques de 8 MB (≈1,46 GB en ~2 s en el Odin 2 Mini) y búferes de 1 MB en los demás casos.
+  - Carpetas SAF listadas con una sola consulta + caché de URIs (sin bucles de `findFile`).
+  - Instalación de APK/XAPK en streaming con búfer de 1 MB.
+  - El progreso muestra %, X MB / Y MB, archivo actual y MB/s, actualizado cada ~80 ms; Cancelar responde al instante y elimina archivos parciales y carpetas vacías.
+- **Herramientas APK y Root**:
+  - Corregido el cierre de las herramientas APK y los digests de la firma v1.
+  - Firma con keystore JKS/PKCS#12 propia funcionando.
+  - Empaquetar e instalar XAPK/.apks con nombres correctos.
+  - Corregida una condición de carrera en el listado Root.
+- **Correcciones de interfaz**:
+  - Pestaña y tarjeta de la tarjeta SD sincronizadas; la tarjeta de almacenamiento abre el panel de almacenamientos al mover/copiar, para llegar a la tarjeta SD.
+  - Se acabaron las selecciones "fantasma" tras borrar/mover.
+  - Menús y diálogos caben en horizontal.
+  - Crear/renombrar con validación de nombre.
+  - Botón "Nueva carpeta" en la barra de pegar.
+- **Calidad**: nuevas pruebas unitarias (motor de automatización, persistencia, selección, nombres de archivo, E/S, archivos comprimidos); errores de lint corregidos.
+
+---
+
 ## v0.5.1-beta — 2026-12-08
 
 ### English
