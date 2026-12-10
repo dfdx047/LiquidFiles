@@ -68,9 +68,11 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <!-- Redirect OAuth de app instalado (Google): "esquema:/caminho", sem host por definição. -->
                 <data
                     android:scheme="com.dfdx047.liquidfiles"
-                    android:path="/oauth2callback" />
+                    android:path="/oauth2callback"
+                    tools:ignore="AppLinkUrlError" />
             </intent-filter>
         </activity>
 

@@ -655,7 +655,7 @@ fun DeleteDialog(
     onDismiss: () -> Unit,
     onDelete: (List<BackendEntry>, Boolean) -> Unit,
 ) {
-    val retentionDays = SettingsRepository.settings.value.trashRetentionDays
+    val retentionDays = SettingsRepository.settings.collectAsState().value.trashRetentionDays
     val single = entries.size == 1
     var deletePermanently by remember { mutableStateOf(false) }
     val narrowScreen = LocalConfiguration.current.screenWidthDp < 380

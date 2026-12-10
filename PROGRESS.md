@@ -1,5 +1,15 @@
 # PROGRESS.md — LiquidFiles
 
+## 2026-12-10 — Correções, Performance de E/S e Automação (Fases 1–6, validado no Odin 2 Mini)
+
+- **Fase 1 (UI)**: card do cartão SD sincronizado, seleção fantasma após excluir/mover, menus/diálogos em paisagem, criar/renomear seguros, "Nova Pasta" na barra de colar.
+- **Fase 2 (APK/Root)**: Clonar/Assinar (v1+v2, keystore embutida, JKS/PKCS#12), XAPK/.apks empacotar+instalar, corrida na listagem Root corrigida.
+- **Fase 3 (Arquivos compactados)**: RAR/RAR5 e .tar.zst via libarchive 1.1.6; .gz/.bz2/.xz avulsos; 7z/ZIP com senha (erro de senha → nova tentativa); RAR criptografado com aviso claro; TAR.XZ com preset limitado pela heap.
+- **Fase 4 (E/S)**: mover no mesmo volume via rename atômico, `transferTo` em blocos de 8 MB, SAF com cursor único + cache de URIs, progresso com throttle (80 ms / 1%), MB/s e cancelamento que limpa parciais.
+- **Fase 5 (Automação / Regras)**: menu ⋮ → regras em DataStore (filtros por pasta/extensão/nome/idade; Mover/Copiar/Renomear `{date}_{name}`/Lixeira; conflito Pular/Auto-renomear/Sobrescrever), Simular (dry-run), Executar agora/todas, gatilhos ao abrir o app (debounce 15 min) e periódico 6/12/24 h (WorkManager 2.10.5), MediaScanner e presets Telegram/WhatsApp → Galeria e Limpar APKs.
+- **Fase 6 (Qualidade)**: testes do motor de automação, codec, seleção, FileNames, E/S e arquivos (38 testes, 0 falhas); `AxmlEditorTest` usa o APK release ou é pulado; 3 erros de lint antigos corrigidos (`lintDebug` com 0 erros); `assembleRelease` instalado no Odin 2 Mini.
+- **Odin (validação real)**: extração RAR4/RAR5/sólido/zst/7z/ZIP-AES com MD5 conferido; 1,46 GB copiado em ~2 s; mover interno→SD com cancelamento; regras executadas pelos 3 gatilhos (manual, abertura, periódico); modo Root sem regressão.
+
 ## 2026-12-08 — Ferramentas APK (Clonar, Assinar, Injetar DocumentsProvider), Adicionar Armazenamento & Correções UX
 
 - **Suíte de Ferramentas APK (`data/apk/`)**: `AxmlEditor` (parser/patcher/serializador de `AndroidManifest.xml` binário), `ApkSignerEngine` (`apksig` v1/v2/v3 com keystore PKCS#12 RSA-2048 automática ou personalizada) e `ApkPatcher` (zipalign 4B/16KB + `Clonar APK`, `Assinar APK` e `Injetar DocumentsProvider` com DEX `InjectedDocumentsProvider` compilado em `assets/docprovider/liquid_doc_provider.dex`), integrados em `ApkToolsDialog`, `FileActionsSheet` e `AppsScreen`.

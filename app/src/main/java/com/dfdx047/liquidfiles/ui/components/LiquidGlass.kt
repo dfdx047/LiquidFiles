@@ -199,10 +199,10 @@ fun GlassIconButton(
 }
 
 private fun Modifier.graphicsLayerScale(scale: Float): Modifier =
-    this.then(graphicsLayer {
+    this.graphicsLayer {
         scaleX = scale
         scaleY = scale
-    })
+    }
 
 /** Botão de vidro com rótulo (opcionalmente com ícone). */
 @Composable
