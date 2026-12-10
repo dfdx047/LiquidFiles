@@ -141,6 +141,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -385,7 +386,7 @@ fun FilesScreen(
         tracker.reset()
     }
     // Entrou em outra pasta (ex.: tocou num resultado da busca): fecha a busca.
-    LaunchedEffect(tab?.id, tab?.currentPath) {
+    LaunchedEffect(tab?.id, tab?.currentPath, tab?.archiveContextPath, tab?.archiveInternalDir) {
         if (tab?.query.isNullOrEmpty()) searchExpanded = false
     }
     val safRootName = tab?.safRootId?.let { id ->
@@ -645,7 +646,9 @@ fun FilesScreen(
                             lastSelectedPath = panelTab.lastSelectedPath,
                             folderCounts = panelTab.folderCounts,
                             query = panelTab.query,
-                            currentPath = "${panelTab.currentPath}|${panelTab.archiveContextPath.orEmpty()}|${panelTab.archiveInternalDir}",
+                            // A busca entra na chave: ao mudar/limpar o filtro a lista volta ao topo
+                            // (a âncora por chave deixava a lista rolada até o item filtrado).
+                            currentPath = "${panelTab.currentPath}|${panelTab.archiveContextPath.orEmpty()}|${panelTab.archiveInternalDir}|${panelTab.query}",
                             loading = panelTab.isLoading,
                             isGridView = settings.isGridFor(ViewModeContext.STORAGE),
                             compactMode = settings.topBarCompact,
@@ -723,7 +726,9 @@ fun FilesScreen(
                             lastSelectedPath = pageTab.lastSelectedPath,
                             folderCounts = pageTab.folderCounts,
                             query = pageTab.query,
-                            currentPath = "${pageTab.currentPath}|${pageTab.archiveContextPath.orEmpty()}|${pageTab.archiveInternalDir}",
+                            // A busca entra na chave: ao mudar/limpar o filtro a lista volta ao topo
+                            // (a âncora por chave deixava a lista rolada até o item filtrado).
+                            currentPath = "${pageTab.currentPath}|${pageTab.archiveContextPath.orEmpty()}|${pageTab.archiveInternalDir}|${pageTab.query}",
                             loading = pageTab.isLoading,
                             isGridView = settings.isGridFor(ViewModeContext.STORAGE),
                             compactMode = settings.topBarCompact,
@@ -1120,10 +1125,20 @@ fun FilesScreen(
                 viewModel.openArchive(path, pwd)
             },
         ) {
-            GlassTextField(
+            var showArchivePassword by remember { mutableStateOf(false) }
+            Text(
+                text = path.substringAfterLast('/'),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(10.dp))
+            com.dfdx047.liquidfiles.ui.dialogs.PasswordGlassField(
                 value = archivePasswordDraft,
+                visible = showArchivePassword,
                 onValueChange = { archivePasswordDraft = it },
-                placeholder = s("Digite a senha", "Enter password", "Ingresa la contraseña"),
+                onToggleVisible = { showArchivePassword = !showArchivePassword },
                 onImeDone = {
                     if (archivePasswordDraft.isNotBlank()) {
                         val pwd = archivePasswordDraft
@@ -2595,6 +2610,9 @@ private fun FileList(
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
+                    // Acima da LazyColumn (declarada depois): sem isso a lista
+                    // vazia captura o toque e "Informar senha" não respondia.
+                    .zIndex(1f)
                     .padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

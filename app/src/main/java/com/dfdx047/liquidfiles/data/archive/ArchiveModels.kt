@@ -24,7 +24,14 @@ enum class ArchiveFormat(
     TAR_ZST(listOf("tar.zst", "tzst"), "TAR.ZST"),
     TAR_LZ4(listOf("tar.lz4", "tlz4"), "TAR.LZ4"),
     RAR(listOf("rar"), "RAR"),
+    /** Arquivo único comprimido (não-TAR): `foto.png.gz` → `foto.png`. */
+    GZ(listOf("gz"), "GZ"),
+    BZ2(listOf("bz2"), "BZ2"),
+    XZ(listOf("xz"), "XZ"),
     ;
+
+    /** Formatos de fluxo único (um arquivo comprimido, sem catálogo de entradas). */
+    val isSingleStream: Boolean get() = this == GZ || this == BZ2 || this == XZ
 
     companion object {
 

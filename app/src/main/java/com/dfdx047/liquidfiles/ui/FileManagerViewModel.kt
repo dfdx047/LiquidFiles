@@ -1804,6 +1804,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 archiveInternalDir = "",
                 selectedPaths = emptySet(),
                 error = null,
+                // A busca da pasta real não vale dentro do compactado.
+                query = "",
             )
         }
         loadDirectory(tab.id) // com contexto de arquivo, carrega a árvore virtual
@@ -1813,7 +1815,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun navigateArchiveTo(dir: String) {
         val tab = activeTab ?: return
         if (tab.archiveContextPath == null) return
-        updateTab(tab.id) { it.copy(archiveInternalDir = dir, selectedPaths = emptySet(), error = null) }
+        updateTab(tab.id) { it.copy(archiveInternalDir = dir, selectedPaths = emptySet(), error = null, query = "") }
         loadDirectory(tab.id)
     }
 
@@ -1837,7 +1839,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             openArchiveCopies.remove(tab.id)?.let { copy -> runCatching { copy.delete() } }
         }
         updateTab(tab.id) {
-            it.copy(archiveContextPath = null, archiveInternalDir = "", selectedPaths = emptySet(), error = null)
+            it.copy(archiveContextPath = null, archiveInternalDir = "", selectedPaths = emptySet(), error = null, query = "")
         }
     }
 
@@ -1915,6 +1917,10 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             "Senha necessária ou incorreta",
                             "Password required or incorrect",
                             "Contraseña requerida o incorrecta",
+                        )
+                        err is com.dfdx047.liquidfiles.data.archive.ArchiveUnsupportedException ||
+                            err is UnsupportedOperationException -> err.message ?: tr(
+                            "Formato não suportado", "Unsupported format", "Formato no compatible",
                         )
                         else -> tr(
                             "Arquivo corrompido ou formato não suportado",

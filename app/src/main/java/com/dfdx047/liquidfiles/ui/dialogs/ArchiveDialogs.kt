@@ -189,7 +189,7 @@ fun CompressDialog(
             ) {
                 listOf(
                     ArchiveFormat.ZIP, ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR,
-                    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_LZ4,
+                    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZ4,
                 ).forEach { f ->
                     GlassChip(
                         text = f.label,
@@ -352,11 +352,13 @@ private fun ArchiveCheckRow(checked: Boolean, onToggle: () -> Unit, label: Strin
 }
 
 @Composable
-private fun PasswordGlassField(
+internal fun PasswordGlassField(
     value: String,
     visible: Boolean,
     onValueChange: (String) -> Unit,
     onToggleVisible: () -> Unit,
+    modifier: Modifier = Modifier,
+    onImeDone: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -378,9 +380,15 @@ private fun PasswordGlassField(
                 onValueChange = onValueChange,
                 singleLine = true,
                 visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                    autoCorrectEnabled = false,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onImeDone?.invoke() }),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = modifier.fillMaxWidth(),
             )
         }
         GlassButton(
@@ -420,6 +428,8 @@ fun ExtractDialog(
     var cachedEntries by remember { mutableStateOf<List<ArchiveEntryInfo>?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    // Senha ausente/errada: o campo de senha sobe para logo abaixo do erro.
+    var needsPassword by remember { mutableStateOf(false) }
     var journal by remember(archivePath) { mutableStateOf<ArchiveJournalState?>(null) }
     var showCreateFolder by remember { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
@@ -444,6 +454,7 @@ fun ExtractDialog(
         }
         result.onSuccess { entries ->
             cachedEntries = entries
+            if (entries.any { it.isEncrypted }) needsPassword = true
             val effectiveDest = if (inPlace) {
                 File(archivePath).parentFile?.absolutePath ?: destDir
             } else {
@@ -453,6 +464,8 @@ fun ExtractDialog(
                 SpacePlanner.planExtraction(archivePath, effectiveDest, entries)
             }
         }.onFailure {
+            // Uma vez exibido no topo, o campo não muda de lugar enquanto se digita.
+            needsPassword = needsPassword || it is SecurityException
             loadError = it.message ?: tr(
                 "Falha ao ler o arquivo compactado",
                 "Failed to read archive",
@@ -508,10 +521,26 @@ fun ExtractDialog(
         ),
         confirmText = s("Extrair", "Extract", "Extraer"),
         confirmEnabled = !loading && loadError == null &&
-            (inPlace || destDir.isNotBlank()) && spaceOk,
+            (inPlace || destDir.isNotBlank()) && spaceOk &&
+            !(needsPassword && listPassword == null),
         onConfirm = { onConfirm(buildOptions(resume = false)) },
     ) {
         DialogScrollContent {
+            if (needsPassword) {
+                Text(
+                    text = s("Senha do arquivo", "Archive password", "Contraseña del archivo"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(6.dp))
+                PasswordGlassField(
+                    value = password,
+                    visible = showPassword,
+                    onValueChange = { password = it },
+                    onToggleVisible = { showPassword = !showPassword },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             // ---- banner de journal existente (resume / limpar)
             journal?.let { j ->
                 Column(
@@ -646,11 +675,21 @@ fun ExtractDialog(
                     )
                 }
 
-                loadError != null -> Text(
-                    text = loadError ?: "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFFF8A96),
-                )
+                loadError != null -> Column {
+                    Text(
+                        text = if (needsPassword && listPassword == null) {
+                            s(
+                                "Este arquivo é protegido por senha.",
+                                "This archive is password-protected.",
+                                "Este archivo está protegido con contraseña.",
+                            )
+                        } else {
+                            loadError ?: ""
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFFF8A96),
+                    )
+                }
 
                 plan != null -> {
                     val p = plan!!
@@ -792,6 +831,7 @@ fun ExtractDialog(
                 }
             }
 
+            if (!needsPassword) {
             Spacer(Modifier.height(12.dp))
 
             // ---- senha opcional
@@ -811,6 +851,7 @@ fun ExtractDialog(
                 onValueChange = { password = it },
                 onToggleVisible = { showPassword = !showPassword },
             )
+            }
         }
     }
 

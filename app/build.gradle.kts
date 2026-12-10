@@ -165,6 +165,9 @@ dependencies {
     // Ferramentas APK: assinatura v1/v2/v3 oficial do Android
     implementation("com.android.tools.build:apksig:8.7.3")
 
+    // libarchive (JNI) — leitura de RAR v4/RAR5 e .tar.zst (Maven Central)
+    implementation("me.zhanghai.android.libarchive:library:1.1.6")
+
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

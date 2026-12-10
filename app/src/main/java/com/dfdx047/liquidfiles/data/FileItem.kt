@@ -10,7 +10,7 @@ private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic"
 private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp", "ts", "flv", "wmv", "mpg", "mpeg")
 private val AUDIO_EXT = setOf("mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff", "mid", "midi", "amr")
 private val APK_EXT = setOf("apk", "xapk", "apks", "apkm", "aab")
-private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "lz4", "tgz", "tbz2", "txz", "iso", "cab")
+private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "lz4", "zst", "tgz", "tbz2", "txz", "tzst", "iso", "cab")
 private val CODE_EXT = setOf(
     "kt", "kts", "java", "js", "ts", "jsx", "tsx", "py", "c", "cpp", "cc", "h", "hpp",
     "cs", "go", "rs", "rb", "php", "swift", "lua", "sh", "bash", "zsh", "ps1", "bat",

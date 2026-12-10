@@ -61,7 +61,7 @@ import kotlinx.coroutines.CancellationException
  */
 class JvmArchiveEngine : ArchiveEngine {
 
-    override val supportedFormats: Set<ArchiveFormat> = setOf(
+    override val supportedFormats: Set<ArchiveFormat> by lazy { setOf(
         ArchiveFormat.ZIP,
         ArchiveFormat.SEVEN_Z,
         ArchiveFormat.TAR,
@@ -69,7 +69,10 @@ class JvmArchiveEngine : ArchiveEngine {
         ArchiveFormat.TAR_BZ2,
         ArchiveFormat.TAR_XZ,
         ArchiveFormat.TAR_LZ4,
-    )
+        ArchiveFormat.GZ,
+        ArchiveFormat.BZ2,
+        ArchiveFormat.XZ,
+    ) + if (LibArchiveReader.isAvailable) setOf(ArchiveFormat.RAR, ArchiveFormat.TAR_ZST) else emptySet() }
 
     private companion object {
         /** Buffer de E/S de 512 KB para saturar UFS/flash e reduzir syscalls. */
@@ -101,7 +104,9 @@ class JvmArchiveEngine : ArchiveEngine {
                     "Formato no compatible o extensión desconocida: $archivePath",
                 ),
             )
-        if (format in NATIVE_ONLY_FORMATS) throw UnsupportedOperationException(nativeRequiredMessage(format))
+        if (format in NATIVE_ONLY_FORMATS && !LibArchiveReader.isAvailable) {
+            throw UnsupportedOperationException(nativeRequiredMessage(format))
+        }
         return format
     }
 
@@ -158,8 +163,55 @@ class JvmArchiveEngine : ArchiveEngine {
     // Listagem
     // ------------------------------------------------------------------
 
+    /**
+     * Padroniza "senha ausente/incorreta" de cada biblioteca (commons-compress,
+     * zip4j, libarchive) como [SecurityException] — é o que a UI usa para
+     * abrir o diálogo de senha em vez de "arquivo corrompido".
+     */
+    private inline fun <T> mapPasswordErrors(archivePath: String, password: String?, block: () -> T): T = try {
+        block()
+    } catch (e: SecurityException) {
+        throw e
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // 7z/ZIP com senha informada: senha errada costuma aparecer como erro
+        // de dados (cabeçalho ilegível, CRC, LZMA) — trata como senha incorreta
+        // para a UI oferecer nova tentativa em vez de "arquivo corrompido".
+        val format = ArchiveFormat.fromPath(archivePath)
+        val wrongPasswordLikely = !password.isNullOrEmpty() &&
+            (format == ArchiveFormat.SEVEN_Z || format == ArchiveFormat.ZIP) &&
+            e is IOException && e !is java.io.FileNotFoundException && e !is ArchiveUnsupportedException
+        if (wrongPasswordLikely || isPasswordError(e)) {
+            throw SecurityException(
+                tr("Senha necessária ou incorreta", "Password required or incorrect", "Contraseña requerida o incorrecta"),
+                e,
+            )
+        }
+        throw e
+    }
+
+    internal fun isPasswordError(e: Throwable): Boolean {
+        var cur: Throwable? = e
+        while (cur != null) {
+            if (cur is org.apache.commons.compress.PasswordRequiredException) return true
+            if (cur is net.lingala.zip4j.exception.ZipException &&
+                cur.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD
+            ) return true
+            val msg = cur.message.orEmpty().lowercase()
+            if ("password" in msg || "passphrase" in msg || "wrong key" in msg) return true
+            // 7z AES com senha errada costuma falhar como erro de dados (CRC/LZMA).
+            if (cur is java.io.IOException && "checksum" in msg && "7z" in msg) return true
+            cur = cur.cause
+        }
+        return false
+    }
+
     override suspend fun listEntries(archivePath: String, password: String?): List<ArchiveEntryInfo> =
-        withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) { mapPasswordErrors(archivePath, password) { listEntriesUnmapped(archivePath, password) } }
+
+    private fun listEntriesUnmapped(archivePath: String, password: String?): List<ArchiveEntryInfo> =
+        run {
             val format = formatOrThrow(archivePath)
             val file = File(archivePath).absoluteFile
             if (!file.isFile) throw IOException(
@@ -174,8 +226,123 @@ class JvmArchiveEngine : ArchiveEngine {
             ArchiveFormat.SEVEN_Z -> listSevenZ(file, password)
             ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2,
             ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZ4 -> listTar(format, file)
-            else -> throw UnsupportedOperationException(nativeRequiredMessage(format))
+            ArchiveFormat.RAR, ArchiveFormat.TAR_ZST -> LibArchiveReader.list(file, password)
+            ArchiveFormat.GZ, ArchiveFormat.BZ2, ArchiveFormat.XZ -> listOf(singleStreamInfo(format, file))
         }
+
+    // ------------------------------------------------------------------
+    // Fluxo único (.gz / .bz2 / .xz sem TAR)
+    // ------------------------------------------------------------------
+
+    /** Nome do arquivo descomprimido: "foto.png.gz" → "foto.png". */
+    private fun singleStreamOutputName(format: ArchiveFormat, file: File): String {
+        val ext = format.extensions.first()
+        val name = file.name
+        return if (name.length > ext.length + 1 && name.endsWith(".$ext", ignoreCase = true)) {
+            name.dropLast(ext.length + 1)
+        } else {
+            "${file.nameWithoutExtension}.out"
+        }
+    }
+
+    /** GZIP guarda o tamanho original (mod 2^32) nos 4 últimos bytes (ISIZE). */
+    private fun gzipOriginalSize(file: File): Long = runCatching {
+        if (file.length() < 18L || file.length() >= 0xFFFFFFFFL) return@runCatching -1L
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(file.length() - 4)
+            val b = ByteArray(4).also { raf.readFully(it) }
+            (b[0].toLong() and 0xFF) or ((b[1].toLong() and 0xFF) shl 8) or
+                ((b[2].toLong() and 0xFF) shl 16) or ((b[3].toLong() and 0xFF) shl 24)
+        }
+    }.getOrDefault(-1L)
+
+    private fun singleStreamInfo(format: ArchiveFormat, file: File): ArchiveEntryInfo {
+        val name = singleStreamOutputName(format, file)
+        val size = if (format == ArchiveFormat.GZ) gzipOriginalSize(file) else -1L
+        return ArchiveEntryInfo(
+            path = name,
+            name = name,
+            sizeBytes = size.coerceAtLeast(0L),
+            compressedSizeBytes = file.length(),
+            isDirectory = false,
+            lastModified = file.lastModified(),
+            isEncrypted = false,
+        )
+    }
+
+    private fun openSingleStream(format: ArchiveFormat, input: InputStream): InputStream = when (format) {
+        ArchiveFormat.GZ -> GzipCompressorInputStream(input, true)
+        ArchiveFormat.BZ2 -> BZip2CompressorInputStream(input, true)
+        ArchiveFormat.XZ -> XZCompressorInputStream(input, true)
+        else -> throw IllegalArgumentException(format.label)
+    }
+
+    /**
+     * Descomprime o fluxo único. O progresso usa os bytes COMPRIMIDOS lidos
+     * sobre o tamanho do arquivo (o tamanho final nem sempre é conhecido).
+     */
+    private fun extractSingleStream(
+        format: ArchiveFormat,
+        archiveFile: File,
+        dest: File?,
+        onProgress: ArchiveProgressListener?,
+    ) {
+        val emitter = ProgressEmitter(onProgress)
+        val total = archiveFile.length()
+        val name = singleStreamOutputName(format, archiveFile)
+        val target = dest?.let { safeResolve(it, name) }
+        val buffer = ByteArray(COPY_BUFFER_SIZE)
+        val counting = CountingInputStream(BufferedInputStream(archiveFile.inputStream(), COPY_BUFFER_SIZE))
+        try {
+            openSingleStream(format, counting).use { input ->
+                val out = target?.outputStream()
+                try {
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out?.write(buffer, 0, n)
+                        emitter.emit(name, counting.count, total)
+                    }
+                } finally {
+                    out?.close()
+                }
+            }
+        } catch (t: Throwable) {
+            if (target != null) runCatching { target.delete() }
+            throw t
+        }
+        emitter.emit(null, total, total, force = true)
+    }
+
+    // ------------------------------------------------------------------
+    // libarchive (RAR v4/RAR5, .tar.zst)
+    // ------------------------------------------------------------------
+
+    private fun extractNative(
+        archiveFile: File,
+        dest: File,
+        options: ExtractOptions,
+        journal: JournalContext?,
+        totalBytes: Long,
+        onProgress: ArchiveProgressListener?,
+    ) {
+        val emitter = ProgressEmitter(onProgress)
+        var processed = 0L
+        LibArchiveReader.extract(
+            file = archiveFile,
+            password = options.password,
+            dest = dest,
+            resolve = { d, p -> safeResolve(d, p) },
+            skip = { p -> journal?.isDone(p) == true },
+            onBytes = { p, n ->
+                processed += n
+                emitter.emit(displayName(p), processed, totalBytes.coerceAtLeast(processed))
+                true
+            },
+            onEntryDone = { p -> journal?.markDone(p) },
+        )
+        emitter.emit(null, processed, totalBytes.coerceAtLeast(processed), force = true)
+    }
 
     private fun openZip(archive: File, password: String?): ZipFile =
         if (password != null) ZipFile(archive, password.toCharArray()) else ZipFile(archive)
@@ -342,12 +509,12 @@ class JvmArchiveEngine : ArchiveEngine {
         archivePath: String,
         password: String?,
         onProgress: ArchiveProgressListener?,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(Dispatchers.IO) { mapPasswordErrors(archivePath, password) {
         val format = formatOrThrow(archivePath)
         val file = File(archivePath).absoluteFile
         if (!file.isFile) throw IOException("Arquivo não encontrado: $archivePath")
         verifyInternal(format, file, password, onProgress).intact
-    }
+    } }
 
     private fun verifyInternal(
         format: ArchiveFormat,
@@ -359,7 +526,20 @@ class JvmArchiveEngine : ArchiveEngine {
         ArchiveFormat.SEVEN_Z -> verifySevenZ(file, password, onProgress)
         ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2,
         ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZ4 -> verifyTar(format, file, onProgress)
-        else -> throw UnsupportedOperationException(nativeRequiredMessage(format))
+        ArchiveFormat.RAR, ArchiveFormat.TAR_ZST -> {
+            val emitter = ProgressEmitter(onProgress)
+            var processed = 0L
+            val entries = LibArchiveReader.verify(file, password) { p, n ->
+                processed += n
+                emitter.emit(displayName(p), processed, 0L)
+                true
+            }
+            VerifyResult(true, entries)
+        }
+        ArchiveFormat.GZ, ArchiveFormat.BZ2, ArchiveFormat.XZ -> {
+            extractSingleStream(format, file, null, onProgress)
+            VerifyResult(true, listOf(singleStreamInfo(format, file)))
+        }
     }
 
     /**
@@ -548,7 +728,13 @@ class JvmArchiveEngine : ArchiveEngine {
         archivePath: String,
         options: ExtractOptions,
         onProgress: ArchiveProgressListener?,
-    ): Unit = withContext(Dispatchers.IO) {
+    ): Unit = withContext(Dispatchers.IO) { mapPasswordErrors(archivePath, options.password) { extractUnmapped(archivePath, options, onProgress) } }
+
+    private fun extractUnmapped(
+        archivePath: String,
+        options: ExtractOptions,
+        onProgress: ArchiveProgressListener?,
+    ) {
         val format = formatOrThrow(archivePath)
         val archiveFile = File(archivePath).absoluteFile
         if (!archiveFile.isFile) throw IOException(
@@ -568,6 +754,7 @@ class JvmArchiveEngine : ArchiveEngine {
             options.destDir
         }
         val dest = File(destDir).absoluteFile
+        val destCreatedHere = !dest.exists()
         if (!dest.isDirectory && !dest.mkdirs()) {
             throw IOException(
                 tr(
@@ -608,7 +795,7 @@ class JvmArchiveEngine : ArchiveEngine {
         }
         val needList = entries == null &&
             ((existingJournal == null && useJournal) ||
-                format == ArchiveFormat.ZIP || format == ArchiveFormat.SEVEN_Z)
+                format == ArchiveFormat.ZIP || format == ArchiveFormat.SEVEN_Z || format == ArchiveFormat.RAR)
         if (needList) {
             entries = listEntriesInternal(format, archiveFile, options.password)
         }
@@ -639,8 +826,16 @@ class JvmArchiveEngine : ArchiveEngine {
                 ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2,
                 ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZ4 ->
                     extractTarFamily(format, archiveFile, dest, options, journal, totalBytes, onProgress)
-                else -> throw UnsupportedOperationException(nativeRequiredMessage(format))
+                ArchiveFormat.RAR, ArchiveFormat.TAR_ZST ->
+                    extractNative(archiveFile, dest, options, journal, totalBytes, onProgress)
+                ArchiveFormat.GZ, ArchiveFormat.BZ2, ArchiveFormat.XZ ->
+                    extractSingleStream(format, archiveFile, dest, onProgress)
             }
+        } catch (t: Throwable) {
+            // Falha logo no início (senha, formato, cancelamento): não deixa
+            // para trás a pasta de destino vazia que esta chamada criou.
+            if (destCreatedHere && dest.list()?.isEmpty() == true) runCatching { dest.delete() }
+            throw t
         } finally {
             journal?.flush()
         }
@@ -1065,8 +1260,9 @@ class JvmArchiveEngine : ArchiveEngine {
                     created += target
                     compressSingle(listOf(source), target, format, options, emitter, processed, totalBytes)
                 }
-            } catch (e: Exception) {
-                // Falhou no meio: não deixa arquivos parciais; origens intactas.
+            } catch (e: Throwable) {
+                // Falhou no meio (inclusive OutOfMemoryError): não deixa
+                // arquivos parciais; origens intactas.
                 created.forEach { it.delete() }
                 throw e
             }
@@ -1075,7 +1271,7 @@ class JvmArchiveEngine : ArchiveEngine {
             output.parentFile?.mkdirs()
             try {
                 compressSingle(sources, output, format, options, emitter, processed, totalBytes)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 runCatching { output.delete() }
                 throw e
             }
@@ -1340,9 +1536,10 @@ class JvmArchiveEngine : ArchiveEngine {
                 // Marca o fim do TAR (dois blocos zeros) ANTES do trailer do
                 // compressor; os marcadores fazem parte dos dados comprimidos.
                 tarOut.finish()
-                if (compOut is XZCompressorOutputStream) {
-                    compOut.finish()
-                } else if (compOut is ParallelGzipOutputStream) {
+                // XZ: o close() do XZOutputStream já grava o trailer. Um finish()
+                // explícito aqui fazia o flush() do close em cascata falhar com
+                // "Stream finished or closed" (TAR.XZ nunca concluía).
+                if (compOut is ParallelGzipOutputStream) {
                     compOut.finish()
                 }
             }
@@ -1450,10 +1647,14 @@ class JvmArchiveEngine : ArchiveEngine {
     }
 
     /** xz: preset 0–9 (0 = mais rápido; o xz não possui modo "store"). */
-    private fun xzPresetFor(level: CompressionLevel): Int = when (level) {
-        CompressionLevel.STORE, CompressionLevel.FAST -> 0
-        CompressionLevel.NORMAL -> 6
-        CompressionLevel.MAXIMUM, CompressionLevel.ULTRA -> 9
+    private fun xzPresetFor(level: CompressionLevel): Int {
+        val requested = when (level) {
+            CompressionLevel.STORE, CompressionLevel.FAST -> 0
+            CompressionLevel.NORMAL -> 6
+            CompressionLevel.MAXIMUM -> 8
+            CompressionLevel.ULTRA -> 9
+        }
+        return xzPresetWithinMemory(requested, Runtime.getRuntime().maxMemory())
     }
 
     /** Soma total (bytes) de um arquivo ou árvore de pastas. */
@@ -1593,4 +1794,17 @@ class JvmArchiveEngine : ArchiveEngine {
             }
         }
     }
+}
+
+/**
+ * Maior preset XZ ≤ [requested] cujo encoder cabe em ~1/3 de [maxHeapBytes].
+ * O preset 9 do XZ pede ~674 MB (dicionário de 64 MB) — no heap típico de
+ * 256 MB de um app Android isso dava OutOfMemoryError ao compactar TAR.XZ
+ * em "Máxima"/"Ultra".
+ */
+internal fun xzPresetWithinMemory(requested: Int, maxHeapBytes: Long): Int {
+    val budgetKiB = (maxHeapBytes / 3L / 1024L).coerceAtLeast(1L)
+    var preset = requested.coerceIn(0, 9)
+    while (preset > 0 && org.tukaani.xz.LZMA2Options(preset).encoderMemoryUsage > budgetKiB) preset--
+    return preset
 }
