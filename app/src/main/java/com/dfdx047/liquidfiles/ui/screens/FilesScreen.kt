@@ -261,6 +261,7 @@ fun FilesScreen(
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenTasks: () -> Unit,
+    onOpenAutomation: () -> Unit = {},
     onOpenNetwork: () -> Unit = {},
     onPickSafFolder: () -> Unit = {},
     onOpenSafFolder: (String) -> Unit = {},
@@ -552,6 +553,7 @@ fun FilesScreen(
                     hasTaskErrors = hasTaskErrors,
                     activeTask = activeRunningTask,
                     onOpenTasks = onOpenTasks,
+                    onOpenAutomation = onOpenAutomation,
                 )
             }
 
@@ -1345,6 +1347,7 @@ private fun TopBar(
     hasTaskErrors: Boolean = false,
     activeTask: FileTask? = null,
     onOpenTasks: () -> Unit = {},
+    onOpenAutomation: () -> Unit = {},
 ) {
     val palette = LocalLiquidPalette.current
     val density = LocalDensity.current
@@ -1719,6 +1722,15 @@ private fun TopBar(
                             onClick = {
                                 overflowOpen = false
                                 onOpenTasks()
+                            },
+                        )
+                        LiquidPopupMenuItem(
+                            icon = Icons.Rounded.Bolt,
+                            tint = palette.accent,
+                            label = s("Automação / Regras", "Automation / Rules", "Automatización / Reglas"),
+                            onClick = {
+                                overflowOpen = false
+                                onOpenAutomation()
                             },
                         )
                         LiquidPopupMenuItem(

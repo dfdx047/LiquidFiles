@@ -65,6 +65,8 @@ import com.dfdx047.liquidfiles.ui.screens.ImageViewerScreen
 import com.dfdx047.liquidfiles.ui.screens.NetworkScreen
 import com.dfdx047.liquidfiles.ui.screens.SettingsScreen
 import com.dfdx047.liquidfiles.ui.screens.TasksScreen
+import com.dfdx047.liquidfiles.ui.screens.AutomationScreen
+import com.dfdx047.liquidfiles.data.automation.AutomationRunner
 import com.dfdx047.liquidfiles.ui.screens.TextEditorScreen
 import com.dfdx047.liquidfiles.ui.screens.TrashScreen
 import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
@@ -130,6 +132,8 @@ private fun LiquidRoot() {
     var showTrash by remember { mutableStateOf(false) }
     // Etapa 3: fila de tarefas em overlay de tela cheia
     var showTasks by remember { mutableStateOf(false) }
+    // Fase 5: Automação / Regras em overlay de tela cheia
+    var showAutomation by remember { mutableStateOf(false) }
     // Rede Local (SMB / FTP / FTPS + Servidor FTP embutido + Scanner LAN)
     var showNetwork by remember { mutableStateOf(false) }
     // Etapa 6: visualizador de imagens em tela cheia + editor de texto/código
@@ -193,6 +197,7 @@ private fun LiquidRoot() {
                 showNetwork ||
                 showApps ||
                 showTasks ||
+                showAutomation ||
                 showTrash
         ) {
             when {
@@ -203,6 +208,7 @@ private fun LiquidRoot() {
                 showNetwork -> showNetwork = false
                 showApps -> showApps = false
                 showTasks -> showTasks = false
+                showAutomation -> showAutomation = false
                 else -> showTrash = false
             }
         }
@@ -217,6 +223,12 @@ private fun LiquidRoot() {
 
         if (granted && settings.onboardingCompleted) {
             val viewModel: FileManagerViewModel = viewModel()
+            // Fase 5: regras com gatilho "ao abrir o app" (IO + debounce no
+            // AutomationRunner); recarrega as abas se algo mudou no disco.
+            LaunchedEffect(Unit) {
+                val changed = runCatching { AutomationRunner.runOnAppOpen(context.applicationContext) }.getOrDefault(false)
+                if (changed) viewModel.reloadAllTabs()
+            }
             // Etapa 5B: conector SAF para pastas de outros apps (Termux / emuladores)
             val safFolderLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocumentTree()
@@ -258,6 +270,7 @@ private fun LiquidRoot() {
                 onOpenSettings = { showSettings = true },
                 onOpenTrash = { showTrash = true },
                 onOpenTasks = { showTasks = true },
+                onOpenAutomation = { showAutomation = true },
                 onOpenNetwork = { showNetwork = true },
                 onPickSafFolder = { safFolderLauncher.launch(null) },
                 onOpenSafFolder = { treeUri -> viewModel.openSafFolder(treeUri) },
@@ -305,6 +318,21 @@ private fun LiquidRoot() {
             ) {
                 Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
                     TasksScreen(onClose = { showTasks = false })
+                }
+            }
+
+            // Fase 5: Automação / Regras — ao terminar uma execução manual,
+            // recarrega as abas para refletir o que foi movido/copiado.
+            AnimatedVisibility(
+                visible = showAutomation,
+                enter = overlayEnter,
+                exit = overlayExit,
+            ) {
+                Box(Modifier.fillMaxSize().background(overlayScrimColor).blockTouchesBelow()) {
+                    AutomationScreen(
+                        onClose = { showAutomation = false },
+                        onFinished = { viewModel.reloadAllTabs() },
+                    )
                 }
             }
 

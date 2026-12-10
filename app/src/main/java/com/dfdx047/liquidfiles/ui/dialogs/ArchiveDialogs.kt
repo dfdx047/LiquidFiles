@@ -913,6 +913,7 @@ fun FolderPickerDialog(
     initialDir: String,
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
+    title: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     var currentDir by remember {
@@ -940,7 +941,7 @@ fun FolderPickerDialog(
 
     GlassDialog(
         onDismiss = onDismiss,
-        title = s("Escolher pasta de destino", "Choose destination folder", "Elegir carpeta de destino"),
+        title = title ?: s("Escolher pasta de destino", "Choose destination folder", "Elegir carpeta de destino"),
         confirmText = s("Selecionar", "Select", "Seleccionar"),
         onConfirm = { onSelect(currentDir) },
     ) {
