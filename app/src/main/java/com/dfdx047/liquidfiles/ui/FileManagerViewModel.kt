@@ -2163,7 +2163,8 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
 
-                        val baseName = if (entries.size == 1) {
+                        val baseName = XapkPacker.suggestOutputBaseName(context, resolvedPaths)
+                            ?: if (entries.size == 1) {
                             entries.first().name.substringBeforeLast('.').ifBlank { tr("pacote", "package", "paquete") }
                         } else {
                             entries.firstOrNull {

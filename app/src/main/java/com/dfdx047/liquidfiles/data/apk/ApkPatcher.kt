@@ -32,6 +32,12 @@ object ApkPatcher {
 
     private const val ASSET_DOC_PROVIDER_DEX = "docprovider/liquid_doc_provider.dex"
 
+    /** Sugestão de package para o clone (sempre válido para o PackageManager). */
+    fun suggestClonePackage(original: String?): String {
+        val base = original?.trim().orEmpty().ifBlank { "com.liquidfiles.app" }
+        return "$base.clone"
+    }
+
     suspend fun readManifestPackage(apkFile: File): Pair<String?, String?> = withContext(Dispatchers.IO) {
         runCatching {
             ZipFile(apkFile).use { zf ->

@@ -402,8 +402,7 @@ fun AddCloudDialog(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .fillMaxWidth(),  // rolagem fornecida pelo GlassDialog
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (step != AddCloudStep.PICKER) {

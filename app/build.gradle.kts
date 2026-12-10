@@ -90,6 +90,15 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests.all {
+            // Harness de bancada (ApkToolsHarnessTest / ArchiveHarnessTest): pasta de entrada opcional.
+            it.systemProperty("lf.apk.dir", System.getProperty("lf.apk.dir") ?: "")
+            it.systemProperty("lf.archive.dir", System.getProperty("lf.archive.dir") ?: "")
+            it.maxHeapSize = "1g"
+        }
+    }
+
     buildFeatures {
         compose = true
         aidl = true

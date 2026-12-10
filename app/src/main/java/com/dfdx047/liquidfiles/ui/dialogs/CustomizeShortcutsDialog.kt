@@ -78,8 +78,7 @@ fun CustomizeShortcutsDialog(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .fillMaxWidth(),  // rolagem fornecida pelo GlassDialog
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(

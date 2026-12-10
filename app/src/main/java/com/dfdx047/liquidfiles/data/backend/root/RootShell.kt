@@ -211,7 +211,7 @@ object RootShell {
     /** Processo `su -c` avulso — robusto, usado como fallback e para streams. */
     fun execDetached(cmd: String, timeoutMs: Long = 20000): ShellResult? = try {
         val p = ProcessBuilder(suCommand("-c", cmd)).start()
-        val outLines = mutableListOf<String>()
+        val outLines = java.util.Collections.synchronizedList(mutableListOf<String>())
         val errBuilder = StringBuilder()
         val tOut = Thread {
             try {
@@ -234,13 +234,15 @@ object RootShell {
             p.destroy()
             null
         } else {
-            tOut.join(500)
-            tErr.join(500)
+            // Processo terminou: as threads só precisam drenar o resto do pipe.
+            // 500ms era curto sob carga e devolvia listagens truncadas.
+            tOut.join(5000)
+            tErr.join(1000)
             val code = p.exitValue()
             if (code == 0 && cmd == "id -u" && outLines.joinToString("").trim() == "0") {
                 rootActiveCache = true
             }
-            ShellResult(code = code, out = outLines, err = errBuilder.toString())
+            ShellResult(code = code, out = synchronized(outLines) { outLines.toList() }, err = errBuilder.toString())
         }
     } catch (_: Exception) {
         null

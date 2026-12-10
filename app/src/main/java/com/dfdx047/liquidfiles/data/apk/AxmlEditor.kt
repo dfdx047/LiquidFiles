@@ -185,6 +185,18 @@ object AxmlEditor {
         parsed.getString(pkgAttr.rawValue) ?: parsed.getString(pkgAttr.data)
     }.getOrNull()
 
+    /** Lê `<manifest split="...">` (ex.: "config.arm64_v8a"); null no APK base. */
+    fun readSplitName(axmlBytes: ByteArray): String? = runCatching {
+        val parsed = parse(axmlBytes)
+        val manifestNode = parsed.nodes
+            .filterIsInstance<AxmlNode.StartElement>()
+            .firstOrNull { parsed.getString(it.name) == "manifest" }
+            ?: return@runCatching null
+        val attr = manifestNode.attributes.firstOrNull { parsed.getString(it.name) == "split" }
+            ?: return@runCatching null
+        (parsed.getString(attr.rawValue) ?: parsed.getString(attr.data))?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
     /** Lê o `android:label` textual de `<application>` quando for string direta no manifesto. */
     fun readApplicationLabel(axmlBytes: ByteArray): String? = runCatching {
         val parsed = parse(axmlBytes)

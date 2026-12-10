@@ -244,7 +244,8 @@ object XapkPacker {
             val splitId = if (file == baseApk) {
                 "base"
             } else {
-                deriveSplitId(file.nameWithoutExtension, index)
+                // Id real do split (<manifest split="config.xxhdpi">), padrão XAPK v2.
+                readSplitNameFromApk(file) ?: deriveSplitId(file.nameWithoutExtension, index)
             }
 
             ApkEntrySpec(
@@ -254,6 +255,27 @@ object XapkPacker {
             )
         }
     }
+
+    private fun readSplitNameFromApk(file: File): String? = runCatching {
+        java.util.zip.ZipFile(file).use { zf ->
+            val entry = zf.getEntry("AndroidManifest.xml") ?: return@use null
+            com.dfdx047.liquidfiles.data.apk.AxmlEditor.readSplitName(zf.getInputStream(entry).use { it.readBytes() })
+        }
+    }.getOrNull()
+
+    /**
+     * Nome sugerido para o `.xapk` a partir do APK base: "Rótulo_versão"
+     * (ex.: "Nekogram_13.4.4"), sem caracteres inválidos. Null se ilegível.
+     */
+    fun suggestOutputBaseName(context: Context, sourcePaths: List<String>): String? = runCatching {
+        val apkFiles = mutableListOf<File>()
+        collectSourceFiles(sourcePaths, apkFiles, mutableListOf())
+        if (apkFiles.isEmpty()) return@runCatching null
+        val meta = PackageInspector.readApkMetadata(context, selectBaseApk(apkFiles)) ?: return@runCatching null
+        val label = meta.appName.ifBlank { meta.packageName }.ifBlank { return@runCatching null }
+        val raw = if (meta.versionName.isNotBlank()) "${label}_${meta.versionName}" else label
+        raw.replace(Regex("""[\\/:*?"<>|\s]+"""), "_").trim('_').take(100).ifBlank { null }
+    }.getOrNull()
 
     private fun deriveSplitId(stem: String, index: Int): String {
         val normalized = stem

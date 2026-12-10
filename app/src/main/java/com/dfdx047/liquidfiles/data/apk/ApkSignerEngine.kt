@@ -61,21 +61,38 @@ object ApkSignerEngine {
             certs,
         ).build()
 
-        ApkSigner.Builder(listOf(signerConfig))
+        fun builder(minSdkOverride: Int?) = ApkSigner.Builder(listOf(signerConfig))
             .setInputApk(inputApk)
             .setOutputApk(outputApk)
             .setV1SigningEnabled(true)
             .setV2SigningEnabled(true)
             .setV3SigningEnabled(true)
-            .setMinSdkVersion(21)
+            .apply { if (minSdkOverride != null) setMinSdkVersion(minSdkOverride) }
             .build()
-            .sign()
+
+        // Sem setMinSdkVersion: o apksig lê o minSdk real do manifesto e escolhe
+        // os digests do v1 (SHA-1 p/ minSdk < 18). Forçar 21 gerava v1 inválido
+        // em APKs antigos (ex.: ZArchiver, minSdk 14).
+        try {
+            builder(null).sign()
+        } catch (e: java.security.InvalidKeyException) {
+            // Chave EC/ECDSA em APK com minSdk < 18: o v1 só é possível a partir do API 18.
+            if (e.message?.contains("minSdkVersion 18", ignoreCase = true) != true) throw e
+            outputApk.delete()
+            builder(18).sign()
+        }
     }
 
     private fun loadCustomKeystore(cfg: KeystoreConfig): Pair<PrivateKey, List<X509Certificate>> {
         val storePass = cfg.storePassword.toCharArray()
         val keyPass = cfg.keyPassword.ifEmpty { cfg.storePassword }.toCharArray()
-        val types = listOf("PKCS12", "JKS", "BKS", KeyStore.getDefaultType())
+        require(cfg.keystoreFile.isFile) { "Keystore not found: ${cfg.keystoreFile.absolutePath}" }
+        // .jks legado (0xFEEDFEED): o Android não tem provedor "JKS" — leitor próprio.
+        if (JksReader.isJks(cfg.keystoreFile)) {
+            return runCatching { JksReader.load(cfg.keystoreFile, cfg.keyAlias.trim(), keyPass) }
+                .getOrElse { JksReader.load(cfg.keystoreFile, cfg.keyAlias.trim(), storePass) }
+        }
+        val types = listOf("PKCS12", "BKS", KeyStore.getDefaultType()).distinct()
         var lastErr: Throwable? = null
 
         for (type in types) {
@@ -84,7 +101,9 @@ object ApkSignerEngine {
                 FileInputStream(cfg.keystoreFile).use { ks.load(it, storePass) }
                 val alias = cfg.keyAlias.ifBlank { ks.aliases().toList().firstOrNull().orEmpty() }
                 require(alias.isNotBlank()) { "Key alias not found" }
-                val key = ks.getKey(alias, keyPass) as? PrivateKey
+                // PKCS12 do keytool usa a mesma senha p/ store e chave: tenta as duas.
+                val key = (runCatching { ks.getKey(alias, keyPass) }.getOrNull()
+                    ?: ks.getKey(alias, storePass)) as? PrivateKey
                     ?: error("PrivateKey missing for alias $alias")
                 val chain = ks.getCertificateChain(alias)?.mapNotNull { it as? X509Certificate }
                     ?: listOfNotNull(ks.getCertificate(alias) as? X509Certificate)
