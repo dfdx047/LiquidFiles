@@ -2,6 +2,7 @@ package com.dfdx047.liquidfiles.data.backend.saf
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
@@ -30,15 +31,102 @@ class SafFileBackend(
 
     private fun treeRoot(): DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
 
-    /** Resolve um documento a partir do caminho relativo à raiz. */
-    fun documentFor(relPath: String): DocumentFile? {
-        val root = treeRoot() ?: return null
-        if (relPath.isEmpty()) return root
-        var current = root
-        for (segment in relPath.split("/").filter { it.isNotBlank() }) {
-            current = current.findFile(segment) ?: return null
+    /** Linha de uma consulta de filhos: tudo o que a listagem precisa, numa só ida ao provider. */
+    private data class ChildRow(
+        val documentId: String,
+        val name: String,
+        val mime: String,
+        val size: Long,
+        val lastModified: Long,
+    ) {
+        val isDirectory: Boolean get() = mime == DocumentsContract.Document.MIME_TYPE_DIR
+    }
+
+    /**
+     * Cache caminho-relativo → URI de PASTAS já resolvidas. Sem ele, cada
+     * operação refazia a cadeia de `findFile` desde a raiz — e `findFile`
+     * lista a pasta inteira fazendo uma consulta IPC por filho.
+     */
+    private val dirUriCache = java.util.concurrent.ConcurrentHashMap<String, Uri>()
+
+    private fun invalidateCache(relPath: String) {
+        val clean = relPath.trim('/')
+        if (clean.isEmpty()) {
+            dirUriCache.clear()
+            return
+        }
+        dirUriCache.keys.removeIf { it == clean || it.startsWith("$clean/") }
+    }
+
+    private fun docFromUri(uri: Uri): DocumentFile? = DocumentFile.fromTreeUri(context, uri)
+
+    /** Lista os filhos de [parentUri] com UMA consulta (id, nome, tipo, tamanho, data). */
+    private fun queryChildren(parentUri: Uri): List<ChildRow> {
+        val parentId = runCatching { DocumentsContract.getDocumentId(parentUri) }.getOrNull() ?: return emptyList()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        return runCatching {
+            resolver.query(childrenUri, projection, null, null, null)?.use { c ->
+                val out = ArrayList<ChildRow>(c.count.coerceAtLeast(0))
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    out += ChildRow(
+                        documentId = id,
+                        name = c.getString(1) ?: "?",
+                        mime = c.getString(2).orEmpty(),
+                        size = if (c.isNull(3)) 0L else c.getLong(3),
+                        lastModified = if (c.isNull(4)) 0L else c.getLong(4),
+                    )
+                }
+                out
+            }
+        }.getOrNull().orEmpty()
+    }
+
+    private fun childUri(row: ChildRow): Uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, row.documentId)
+
+    private fun findChildRow(parentUri: Uri, name: String): ChildRow? =
+        queryChildren(parentUri).firstOrNull { it.name == name }
+
+    /** Resolve a URI de [relPath] partindo da pasta-ancestral mais profunda já em cache. */
+    private fun uriFor(relPath: String): Uri? {
+        val root = treeRoot()?.uri ?: return null
+        val segments = relPath.split("/").filter { it.isNotBlank() }
+        if (segments.isEmpty()) return root
+        var depth = segments.size
+        var current: Uri? = null
+        while (depth > 0) {
+            current = dirUriCache[segments.subList(0, depth).joinToString("/")]
+            if (current != null) break
+            depth--
+        }
+        if (current == null) {
+            current = root
+            depth = 0
+        }
+        for (i in depth until segments.size) {
+            val row = findChildRow(current!!, segments[i]) ?: return null
+            current = childUri(row)
+            if (row.isDirectory) dirUriCache[segments.subList(0, i + 1).joinToString("/")] = current
         }
         return current
+    }
+
+    /** Resolve um documento a partir do caminho relativo à raiz. */
+    fun documentFor(relPath: String): DocumentFile? {
+        val uri = uriFor(relPath) ?: return null
+        val doc = docFromUri(uri) ?: return null
+        if (doc.exists()) return doc
+        // Cache velho (pasta apagada/renomeada fora do app): resolve de novo.
+        dirUriCache.clear()
+        val fresh = uriFor(relPath) ?: return null
+        return docFromUri(fresh)?.takeIf { it.exists() }
     }
 
     private fun joinPath(base: String, name: String): String =
@@ -63,22 +151,31 @@ class SafFileBackend(
         )
     }
 
+    private fun entryOf(row: ChildRow, relPath: String): BackendEntry = BackendEntry(
+        name = row.name,
+        path = relPath,
+        isDirectory = row.isDirectory,
+        size = if (row.isDirectory) -1 else row.size,
+        lastModified = row.lastModified,
+        createdAt = row.lastModified.takeIf { it > 0 },
+    )
+
     override suspend fun list(path: String): List<BackendEntry> = withContext(Dispatchers.IO) {
         val dir = documentFor(path) ?: return@withContext emptyList()
         if (!dir.isDirectory) return@withContext emptyList()
-        dir.listFiles().map { entryOf(it, joinPath(path, it.name ?: "?")) }
+        val clean = path.trim('/')
+        queryChildren(dir.uri).map { row ->
+            val rel = joinPath(clean, row.name)
+            if (row.isDirectory) dirUriCache[rel] = childUri(row)
+            entryOf(row, rel)
+        }
     }
 
     override suspend fun countChildren(path: String, includeHidden: Boolean): Int? =
         withContext(Dispatchers.IO) {
             val dir = documentFor(path) ?: return@withContext null
             if (!dir.isDirectory) return@withContext null
-            runCatching {
-                dir.listFiles().count { doc ->
-                    val name = doc.name
-                    includeHidden || (name != null && !name.startsWith("."))
-                }
-            }.getOrNull()
+            queryChildren(dir.uri).count { includeHidden || !it.name.startsWith(".") }
         }
 
     override suspend fun stat(path: String): BackendEntry? = withContext(Dispatchers.IO) {
@@ -90,8 +187,8 @@ class SafFileBackend(
         val (parentPath, name) = splitParentAndName(path)
         if (name.isEmpty()) return@withContext false
         val parent = documentFor(parentPath) ?: return@withContext false
-        if (parent.findFile(name)?.isDirectory == true) return@withContext true
-        parent.createDirectory(name) != null
+        if (findChildRow(parent.uri, name)?.isDirectory == true) return@withContext true
+        parent.createDirectory(name)?.also { dirUriCache[joinPath(parentPath.trim('/'), name)] = it.uri } != null
     }
 
     override suspend fun rename(path: String, newPath: String): Boolean = withContext(Dispatchers.IO) {
@@ -102,6 +199,7 @@ class SafFileBackend(
         val (oldParentPath, _) = splitParentAndName(cleanOld)
         val (newParentPath, newName) = splitParentAndName(cleanNew)
         if (newName.isEmpty()) return@withContext false
+        invalidateCache(cleanOld)
         if (newParentPath == oldParentPath) {
             doc.renameTo(newName)
         } else {
@@ -112,7 +210,9 @@ class SafFileBackend(
     }
 
     override suspend fun delete(path: String): Boolean = withContext(Dispatchers.IO) {
-        documentFor(path)?.delete() == true
+        val doc = documentFor(path)
+        invalidateCache(path)
+        doc?.delete() == true
     }
 
     override suspend fun copy(src: String, dst: String): Boolean = withContext(Dispatchers.IO) {
@@ -131,9 +231,16 @@ class SafFileBackend(
         val (dstParent, dstName) = splitParentAndName(cleanDst)
         if (srcParent == dstParent && dstName.isNotEmpty()) {
             val doc = documentFor(cleanSrc) ?: return@withContext false
+            invalidateCache(cleanSrc)
             if (doc.renameTo(dstName)) return@withContext true
         }
-        if (copy(cleanSrc, cleanDst)) documentFor(cleanSrc)?.delete() == true else false
+        if (copy(cleanSrc, cleanDst)) {
+            val doc = documentFor(cleanSrc)
+            invalidateCache(cleanSrc)
+            doc?.delete() == true
+        } else {
+            false
+        }
     }
 
     override suspend fun remountRw(): Boolean = false
@@ -152,18 +259,18 @@ class SafFileBackend(
             val dstDir = documentFor(cleanDst)
                 ?: documentFor(dstParentPath)?.createDirectory(dstName)
                 ?: error("destino criável não encontrado")
-            srcDoc.listFiles().forEach { child ->
-                val childName = child.name ?: "?"
-                copyRecursively(joinPath(cleanSrc, childName), joinPath(cleanDst, childName))
+            dirUriCache[cleanDst] = dstDir.uri
+            queryChildren(srcDoc.uri).forEach { child ->
+                copyRecursively(joinPath(cleanSrc, child.name), joinPath(cleanDst, child.name))
             }
         } else {
             val parent = documentFor(dstParentPath) ?: error("pasta destino ausente")
-            val existing = parent.findFile(dstName)
-            val target = existing ?: parent.createFile("application/octet-stream", dstName)
+            val existing = findChildRow(parent.uri, dstName)?.let { childUri(it) }
+            val target = existing ?: parent.createFile("application/octet-stream", dstName)?.uri
                 ?: error("falha ao criar arquivo")
             resolver.openInputStream(srcDoc.uri)?.use { input ->
-                resolver.openOutputStream(target.uri, "rwt")?.use { output ->
-                    input.copyTo(output, 64 * 1024)
+                resolver.openOutputStream(target, "rwt")?.use { output ->
+                    input.copyTo(output, 1024 * 1024)
                 } ?: error("sem stream de saída")
             } ?: error("sem stream de entrada")
         }
@@ -188,7 +295,7 @@ class SafFileBackend(
         val (parentPath, name) = splitParentAndName(path)
         if (name.isEmpty()) return@withContext false
         val parent = documentFor(parentPath) ?: return@withContext false
-        if (parent.findFile(name) != null) return@withContext false
+        if (findChildRow(parent.uri, name) != null) return@withContext false
         parent.createFile(mime.ifBlank { "application/octet-stream" }, name) != null
     }
 

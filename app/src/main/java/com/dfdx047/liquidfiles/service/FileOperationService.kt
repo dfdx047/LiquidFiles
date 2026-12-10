@@ -1,5 +1,10 @@
 package com.dfdx047.liquidfiles.service
 
+import com.dfdx047.liquidfiles.data.io.ProgressThrottle
+import com.dfdx047.liquidfiles.data.io.SpeedMeter
+import com.dfdx047.liquidfiles.data.io.TransferIo
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -173,7 +178,9 @@ class FileOperationService : Service() {
                 error = error?.let { it.message ?: it.toString() },
                 progress = if (finalStatus == TaskStatus.COMPLETED) 1f else t.progress,
                 speedBytesPerSec = 0L,
-                currentItemName = if (finalStatus == TaskStatus.COMPLETED) "" else t.currentItemName,
+                // Sem nenhum byte processado, o nome atual é só um rótulo de
+                // preparo ("Preparando…") — some para o cartão mostrar o destino.
+                currentItemName = if (finalStatus == TaskStatus.COMPLETED || t.bytesProcessed == 0L) "" else t.currentItemName,
                 conflict = null,
             )
         }
@@ -198,7 +205,7 @@ class FileOperationService : Service() {
     private suspend fun executeAppBatch(task: FileTask, ctx: TaskContext, op: AppBatchOp) {
         val pkgs = task.sourcePaths
         val total = pkgs.size.toLong().coerceAtLeast(1L)
-        TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, bytesProcessed = 0L, progress = 0f) }
+        TaskQueueManager.updateTask(task.id) { it.copy(totalBytes = total, bytesProcessed = 0L, progress = 0f, countsItems = true) }
         pkgs.forEachIndexed { index, pkg ->
             ensureRunning(task.id, ctx)
             TaskQueueManager.updateTask(task.id) { it.copy(currentItemName = pkg) }
@@ -296,6 +303,26 @@ class FileOperationService : Service() {
                 ),
             )
 
+            // MOVER no mesmo volume local: rename(2) atômico, sem percorrer a
+            // árvore para somar tamanhos nem copiar bytes. Só cai no fluxo
+            // completo (conflito, outro volume, outro backend) o que sobrar.
+            val pending = if (move) {
+                sources.filter { (backend, entry) -> !tryFastLocalRename(backend, entry, destBackend, task.destPath) }
+            } else {
+                sources
+            }
+            if (pending.isEmpty()) {
+                TaskQueueManager.updateTask(task.id) {
+                    it.copy(
+                        totalBytes = sources.size.toLong(),
+                        bytesProcessed = sources.size.toLong(),
+                        progress = 1f,
+                        countsItems = true,
+                    )
+                }
+                return
+            }
+
             TaskQueueManager.updateTask(task.id) {
                 it.copy(
                     totalBytes = 0L,
@@ -304,15 +331,15 @@ class FileOperationService : Service() {
                     currentItemName = tr("Calculando tamanho…", "Calculating size…", "Calculando tamaño…"),
                 )
             }
-            val sourceSizes = sources.map { (backend, entry) -> totalSizeOf(backend, entry) }
+            val sourceSizes = pending.map { (backend, entry) -> totalSizeOf(backend, entry) }
             val byteTotal = sourceSizes.sum()
             val countMode = byteTotal <= 0L
-            val effectiveTotal = if (countMode) sources.size.toLong().coerceAtLeast(1L) else byteTotal
+            val effectiveTotal = if (countMode) pending.size.toLong().coerceAtLeast(1L) else byteTotal
             TaskQueueManager.updateTask(task.id) {
-                it.copy(totalBytes = effectiveTotal, bytesProcessed = 0L, progress = 0f)
+                it.copy(totalBytes = effectiveTotal, bytesProcessed = 0L, progress = 0f, countsItems = countMode)
             }
 
-            sources.forEachIndexed { index, (backend, entry) ->
+            pending.forEachIndexed { index, (backend, entry) ->
                 processItem(
                     task = task,
                     ctx = ctx,
@@ -328,6 +355,25 @@ class FileOperationService : Service() {
         } finally {
             created.forEach { backend -> runCatching { backend.close() } }
         }
+    }
+
+    /**
+     * Mover rápido: só para LOCAL→LOCAL sem conflito no destino. `File.renameTo`
+     * é atômico no mesmo sistema de arquivos e falha (EXDEV) entre volumes —
+     * nesse caso devolve `false` e o item segue para cópia+remoção com progresso.
+     */
+    private suspend fun tryFastLocalRename(
+        srcBackend: FileBackend,
+        src: BackendEntry,
+        dstBackend: FileBackend,
+        dstDir: String,
+    ): Boolean {
+        if (srcBackend.mode != BackendMode.LOCAL || !sameNamespace(srcBackend, dstBackend)) return false
+        val target = joinPathFor(dstBackend, dstDir, src.name)
+        if (isSamePath(srcBackend, src.path, dstBackend, target)) return true
+        if (src.isDirectory && isDescendantPath(srcBackend, src.path, dstBackend, target)) return false
+        if (dstBackend.stat(target) != null) return false
+        return runCatching { dstBackend.rename(src.path, target) }.getOrDefault(false)
     }
 
     /**
@@ -399,9 +445,21 @@ class FileOperationService : Service() {
 
         val size = (precomputedSize ?: src.size).coerceAtLeast(0L)
 
-        // ---- MOVE no mesmo espaço de nomes: mv nativo (exceto MERGE em pastas existentes)
-        if (move && sameNamespace(srcBackend, dstBackend) && dstBackend.mode != BackendMode.SAF &&
-            resolution != ConflictResolution.MERGE
+        // ---- MOVE LOCAL: rename atômico; se falhar (outro volume), segue para
+        // cópia em streaming com progresso/cancelamento + remoção da origem.
+        if (move && srcBackend.mode == BackendMode.LOCAL && sameNamespace(srcBackend, dstBackend) &&
+            resolution != ConflictResolution.MERGE &&
+            runCatching { dstBackend.rename(src.path, targetPath) }.getOrDefault(false)
+        ) {
+            ctx.bytesProcessed += if (countMode) 1L else size
+            publishProgress(task.id, ctx, src.name, force = true)
+            return true
+        }
+
+        // ---- MOVE no mesmo espaço de nomes (root/shizuku/adb/smb…): mv nativo
+        // (exceto MERGE em pastas existentes)
+        if (move && srcBackend.mode != BackendMode.LOCAL && sameNamespace(srcBackend, dstBackend) &&
+            dstBackend.mode != BackendMode.SAF && resolution != ConflictResolution.MERGE
         ) {
             if (!dstBackend.move(src.path, targetPath)) error(
                 tr("Falha ao mover ${src.path}", "Failed to move ${src.path}", "Error al mover ${src.path}"),
@@ -412,7 +470,8 @@ class FileOperationService : Service() {
         }
 
         if (src.isDirectory) {
-            if (dstBackend.stat(targetPath) == null && !dstBackend.mkdir(targetPath)) {
+            val createdHere = dstBackend.stat(targetPath) == null
+            if (createdHere && !dstBackend.mkdir(targetPath)) {
                 error(
                     tr(
                         "Falha ao criar a pasta $targetPath",
@@ -422,15 +481,25 @@ class FileOperationService : Service() {
                 )
             }
             var allChildrenProcessed = true
-            for (child in srcBackend.list(src.path)) {
-                if (!processItem(task, ctx, srcBackend, child, dstBackend, targetPath, move, countMode = countMode)) {
-                    allChildrenProcessed = false
+            try {
+                for (child in srcBackend.list(src.path)) {
+                    if (!processItem(task, ctx, srcBackend, child, dstBackend, targetPath, move, countMode = countMode)) {
+                        allChildrenProcessed = false
+                    }
                 }
+            } catch (t: Throwable) {
+                // Cancelado/falhou: não deixa para trás a pasta vazia criada aqui.
+                if (createdHere) {
+                    runCatching {
+                        if (dstBackend.list(targetPath).isEmpty()) dstBackend.delete(targetPath)
+                    }
+                }
+                throw t
             }
             if (move && allChildrenProcessed) srcBackend.delete(src.path)
             return allChildrenProcessed
         } else {
-            copyFileWithProgress(task, ctx, srcBackend, src.path, dstBackend, targetPath, src.name)
+            copyFileWithProgress(task, ctx, srcBackend, src.path, dstBackend, targetPath, src.name, countMode)
             if (countMode) {
                 ctx.bytesProcessed += 1L
                 publishProgress(task.id, ctx, src.name, force = true)
@@ -496,7 +565,7 @@ class FileOperationService : Service() {
         return normDst.startsWith("$normSrc/")
     }
 
-    /** Copia um arquivo em chunks de 64 KB com progresso/velocidade e cancelamento limpo. */
+    /** Copia um arquivo (canal ou buffer de 1 MB) com progresso/velocidade e cancelamento limpo. */
     private suspend fun copyFileWithProgress(
         task: FileTask,
         ctx: TaskContext,
@@ -505,6 +574,7 @@ class FileOperationService : Service() {
         dstBackend: FileBackend,
         dstPath: String,
         displayName: String,
+        countMode: Boolean = false,
     ) {
         val input = srcBackend.openInputStream(srcPath) ?: error(
             tr("Falha ao abrir $srcPath", "Failed to open $srcPath", "Error al abrir $srcPath"),
@@ -516,28 +586,45 @@ class FileOperationService : Service() {
             )
         }
         publishProgress(task.id, ctx, displayName, force = true)
-        if (ctx.speedWindowStart == 0L) {
-            ctx.speedWindowStart = System.currentTimeMillis()
+        fun account(n: Long) {
+            // Em modo contagem o progresso é por item (somado em processItem).
+            if (!countMode) ctx.bytesProcessed += n
+            ctx.speedMeter.add(n)
+            ctx.speed = ctx.speedMeter.bytesPerSecond
+            publishProgress(task.id, ctx, displayName)
         }
         try {
             input.use { i ->
                 output.use { o ->
-                    val buffer = ByteArray(CHUNK_BYTES)
+                    // Arquivo→arquivo: FileChannel.transferTo (sendfile no
+                    // kernel, sem passar pelo heap) em blocos de 8 MB, com
+                    // progresso e Cancelar checados entre os blocos.
+                    val inCh = (i as? FileInputStream)?.channel
+                    val outCh = (o as? FileOutputStream)?.channel
+                    var copiedByChannel = 0L
+                    if (inCh != null && outCh != null) {
+                        val size = runCatching { inCh.size() }.getOrDefault(-1L)
+                        while (size > 0L && copiedByChannel < size) {
+                            ensureRunning(task.id, ctx)
+                            val n = inCh.transferTo(
+                                copiedByChannel,
+                                minOf(TransferIo.CHANNEL_CHUNK, size - copiedByChannel),
+                                outCh,
+                            )
+                            if (n <= 0L) break
+                            copiedByChannel += n
+                            account(n)
+                        }
+                        // Se o canal parou antes (raro), o stream continua dali.
+                        if (copiedByChannel > 0L) inCh.position(copiedByChannel)
+                    }
+                    val buffer = ByteArray(TransferIo.BUFFER_SIZE)
                     while (true) {
                         ensureRunning(task.id, ctx)
                         val read = i.read(buffer)
                         if (read < 0) break
                         o.write(buffer, 0, read)
-                        ctx.bytesProcessed += read
-                        ctx.speedWindowBytes += read
-                        val now = System.currentTimeMillis()
-                        val elapsed = now - ctx.speedWindowStart
-                        if (elapsed >= 250L) {
-                            ctx.speed = ctx.speedWindowBytes * 1000L / elapsed
-                            ctx.speedWindowBytes = 0L
-                            ctx.speedWindowStart = now
-                        }
-                        publishProgress(task.id, ctx, displayName)
+                        account(read.toLong())
                     }
                     o.flush()
                 }
@@ -690,6 +777,7 @@ class FileOperationService : Service() {
                 null, TaskStatus.CANCELLED -> throw TaskCancelledException()
                 TaskStatus.PAUSED -> {
                     ctx.speed = 0L
+                    ctx.speedMeter.reset()
                     delay(250)
                 }
                 TaskStatus.QUEUED -> {
@@ -709,9 +797,8 @@ class FileOperationService : Service() {
         currentItem: String?,
         force: Boolean = false,
     ) {
-        val now = System.currentTimeMillis()
-        if (!force && now - ctx.lastPublish < 120) return
-        ctx.lastPublish = now
+        val total = TaskQueueManager.taskById(taskId)?.totalBytes ?: 0L
+        if (!ctx.throttle.shouldEmit(ctx.bytesProcessed, total, force)) return
         TaskQueueManager.updateTask(taskId) { t ->
             val progress = if (t.totalBytes > 0) {
                 (ctx.bytesProcessed.toFloat() / t.totalBytes).coerceIn(0f, 1f)
@@ -968,18 +1055,16 @@ class FileOperationService : Service() {
 
     /** Estado mutável de progresso de UMA execução de tarefa. */
     private class TaskContext {
+        val throttle = ProgressThrottle(intervalMs = 80L, minStepFraction = 0.01)
         var bytesProcessed: Long = 0L
         var speed: Long = 0L
-        var lastPublish: Long = 0L
-        var speedWindowBytes: Long = 0L
-        var speedWindowStart: Long = 0L
+        val speedMeter = SpeedMeter(windowMs = 500L)
     }
 
     companion object {
         private const val CHANNEL_ID = "liquidfiles_tasks"
         private const val NOTIFICATION_ID = 4242
         private const val REQUEST_CANCEL = 1001
-        private const val CHUNK_BYTES = 512 * 1024
 
         const val ACTION_CANCEL = "com.dfdx047.liquidfiles.service.FileOperationService.CANCEL"
 

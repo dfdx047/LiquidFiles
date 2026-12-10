@@ -592,6 +592,7 @@ fun FilesScreen(
                     safFolders = settings.safFolders,
                     networkServers = networkServers,
                     cloudAccounts = cloudAccounts,
+                    volumes = ui.externalVolumes,
                     compact = compact,
                     onSelect = { viewModel.switchTab(it) },
                     onClose = { viewModel.closeTab(it) },
@@ -600,7 +601,7 @@ fun FilesScreen(
             }
 
             if (settings.showStorageCardTop) {
-                StorageCard(ui, compact = compact)
+                StorageCard(ui, compact = compact, onClick = { viewModel.showSheet() })
             }
 
             if (settings.showCategoryShortcutsTop &&
@@ -636,7 +637,7 @@ fun FilesScreen(
                     val panelId = panelTab.id
                     DualPanelSurface(
                         active = panelId == ui.activeTabId,
-                        label = tabLabel(panelTab, panelSafName),
+                        label = tabLabel(panelTab, panelSafName, ui.externalVolumes),
                         onActivate = { viewModel.switchTab(panelId) },
                         modifier = panelModifier,
                     ) {
@@ -838,7 +839,7 @@ fun FilesScreen(
             ClipboardActionBar(
                 clipboard = ui.clipboard,
                 destinationLabel = tab?.let { t ->
-                    t.currentPath.trimEnd('/').substringAfterLast('/').ifBlank { safRootName ?: t.currentPath.ifBlank { "/" } }
+                    tabLabel(t, safRootName, ui.externalVolumes)
                 }.orEmpty(),
                 onPaste = { viewModel.pasteHere() },
                 onCreateFolder = { dialog = FilesDialog.CreateFolder(enterAfter = true) },
@@ -2294,7 +2295,11 @@ private fun modeColor(mode: BackendMode, accent: Color): Color = when (mode) {
     BackendMode.CLOUD -> Color(0xFF818CF8)
 }
 
-private fun tabLabel(tab: BrowserTabState, safRootName: String?): String {
+private fun tabLabel(
+    tab: BrowserTabState,
+    safRootName: String?,
+    volumes: List<ExternalVolume> = emptyList(),
+): String {
     if (tab.mode == BackendMode.SAF) return safRootName ?: "SAF"
     if (tab.mode == BackendMode.SMB || tab.mode == BackendMode.FTP || tab.mode == BackendMode.CLOUD) {
         val last = tab.currentPath.trim('/').substringAfterLast('/')
@@ -2302,8 +2307,16 @@ private fun tabLabel(tab: BrowserTabState, safRootName: String?): String {
     }
     val path = tab.currentPath
     if (path == "/") return "Root /"
-    val last = path.trimEnd('/').substringAfterLast('/')
-    return last.ifBlank { tr("Início", "Home", "Inicio") }
+    return volumeRootLabel(path, volumes)
+        ?: path.trimEnd('/').substringAfterLast('/').ifBlank { tr("Início", "Home", "Inicio") }
+}
+
+/** "Interno" / rótulo do cartão quando [path] é a RAIZ de um volume (em vez de "0" ou "A228-9EAF"). */
+private fun volumeRootLabel(path: String, volumes: List<ExternalVolume>): String? {
+    val clean = path.trimEnd('/')
+    val internal = android.os.Environment.getExternalStorageDirectory().path.trimEnd('/')
+    if (clean == internal) return tr("Interno", "Internal", "Interno")
+    return volumes.firstOrNull { v -> v.path?.trimEnd('/') == clean }?.label
 }
 
 @Composable
@@ -2314,6 +2327,7 @@ private fun TabStrip(
     safFolders: List<SavedSafFolder>,
     networkServers: List<NetworkServer>,
     cloudAccounts: List<CloudAccount>,
+    volumes: List<ExternalVolume>,
     compact: Boolean,
     onSelect: (Int) -> Unit,
     onClose: (Int) -> Unit,
@@ -2366,7 +2380,7 @@ private fun TabStrip(
                     ) {
                         Box(Modifier.size(7.dp).background(color, CircleShape))
                         Text(
-                            text = tabLabel(tab, safName),
+                            text = tabLabel(tab, safName, volumes),
                             color = if (active) TextPrimary else TextSecondary,
                             style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                             maxLines = 1,
@@ -2406,7 +2420,7 @@ private fun TabStrip(
 // ---------------------------------------------------------------------- storage
 
 @Composable
-private fun StorageCard(ui: RootUiState, compact: Boolean) {
+private fun StorageCard(ui: RootUiState, compact: Boolean, onClick: () -> Unit = {}) {
     // Mostra o volume da aba ativa (cartão SD / USB OTG) em vez de sempre o interno.
     val activePath = ui.tabs.firstOrNull { it.id == ui.activeTabId }
         ?.takeIf { it.mode == BackendMode.LOCAL || it.mode == BackendMode.ROOT }
@@ -2420,7 +2434,11 @@ private fun StorageCard(ui: RootUiState, compact: Boolean) {
     LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 2.dp else 4.dp),
+            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 2.dp else 4.dp)
+            // Abre "Armazenamentos & Modos" — inclusive durante Mover/Copiar,
+            // quando a barra de colar cobre a barra inferior (ir ao cartão SD).
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
         contentPadding = PaddingValues(
             horizontal = 16.dp,

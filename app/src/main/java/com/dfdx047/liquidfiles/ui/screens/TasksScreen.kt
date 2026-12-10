@@ -301,12 +301,15 @@ private fun TaskCard(task: FileTask) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = buildString {
-                        if (task.totalBytes > 0) {
+                        if (task.countsItems) {
+                            append("${task.bytesProcessed} / ${task.totalBytes} ")
+                            append(s("itens", "items", "elementos"))
+                        } else if (task.totalBytes > 0) {
                             append("${formatSize(task.bytesProcessed)} / ${formatSize(task.totalBytes)}")
                         } else {
                             append(formatSize(task.bytesProcessed))
                         }
-                        val speed = formatSpeed(task.speedBytesPerSec)
+                        val speed = if (task.status == TaskStatus.RUNNING) formatSpeed(task.speedBytesPerSec) else ""
                         if (speed.isNotEmpty()) {
                             append(" · $speed")
                         }

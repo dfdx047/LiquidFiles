@@ -1,5 +1,7 @@
 package com.dfdx047.liquidfiles.data.packages
 
+import com.dfdx047.liquidfiles.data.io.ProgressThrottle
+import com.dfdx047.liquidfiles.data.io.TransferIo
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -118,7 +120,8 @@ class PackageInstallReceiver : BroadcastReceiver() {
 object XapkInstaller {
 
     const val ACTION_INSTALL_STATUS = "com.dfdx047.liquidfiles.action.PACKAGE_INSTALL_STATUS"
-    private const val COPY_BUFFER_SIZE = 64 * 1024
+    /** Streaming direto para a PackageInstaller.Session com buffer de 1 MB. */
+    private const val COPY_BUFFER_SIZE = TransferIo.BUFFER_SIZE
 
     private val _statusEvents = MutableSharedFlow<InstallStatusEvent>(extraBufferCapacity = 16)
     val statusEvents: SharedFlow<InstallStatusEvent> = _statusEvents.asSharedFlow()
@@ -157,6 +160,23 @@ object XapkInstaller {
      * - Cria sessão `MODE_FULL_INSTALL`, grava os APKs compatíveis e comita disparando a
      *   confirmação do sistema via [PackageInstallReceiver].
      */
+    /**
+     * Limita as atualizações de progresso (80 ms ou 1%, sempre na troca de
+     * split e no fim) — antes cada bloco disparava recomposição da UI.
+     */
+    private fun throttled(
+        cb: ((String, Long, Long) -> Unit)?,
+    ): ((String, Long, Long) -> Unit)? {
+        cb ?: return null
+        val throttle = ProgressThrottle()
+        var lastEntry: String? = null
+        return { entry, written, total ->
+            val changed = entry != lastEntry
+            lastEntry = entry
+            if (throttle.shouldEmit(written, total, force = changed)) cb(entry, written, total)
+        }
+    }
+
     suspend fun install(
         context: Context,
         archivePath: String,
@@ -164,6 +184,7 @@ object XapkInstaller {
         selectedSplitFileNames: Set<String>? = null,
         onProgress: ((currentEntry: String, bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
     ): InstallOutcome = withContext(Dispatchers.IO) {
+        val onProgress = throttled(onProgress)
         if (!canRequestPackageInstalls(context)) {
             return@withContext InstallOutcome.PermissionRequired(
                 buildInstallPermissionIntent(context)

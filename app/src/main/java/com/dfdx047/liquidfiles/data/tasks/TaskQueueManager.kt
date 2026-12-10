@@ -92,6 +92,8 @@ data class FileTask(
     /** Backend explícito de destino (ex.: SAF). */
     val destMode: BackendMode? = null,
     val destSafRootId: String? = null,
+    /** `true` quando [bytesProcessed]/[totalBytes] contam ITENS (tamanho desconhecido), não bytes. */
+    val countsItems: Boolean = false,
 ) {
     /** True enquanto a tarefa está rodando mas ainda calculando o total inicial. */
     val isIndeterminate: Boolean
