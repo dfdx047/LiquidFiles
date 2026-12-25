@@ -205,4 +205,44 @@ object LibArchiveReader {
             onEntryDone(info.path)
         }
     }
+
+    /** Extrai uma única entrada ([wantedNormalizedPath]) de RAR / `.tar.zst` para [outFile]. */
+    fun extractSingle(
+        file: File,
+        password: String?,
+        wantedNormalizedPath: String,
+        outFile: File,
+    ): Boolean = withArchive(file, password) { a ->
+        val buffer = ByteBuffer.allocateDirect(BUFFER_SIZE)
+        val heap = ByteArray(BUFFER_SIZE)
+        while (true) {
+            val entry = Archive.readNextHeader(a)
+            if (entry == 0L) break
+            val info = entryInfo(entry)
+            if (info.isDirectory || ArchiveBrowser.normalizeInternalPath(info.path) != wantedNormalizedPath) {
+                Archive.readDataSkip(a)
+                continue
+            }
+            if (info.isEncrypted) throw encryptedUnsupported()
+            outFile.parentFile?.mkdirs()
+            FileOutputStream(outFile).use { fos ->
+                val ch = fos.channel
+                while (true) {
+                    buffer.clear()
+                    Archive.readData(a, buffer)
+                    val n = buffer.position()
+                    if (n <= 0) break
+                    buffer.flip()
+                    if (ch != null) {
+                        while (buffer.hasRemaining()) ch.write(buffer)
+                    } else {
+                        buffer.get(heap, 0, n)
+                        fos.write(heap, 0, n)
+                    }
+                }
+            }
+            return@withArchive true
+        }
+        false
+    }
 }

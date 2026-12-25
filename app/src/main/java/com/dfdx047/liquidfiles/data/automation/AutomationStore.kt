@@ -2,7 +2,6 @@ package com.dfdx047.liquidfiles.data.automation
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -24,7 +23,6 @@ class AutomationStore(context: Context) {
     companion object {
         private val KEY_RULES = stringPreferencesKey("rules_json")
         private val KEY_HISTORY = stringPreferencesKey("history_json")
-        private val KEY_LAST_APP_OPEN_RUN = longPreferencesKey("last_app_open_run")
 
         /** Quantas execuções ficam no histórico. */
         const val HISTORY_LIMIT = 30
@@ -76,21 +74,5 @@ class AutomationStore(context: Context) {
 
     suspend fun clearHistory() {
         store.edit { it.remove(KEY_HISTORY) }
-    }
-
-    /**
-     * Debounce do gatilho "ao abrir o app": devolve `true` (e marca o horário)
-     * só se a última execução por abertura foi há pelo menos [minIntervalMs].
-     */
-    suspend fun claimAppOpenRun(now: Long, minIntervalMs: Long): Boolean {
-        var claimed = false
-        store.edit { prefs ->
-            val last = prefs[KEY_LAST_APP_OPEN_RUN] ?: 0L
-            if (now - last >= minIntervalMs) {
-                prefs[KEY_LAST_APP_OPEN_RUN] = now
-                claimed = true
-            }
-        }
-        return claimed
     }
 }

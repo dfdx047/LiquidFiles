@@ -1,5 +1,8 @@
 package com.dfdx047.liquidfiles.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
@@ -24,10 +27,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -43,6 +48,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -121,6 +128,8 @@ import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -171,6 +180,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.dfdx047.liquidfiles.R
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
@@ -199,6 +209,7 @@ import com.dfdx047.liquidfiles.ui.GlobalClipboardState
 import com.dfdx047.liquidfiles.ui.RootUiState
 import com.dfdx047.liquidfiles.ui.StorageInfo
 import com.dfdx047.liquidfiles.ui.SortBy
+import com.dfdx047.liquidfiles.ui.BreadcrumbSegment
 import com.dfdx047.liquidfiles.ui.BrowserTabState
 import com.dfdx047.liquidfiles.ui.crumbsFor
 import com.dfdx047.liquidfiles.ui.components.AutoHideTracker
@@ -231,6 +242,7 @@ import com.dfdx047.liquidfiles.ui.dialogs.FileActionsSheet
 import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassProgressBar
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
+import com.dfdx047.liquidfiles.ui.dialogs.OpenWithDialog
 import com.dfdx047.liquidfiles.ui.dialogs.PackageInspectorSheet
 import com.dfdx047.liquidfiles.ui.dialogs.RenameDialog
 import com.dfdx047.liquidfiles.ui.dialogs.SendToCloudDialog
@@ -239,6 +251,7 @@ import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
 import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import com.dfdx047.liquidfiles.ui.theme.LiquidViolet
 import com.dfdx047.liquidfiles.ui.theme.LocalGlassOpacity
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
@@ -464,11 +477,11 @@ fun FilesScreen(
                 val idx = images.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
                 onOpenImageViewer(images, idx)
             }
-            !entry.isDirectory && ArchiveFormat.fromFileName(entry.name) != null ->
+            liveTab.archiveContextPath == null && !entry.isDirectory && ArchiveFormat.fromFileName(entry.name) != null ->
                 viewModel.openArchive(entry.path)
             liveTab.archiveContextPath == null && !entry.isDirectory && isEditableTextName(entry.name) ->
                 onOpenTextEditor(entry)
-            else -> viewModel.openEntry(entry)
+            else -> viewModel.openEntry(entry, context)
         }
     }
 
@@ -493,11 +506,20 @@ fun FilesScreen(
     }
     val supportsMetadata = tab?.mode == BackendMode.ROOT || tab?.mode == BackendMode.SHIZUKU
 
+    fun copyPathToClipboard(path: String) {
+        val clean = path.trim()
+        if (clean.isEmpty()) return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("path", clean))
+        viewModel.showMessage(context.xmlString(R.string.breadcrumb_path_copied, clean))
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 // Container pai acompanha o conteúdo sem "pulo seco" quando a
                 // barra superior recolhe/estende ao rolar
                 .animateContentSize(
@@ -528,7 +550,14 @@ fun FilesScreen(
                     isGridView = isStorageGrid,
                     detailLevel = settings.detailLevel,
                     onBack = { viewModel.goBack() },
-                    onJump = { viewModel.jumpTo(it) },
+                    onJumpSegment = { seg ->
+                        if (seg.isArchiveSegment) {
+                            viewModel.navigateArchiveTo(seg.archiveInternalDir)
+                        } else {
+                            viewModel.jumpTo(seg.navPath)
+                        }
+                    },
+                    onCopyPath = { copyPathToClipboard(it) },
                     onToggleSearch = {
                         if (searchExpanded) {
                             searchExpanded = false
@@ -637,10 +666,15 @@ fun FilesScreen(
                             ?: cloudAccounts.firstOrNull { it.id == id }?.displayName
                     }
                     val panelId = panelTab.id
+                    val panelCopyPath = remember(panelTab, panelSafName, ui.externalVolumes) {
+                        crumbsFor(panelTab, panelSafName, ui.externalVolumes).lastOrNull()?.copyPath
+                            ?: panelTab.currentPath
+                    }
                     DualPanelSurface(
                         active = panelId == ui.activeTabId,
                         label = tabLabel(panelTab, panelSafName, ui.externalVolumes),
                         onActivate = { viewModel.switchTab(panelId) },
+                        onCopyPath = { copyPathToClipboard(panelCopyPath) },
                         modifier = panelModifier,
                     ) {
                         FileList(
@@ -1208,7 +1242,8 @@ fun FilesScreen(
             hasCloudAccounts = cloudAccounts.isNotEmpty(),
             onAction = { action ->
                 when (action) {
-                    FileAction.OPEN -> viewModel.openEntry(entry)
+                    FileAction.OPEN -> viewModel.openEntry(entry, context)
+                    FileAction.OPEN_WITH -> viewModel.openEntryWithDialog(entry, context)
                     FileAction.COPY -> viewModel.beginTransferForEntries(listOf(entry), move = false)
                     FileAction.MOVE -> viewModel.beginTransferForEntries(listOf(entry), move = true)
                     FileAction.OPEN_AS_TEXT -> onOpenTextEditor(entry)
@@ -1270,6 +1305,16 @@ fun FilesScreen(
         )
     }
 
+    // Diálogo "Abrir com" (escolha "Apenas uma vez" / "Sempre" + limpar padrão)
+    ui.pendingOpenWith?.let { target ->
+        OpenWithDialog(
+            target = target,
+            onDismiss = { viewModel.dismissOpenWith() },
+            onOpen = { candidate, always -> viewModel.openWithCandidate(candidate, always, context) },
+            onClearDefault = { viewModel.clearDefaultForOpenWith() },
+        )
+    }
+
     // ------------------------------------------------------------ diálogos
     when (val d = dialog) {
         is FilesDialog.CreateFolder -> CreateFolderDialog(
@@ -1319,6 +1364,7 @@ fun FilesScreen(
  * Configurações — sem cápsula expansível (que cortava o nome da pasta).
  * Em modo compacto/horizontal os paddings encolhem para liberar área útil.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TopBar(
     tab: BrowserTabState?,
@@ -1329,7 +1375,8 @@ private fun TopBar(
     isGridView: Boolean,
     detailLevel: DetailLevel,
     onBack: () -> Unit,
-    onJump: (String) -> Unit,
+    onJumpSegment: (BreadcrumbSegment) -> Unit,
+    onCopyPath: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onToggleGrid: () -> Unit,
     onSetDetailLevel: (DetailLevel) -> Unit,
@@ -1361,7 +1408,7 @@ private fun TopBar(
     // Altura da janela da Activity (lida FORA do Popup: dentro dele LocalView é a janela do popup).
     val rootHeightPx = LocalView.current.rootView.height
 
-    LaunchedEffect(tab?.id, tab?.currentPath, tab?.archiveInternalDir) {
+    LaunchedEffect(tab?.id, tab?.currentPath, tab?.archiveContextPath, tab?.archiveInternalDir) {
         delay(50)
         crumbScroll.animateScrollTo(crumbScroll.maxValue)
     }
@@ -1429,6 +1476,11 @@ private fun TopBar(
             )
 
             // Breadcrumb respirável em pílula única com auto-scroll para o fim
+            // Toque simples navega; pressionar e segurar (long-press) abre menu "Copiar caminho"
+            val haptic = LocalHapticFeedback.current
+            var menuSegmentIndex by remember(tab?.id, tab?.currentPath, tab?.archiveContextPath, tab?.archiveInternalDir) {
+                mutableStateOf<Int?>(null)
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1437,37 +1489,85 @@ private fun TopBar(
                 Row(
                     modifier = Modifier
                         .horizontalScroll(crumbScroll)
-                        .padding(
-                            horizontal = if (compact) 12.dp else 14.dp,
-                            vertical = if (compact) 7.dp else 10.dp,
-                        ),
+                        .padding(horizontal = if (compact) 10.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (tab != null) {
                         val crumbs = crumbsFor(tab, safRootName, externalVolumes)
-                        crumbs.forEachIndexed { index, (label, path) ->
+                        crumbs.forEachIndexed { index, segment ->
                             if (index > 0) {
                                 Icon(
                                     imageVector = Icons.Rounded.ChevronRight,
                                     contentDescription = null,
                                     tint = TextSecondary.copy(alpha = 0.5f),
                                     modifier = Modifier
-                                        .padding(horizontal = 2.dp)
+                                        .padding(horizontal = 1.dp)
                                         .size(15.dp),
                                 )
                             }
                             val isLast = index == crumbs.lastIndex
-                            Text(
-                                text = label,
-                                color = if (isLast) TextPrimary else TextSecondary,
-                                fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { onJump(path) }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .combinedClickable(
+                                            onClick = { onJumpSegment(segment) },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                menuSegmentIndex = index
+                                            },
+                                        )
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = segment.label,
+                                        color = if (isLast) TextPrimary else TextSecondary,
+                                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuSegmentIndex == index,
+                                    onDismissRequest = { menuSegmentIndex = null },
+                                    containerColor = palette.surface.copy(alpha = 0.96f),
+                                    shape = RoundedCornerShape(16.dp),
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    text = xmlString(R.string.breadcrumb_copy_path),
+                                                    color = TextPrimary,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                Text(
+                                                    text = segment.copyPath,
+                                                    color = TextSecondary,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = null,
+                                                tint = palette.accent,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
+                                        onClick = {
+                                            menuSegmentIndex = null
+                                            onCopyPath(segment.copyPath)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                     if (tab?.isLoading == true) {
@@ -1825,46 +1925,89 @@ private fun LiquidPopupMenuItem(
  * Superfície de um dos dois painéis do "Painel Duplo": etiqueta com o nome da
  * pasta, borda de destaque no painel ativo e toque para ativá-lo.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DualPanelSurface(
     active: Boolean,
     label: String,
     onActivate: () -> Unit,
+    onCopyPath: () -> Unit = {},
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val palette = LocalLiquidPalette.current
+    val haptic = LocalHapticFeedback.current
+    var headerMenuOpen by remember { mutableStateOf(false) }
     Column(modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .background(
-                        if (active) palette.accent else TextSecondary.copy(alpha = 0.45f),
-                        CircleShape,
-                    ),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                color = if (active) TextPrimary else TextSecondary,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (active) {
+        Box {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .combinedClickable(
+                        onClick = onActivate,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            headerMenuOpen = true
+                        },
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .background(
+                            if (active) palette.accent else TextSecondary.copy(alpha = 0.45f),
+                            CircleShape,
+                        ),
+                )
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    text = s("ATIVO", "ACTIVE", "ACTIVO"),
-                    color = palette.accent,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = label,
+                    color = if (active) TextPrimary else TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (active) {
+                    Text(
+                        text = s("ATIVO", "ACTIVE", "ACTIVO"),
+                        color = palette.accent,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            DropdownMenu(
+                expanded = headerMenuOpen,
+                onDismissRequest = { headerMenuOpen = false },
+                containerColor = palette.surface.copy(alpha = 0.96f),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = xmlString(R.string.breadcrumb_copy_path),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        headerMenuOpen = false
+                        onCopyPath()
+                    },
                 )
             }
         }

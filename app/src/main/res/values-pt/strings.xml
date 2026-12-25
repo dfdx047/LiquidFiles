@@ -18,4 +18,40 @@
     <string name="storage_advanced_access">Acesso Avançado</string>
     <string name="storage_privileges_live">Privilégios — Status ao Vivo</string>
     <string name="storage_quick_utilities">Utilitários rápidos</string>
+
+    <!-- Copiar caminho no breadcrumb -->
+    <string name="breadcrumb_copy_path">Copiar caminho</string>
+    <string name="breadcrumb_path_copied">Caminho copiado: %1$s</string>
+
+    <!-- Abrir com e apps padrão -->
+    <string name="open_with_title">Abrir com</string>
+    <string name="open_with_action">Abrir com…</string>
+    <string name="open_with_just_once">Apenas uma vez</string>
+    <string name="open_with_always">Sempre</string>
+    <string name="open_with_no_apps">Nenhum app compatível encontrado para abrir este arquivo</string>
+    <string name="open_with_failed">Não foi possível abrir este arquivo com o app selecionado</string>
+    <string name="open_with_clear_default">Limpar app padrão</string>
+    <string name="open_with_current_default">Padrão: %1$s</string>
+    <string name="default_apps_section">APPS PADRÃO</string>
+    <string name="default_apps_title">Apps padrão</string>
+    <string name="default_apps_subtitle">Gerencie apps escolhidos com \"Sempre\" ao abrir arquivos</string>
+    <string name="default_apps_empty">Nenhum app padrão salvo</string>
+    <string name="default_apps_clear_all">Limpar apps padrão</string>
+    <string name="default_apps_cleared">Apps padrão limpos</string>
+    <string name="default_apps_remove_one">Remover</string>
+    <string name="default_apps_category_video">Vídeos</string>
+    <string name="default_apps_category_audio">Áudio</string>
+    <string name="default_apps_category_image">Imagens</string>
+    <string name="default_apps_category_pdf">Documentos PDF</string>
+    <string name="default_apps_category_text">Arquivos de texto</string>
+
+    <!-- Navegação em compactados -->
+    <string name="archive_opening_entry">Abrindo %1$s…</string>
+    <string name="archive_extract_entry_error">Não foi possível abrir o item dentro do arquivo compactado</string>
+
+    <!-- Operações em segundo plano -->
+    <string name="notif_cancelling">Cancelando…</string>
+
+    <!-- Automação -->
+    <string name="automation_subfolders_badge">+ subpastas</string>
 </resources>

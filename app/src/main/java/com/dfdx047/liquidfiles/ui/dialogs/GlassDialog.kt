@@ -13,6 +13,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,7 +58,7 @@ import kotlinx.coroutines.launch
  * Base de diálogo "vidro fosco" sobre fundo escurecido, com transição suave
  * ao abrir (fade + escala + slide) e ao fechar (fade + escala).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GlassDialog(
     onDismiss: () -> Unit,
@@ -66,6 +68,8 @@ fun GlassDialog(
     confirmEnabled: Boolean = true,
     danger: Boolean = false,
     dismissText: String? = null,
+    secondaryText: String? = null,
+    onSecondary: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val resolvedDismiss = dismissText ?: s("Cancelar", "Cancel", "Cancelar")
@@ -137,17 +141,23 @@ fun GlassDialog(
                         content()
                     }
                     Spacer(Modifier.height(22.dp))
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (resolvedDismiss.isNotEmpty()) {
                             GlassButton(
                                 text = resolvedDismiss,
                                 onClick = { requestDismiss() },
                             )
-                            Spacer(Modifier.width(10.dp))
+                        }
+                        if (!secondaryText.isNullOrEmpty() && onSecondary != null) {
+                            GlassButton(
+                                text = secondaryText,
+                                onClick = onSecondary,
+                                enabled = confirmEnabled && !closing,
+                            )
                         }
                         GlassButton(
                             text = confirmText,

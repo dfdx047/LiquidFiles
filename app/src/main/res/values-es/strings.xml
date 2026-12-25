@@ -18,4 +18,40 @@
     <string name="storage_advanced_access">Acceso Avanzado</string>
     <string name="storage_privileges_live">Privilegios — Estado en Vivo</string>
     <string name="storage_quick_utilities">Utilidades rápidas</string>
+
+    <!-- Copiar ruta en la barra de directorio -->
+    <string name="breadcrumb_copy_path">Copiar ruta</string>
+    <string name="breadcrumb_path_copied">Ruta copiada: %1$s</string>
+
+    <!-- Abrir con y apps predeterminadas -->
+    <string name="open_with_title">Abrir con</string>
+    <string name="open_with_action">Abrir con…</string>
+    <string name="open_with_just_once">Solo una vez</string>
+    <string name="open_with_always">Siempre</string>
+    <string name="open_with_no_apps">No se encontró ninguna app compatible para abrir este archivo</string>
+    <string name="open_with_failed">No se pudo abrir este archivo con la app seleccionada</string>
+    <string name="open_with_clear_default">Borrar app predeterminada</string>
+    <string name="open_with_current_default">Predeterminada: %1$s</string>
+    <string name="default_apps_section">APPS PREDETERMINADAS</string>
+    <string name="default_apps_title">Apps predeterminadas</string>
+    <string name="default_apps_subtitle">Administra las apps elegidas con \"Siempre\" al abrir archivos</string>
+    <string name="default_apps_empty">No hay apps predeterminadas guardadas</string>
+    <string name="default_apps_clear_all">Borrar apps predeterminadas</string>
+    <string name="default_apps_cleared">Apps predeterminadas borradas</string>
+    <string name="default_apps_remove_one">Quitar</string>
+    <string name="default_apps_category_video">Videos</string>
+    <string name="default_apps_category_audio">Audio</string>
+    <string name="default_apps_category_image">Imágenes</string>
+    <string name="default_apps_category_pdf">Documentos PDF</string>
+    <string name="default_apps_category_text">Archivos de texto</string>
+
+    <!-- Navegación en archivos comprimidos -->
+    <string name="archive_opening_entry">Abriendo %1$s…</string>
+    <string name="archive_extract_entry_error">No se pudo abrir el elemento dentro del archivo comprimido</string>
+
+    <!-- Operaciones en segundo plano -->
+    <string name="notif_cancelling">Cancelando…</string>
+
+    <!-- Automatización -->
+    <string name="automation_subfolders_badge">+ subcarpetas</string>
 </resources>

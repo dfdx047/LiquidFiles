@@ -18,4 +18,40 @@
     <string name="storage_advanced_access">Advanced Access</string>
     <string name="storage_privileges_live">Privileges — Live Status</string>
     <string name="storage_quick_utilities">Quick utilities</string>
+
+    <!-- Breadcrumb copy path -->
+    <string name="breadcrumb_copy_path">Copy path</string>
+    <string name="breadcrumb_path_copied">Path copied: %1$s</string>
+
+    <!-- Open with & default apps -->
+    <string name="open_with_title">Open with</string>
+    <string name="open_with_action">Open with…</string>
+    <string name="open_with_just_once">Just once</string>
+    <string name="open_with_always">Always</string>
+    <string name="open_with_no_apps">No compatible app found to open this file</string>
+    <string name="open_with_failed">Could not open this file with the selected app</string>
+    <string name="open_with_clear_default">Clear saved default</string>
+    <string name="open_with_current_default">Default: %1$s</string>
+    <string name="default_apps_section">DEFAULT APPS</string>
+    <string name="default_apps_title">Default apps</string>
+    <string name="default_apps_subtitle">Manage apps chosen with \"Always\" when opening files</string>
+    <string name="default_apps_empty">No default apps saved</string>
+    <string name="default_apps_clear_all">Clear default apps</string>
+    <string name="default_apps_cleared">Default apps cleared</string>
+    <string name="default_apps_remove_one">Remove</string>
+    <string name="default_apps_category_video">Videos</string>
+    <string name="default_apps_category_audio">Audio</string>
+    <string name="default_apps_category_image">Images</string>
+    <string name="default_apps_category_pdf">PDF documents</string>
+    <string name="default_apps_category_text">Text files</string>
+
+    <!-- Archive browsing -->
+    <string name="archive_opening_entry">Opening %1$s…</string>
+    <string name="archive_extract_entry_error">Could not open entry inside archive</string>
+
+    <!-- Background operations -->
+    <string name="notif_cancelling">Cancelling…</string>
+
+    <!-- Automation -->
+    <string name="automation_subfolders_badge">+ subfolders</string>
 </resources>

@@ -81,6 +81,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dfdx047.liquidfiles.R
 import com.dfdx047.liquidfiles.data.archive.ArchiveFormat
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
@@ -96,6 +97,7 @@ import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.liquidGlass
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -239,7 +241,7 @@ fun CreateFileDialog(
 
 /** Ações do menu de contexto de um arquivo/pasta. */
 enum class FileAction {
-    OPEN, COPY, MOVE, OPEN_AS_TEXT, COMPRESS,
+    OPEN, OPEN_WITH, COPY, MOVE, OPEN_AS_TEXT, COMPRESS,
     /** Etapa 4: extrai um arquivo compactado (visível só para formatos reconhecidos). */
     EXTRACT,
     RENAME, DETAILS, DELETE, INSTALL,
@@ -422,6 +424,12 @@ fun FileActionsSheet(
                 ) {
                     val fileRows = buildList {
                         if (!entry.isDirectory) {
+                            add(
+                                Triple(
+                                    Icons.Rounded.OpenInNew,
+                                    xmlString(R.string.open_with_action),
+                                ) { onAction(FileAction.OPEN_WITH); onDismiss() },
+                            )
                             add(
                                 Triple(
                                     Icons.Rounded.Description,

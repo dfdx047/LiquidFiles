@@ -3,13 +3,12 @@ package com.dfdx047.liquidfiles.ui.components
 import android.graphics.Bitmap
 import android.media.ThumbnailUtils
 import android.net.Uri
-import android.os.Build
+import android.os.CancellationSignal
 import android.util.LruCache
 import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Image
@@ -33,10 +32,17 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Collections
 import java.util.Locale
+import kotlin.coroutines.resume
 
 /** Extensões de imagem suportadas pelo visualizador embutido e miniaturas Coil 3. */
 val VIEWABLE_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")
@@ -99,9 +105,53 @@ fun MediaThumbnail(
     }
 }
 
-private val videoThumbCache = LruCache<String, Bitmap>(64)
+/**
+ * Cache de miniaturas de vídeo limitado em memória (~16 MB) — evita acúmulo de
+ * bitmaps grandes em listas longas.
+ */
+private val videoThumbCache = object : LruCache<String, Bitmap>(16 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int =
+        (value.allocationByteCount / 1024).coerceAtLeast(1)
+}
 
-/** Miniatura de vídeo com cache em memória (MediaStore.loadThumbnail + fallback). */
+/** Cache negativo limitado: impede re-decodificação infinita de vídeos sem frame válido. */
+private val videoThumbFailedKeys: MutableSet<String> = Collections.synchronizedSet(
+    object : LinkedHashMap<String, Boolean>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 256
+    }.keys,
+)
+
+/**
+ * Limita a decodificação de miniaturas de vídeo a no máximo 2 sessões
+ * simultâneas para nunca exaurir o pool de decoders de hardware (MediaCodec /
+ * MediaMetadataRetriever) nem deixar o aparelho lento ao listar/abrir vídeos.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private val videoThumbDispatcher = Dispatchers.IO.limitedParallelism(2)
+private val videoThumbSemaphore = Semaphore(permits = 2)
+
+/**
+ * Executa [block] passando um [CancellationSignal] acoplado ao cancelamento da
+ * coroutine (ao rolar a lista ou sair da tela, o decoder nativo é abortado
+ * imediatamente em vez de continuar vazando CPU/MediaCodec em segundo plano).
+ */
+private suspend fun <T : Any> runWithCancellationSignal(block: (CancellationSignal) -> T?): T? =
+    suspendCancellableCoroutine { cont ->
+        val signal = CancellationSignal()
+        cont.invokeOnCancellation { signal.cancel() }
+        try {
+            val res = block(signal)
+            if (cont.isActive) cont.resume(res)
+        } catch (t: Throwable) {
+            if (t is android.os.OperationCanceledException || signal.isCanceled) {
+                if (cont.isActive) cont.cancel(CancellationException("Thumbnail cancelled"))
+            } else if (cont.isActive) {
+                cont.resume(null)
+            }
+        }
+    }
+
+/** Miniatura de vídeo com cache em memória, limite de decoders e cancelamento real. */
 @Composable
 fun VideoThumbnail(
     contentUri: Uri,
@@ -114,37 +164,35 @@ fun VideoThumbnail(
     val context = LocalContext.current
     val cacheKey = "$filePath|$thumbnailSizePx"
     val bmp by produceState<Bitmap?>(initialValue = videoThumbCache.get(cacheKey), cacheKey) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                val loaded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    runCatching {
-                        context.contentResolver.loadThumbnail(
-                            contentUri,
-                            Size(thumbnailSizePx, thumbnailSizePx),
-                            null,
-                        )
-                    }.getOrNull()
-                } else {
-                    null
-                } ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    runCatching {
-                        ThumbnailUtils.createVideoThumbnail(
-                            File(filePath),
-                            Size(thumbnailSizePx, thumbnailSizePx),
-                            null,
-                        )
-                    }.getOrNull()
-                } else {
-                    @Suppress("DEPRECATION")
-                    runCatching {
-                        ThumbnailUtils.createVideoThumbnail(
-                            filePath,
-                            android.provider.MediaStore.Video.Thumbnails.MINI_KIND,
-                        )
-                    }.getOrNull()
+        if (value == null && cacheKey !in videoThumbFailedKeys) {
+            value = videoThumbSemaphore.withPermit {
+                videoThumbCache.get(cacheKey)?.let { return@withPermit it }
+                withContext(videoThumbDispatcher) {
+                    val loaded = runWithCancellationSignal { signal ->
+                        val fromStore = runCatching {
+                            context.contentResolver.loadThumbnail(
+                                contentUri,
+                                Size(thumbnailSizePx, thumbnailSizePx),
+                                signal,
+                            )
+                        }.getOrNull()
+                        if (fromStore != null || signal.isCanceled) return@runWithCancellationSignal fromStore
+
+                        runCatching {
+                            ThumbnailUtils.createVideoThumbnail(
+                                File(filePath),
+                                Size(thumbnailSizePx, thumbnailSizePx),
+                                signal,
+                            )
+                        }.getOrNull()
+                    }
+                    if (loaded != null) {
+                        videoThumbCache.put(cacheKey, loaded)
+                    } else {
+                        videoThumbFailedKeys.add(cacheKey)
+                    }
+                    loaded
                 }
-                if (loaded != null) videoThumbCache.put(cacheKey, loaded)
-                loaded
             }
         }
     }

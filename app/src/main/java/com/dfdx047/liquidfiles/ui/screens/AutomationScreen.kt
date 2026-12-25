@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dfdx047.liquidfiles.R
 import com.dfdx047.liquidfiles.data.automation.AutomationEngine
 import com.dfdx047.liquidfiles.data.automation.AutomationPresets
 import com.dfdx047.liquidfiles.data.automation.AutomationRule
@@ -83,6 +85,7 @@ import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -170,7 +173,8 @@ fun AutomationScreen(onClose: () -> Unit, onFinished: () -> Unit = {}) {
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .displayCutoutPadding(),
+            .displayCutoutPadding()
+            .imePadding(),
     ) {
         // ------------------------------------------------------------ top bar
         Row(
@@ -403,7 +407,12 @@ private fun RuleCard(
                 Column(Modifier.weight(1f)) {
                     Text(rule.name, color = TextPrimary, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(AutomationRunner.summary(rule), color = TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(triggerText(rule), color = palette.accent, style = MaterialTheme.typography.labelSmall)
+                    val triggerLine = if (rule.includeSubfolders) {
+                        "${triggerText(rule)} · ${xmlString(R.string.automation_subfolders_badge)}"
+                    } else {
+                        triggerText(rule)
+                    }
+                    Text(triggerLine, color = palette.accent, style = MaterialTheme.typography.labelSmall)
                 }
                 Switch(
                     checked = rule.enabled,
@@ -561,22 +570,23 @@ private fun FolderField(path: String, placeholder: String, onChange: (String) ->
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuleEditorDialog(initial: AutomationRule, onDismiss: () -> Unit, onSave: (AutomationRule) -> Unit) {
-    var name by remember { mutableStateOf(initial.name) }
-    var sourceDir by remember { mutableStateOf(initial.sourceDir) }
-    var includeSub by remember { mutableStateOf(initial.includeSubfolders) }
-    var extensions by remember { mutableStateOf(initial.extensions.joinToString(", ")) }
-    var prefix by remember { mutableStateOf(initial.namePrefix) }
-    var contains by remember { mutableStateOf(initial.nameContains) }
-    var minAge by remember { mutableStateOf(initial.minAgeHours) }
-    var action by remember { mutableStateOf(initial.action) }
-    var destDir by remember { mutableStateOf(initial.destDir) }
-    var pattern by remember { mutableStateOf(initial.renamePattern) }
-    var conflict by remember { mutableStateOf(initial.conflict) }
-    var onOpen by remember { mutableStateOf(RuleTrigger.ON_APP_OPEN in initial.triggers) }
-    var periodic by remember { mutableStateOf(RuleTrigger.PERIODIC in initial.triggers) }
-    var period by remember { mutableStateOf(initial.periodHours) }
-    var picking by remember { mutableStateOf<String?>(null) } // "src" | "dst"
+    var name by remember(initial.id) { mutableStateOf(initial.name) }
+    var sourceDir by remember(initial.id) { mutableStateOf(initial.sourceDir) }
+    var includeSub by remember(initial.id) { mutableStateOf(initial.includeSubfolders) }
+    var extensions by remember(initial.id) { mutableStateOf(initial.extensions.joinToString(", ")) }
+    var prefix by remember(initial.id) { mutableStateOf(initial.namePrefix) }
+    var contains by remember(initial.id) { mutableStateOf(initial.nameContains) }
+    var minAge by remember(initial.id) { mutableStateOf(initial.minAgeHours) }
+    var action by remember(initial.id) { mutableStateOf(initial.action) }
+    var destDir by remember(initial.id) { mutableStateOf(initial.destDir) }
+    var pattern by remember(initial.id) { mutableStateOf(initial.renamePattern) }
+    var conflict by remember(initial.id) { mutableStateOf(initial.conflict) }
+    var onOpen by remember(initial.id) { mutableStateOf(RuleTrigger.ON_APP_OPEN in initial.triggers) }
+    var periodic by remember(initial.id) { mutableStateOf(RuleTrigger.PERIODIC in initial.triggers) }
+    var period by remember(initial.id) { mutableStateOf(initial.periodHours) }
+    var picking by remember(initial.id) { mutableStateOf<String?>(null) } // "src" | "dst"
 
+    val effectiveDestDir = if (action == RuleAction.MOVE || action == RuleAction.COPY) destDir.trim() else ""
     val draft = initial.copy(
         name = name.trim(),
         sourceDir = sourceDir.trim(),
@@ -586,7 +596,7 @@ private fun RuleEditorDialog(initial: AutomationRule, onDismiss: () -> Unit, onS
         nameContains = contains,
         minAgeHours = minAge,
         action = action,
-        destDir = destDir.trim(),
+        destDir = effectiveDestDir,
         renamePattern = pattern.ifBlank { AutomationRule.DEFAULT_PATTERN },
         conflict = conflict,
         triggers = buildSet {

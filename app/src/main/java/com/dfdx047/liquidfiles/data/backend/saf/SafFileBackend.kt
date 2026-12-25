@@ -129,6 +129,10 @@ class SafFileBackend(
         return docFromUri(fresh)?.takeIf { it.exists() }
     }
 
+    override suspend fun resolveContentUri(path: String): Uri? = withContext(Dispatchers.IO) {
+        documentFor(path)?.uri
+    }
+
     private fun joinPath(base: String, name: String): String =
         if (base.isEmpty()) name else "$base/$name"
 

@@ -12,6 +12,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.dfdx047.liquidfiles.R
+import com.dfdx047.liquidfiles.data.archive.ArchiveBrowser
 import com.dfdx047.liquidfiles.data.archive.ArchiveEntryInfo
 import com.dfdx047.liquidfiles.data.archive.CompressOptions
 import com.dfdx047.liquidfiles.data.archive.ExtractOptions
@@ -19,10 +21,14 @@ import com.dfdx047.liquidfiles.data.archive.JvmArchiveEngine
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
 import com.dfdx047.liquidfiles.data.backend.BackendRouter
+import com.dfdx047.liquidfiles.data.backend.DefaultAppStore
 import com.dfdx047.liquidfiles.data.backend.ExternalStorage
 import com.dfdx047.liquidfiles.data.backend.ExternalVolume
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
+import com.dfdx047.liquidfiles.data.backend.OpenWithCandidate
+import com.dfdx047.liquidfiles.data.backend.ResolvedOpenTarget
+import com.dfdx047.liquidfiles.data.backend.SavedDefaultApp
 import com.dfdx047.liquidfiles.data.backend.adb.PrivilegedShellRouter
 import com.dfdx047.liquidfiles.data.backend.adb.ShizukuSuiProvider
 import com.dfdx047.liquidfiles.data.backend.root.RootShell
@@ -48,6 +54,7 @@ import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.data.trash.TrashManager
 import com.dfdx047.liquidfiles.service.FileOperationService
 import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -145,6 +152,8 @@ data class RootUiState(
     val message: String? = null,
     // Etapa 5: inspetor de pacotes (.apk/.xapk/.apks/.apkm)
     val inspectedPackage: InspectedPackage? = null,
+    /** Diálogo "Abrir com" pendente (quando não há padrão salvo ou usuário escolheu "Abrir com…"). */
+    val pendingOpenWith: ResolvedOpenTarget? = null,
 )
 
 class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -240,6 +249,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             countJobs.remove(t.id)?.cancel()
                             loadVersions.remove(t.id)
                             archivePasswords.remove(t.id)
+                            archiveEntriesCache.remove(t.id)
                             synchronized(openArchiveCopies) {
                                 openArchiveCopies.remove(t.id)?.let { copy -> runCatching { copy.delete() } }
                             }
@@ -326,6 +336,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         loadJobs.remove(id)?.cancel()
         loadVersions.remove(id)
         archivePasswords.remove(id)
+        archiveEntriesCache.remove(id)
         synchronized(openArchiveCopies) {
             openArchiveCopies.remove(id)?.let { copy -> runCatching { copy.delete() } }
         }
@@ -402,8 +413,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         // Etapa 4: dentro de um arquivo compactado, Voltar sobe um nível na
         // árvore virtual; na raiz interna, sai do arquivo e recarrega a pasta real.
         if (tab.archiveContextPath != null) {
-            if (tab.archiveInternalDir.isNotEmpty()) {
-                navigateArchiveTo(tab.archiveInternalDir.substringBeforeLast('/', ""))
+            val cur = ArchiveBrowser.normalizeInternalPath(tab.archiveInternalDir)
+            if (cur.isNotEmpty()) {
+                navigateArchiveTo(ArchiveBrowser.parentInternalDir(cur))
             } else {
                 exitArchive()
             }
@@ -1112,8 +1124,18 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openEntry(entry: BackendEntry) {
+    fun openEntry(entry: BackendEntry, launchContext: Context = context) {
         val tab = activeTab ?: return
+        // Dentro de um arquivo compactado: pastas navegam na árvore virtual
+        // (sem tocar em pathStack) e arquivos extraem sob demanda para abrir.
+        if (tab.archiveContextPath != null) {
+            if (entry.isDirectory) {
+                navigateArchiveTo(entry.path)
+            } else {
+                openArchiveEntry(tab, entry, launchContext, forceChooser = false)
+            }
+            return
+        }
         viewModelScope.launch {
             val backend = router.backendFor(tab.mode, tab.safRootId)
             if (backend == null) {
@@ -1132,7 +1154,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                         val resolvedTarget = if (target.startsWith("/")) target else joinPath(tab.currentPath, target)
                         navigateToResolved(tab.id, resolvedTarget)
                     } else {
-                        openViaOpener(context, backend, entry)
+                        openViaOpener(launchContext, backend, entry, forceChooser = false)
                     }
                     return@launch
                 }
@@ -1140,11 +1162,68 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                     navigateToResolved(tab.id, joinPath(tab.currentPath, entry.name))
                     return@launch
                 }
-                openViaOpener(context, backend, entry)
+                openViaOpener(launchContext, backend, entry, forceChooser = false)
             } finally {
                 backend.close()
             }
         }
+    }
+
+    /** Abre explicitamente o diálogo "Abrir com" para [entry]. */
+    fun openEntryWithDialog(entry: BackendEntry, launchContext: Context = context) {
+        val tab = activeTab ?: return
+        if (entry.isDirectory) return
+        if (tab.archiveContextPath != null) {
+            openArchiveEntry(tab, entry, launchContext, forceChooser = true)
+            return
+        }
+        viewModelScope.launch {
+            val backend = router.backendFor(tab.mode, tab.safRootId)
+            if (backend == null) {
+                showMessage(tr("Backend indisponível", "Backend unavailable", "Backend no disponible"))
+                return@launch
+            }
+            try {
+                openViaOpener(launchContext, backend, entry, forceChooser = true)
+            } finally {
+                backend.close()
+            }
+        }
+    }
+
+    fun dismissOpenWith() {
+        uiState = uiState.copy(pendingOpenWith = null)
+    }
+
+    fun openWithCandidate(
+        candidate: OpenWithCandidate,
+        always: Boolean,
+        launchContext: Context = context,
+    ) {
+        val target = uiState.pendingOpenWith ?: return
+        uiState = uiState.copy(pendingOpenWith = null)
+        if (always) {
+            DefaultAppStore.setDefault(
+                target.categoryKey,
+                SavedDefaultApp(
+                    packageName = candidate.packageName,
+                    activityName = candidate.activityName,
+                    label = candidate.label,
+                ),
+            )
+        }
+        val ok = FileOpener.launchInPackage(launchContext, target, candidate.packageName)
+        if (!ok) {
+            if (always) DefaultAppStore.clearDefault(target.categoryKey)
+            showMessage(context.xmlString(R.string.open_with_failed))
+        }
+    }
+
+    fun clearDefaultForOpenWith() {
+        val target = uiState.pendingOpenWith ?: return
+        DefaultAppStore.clearDefault(target.categoryKey)
+        uiState = uiState.copy(pendingOpenWith = target.copy(savedDefault = null))
+        showMessage(context.xmlString(R.string.default_apps_cleared))
     }
 
     private fun navigateToResolved(tabId: Int, path: String) {
@@ -1155,24 +1234,96 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         loadDirectory(tabId)
     }
 
-    private suspend fun openViaOpener(ctx: Context, backend: com.dfdx047.liquidfiles.data.backend.FileBackend, entry: BackendEntry) {
-        val intent = FileOpener.viewIntentFor(ctx, backend, entry)
-        if (intent == null) {
+    private fun openArchiveEntry(
+        tab: BrowserTabState,
+        entry: BackendEntry,
+        launchContext: Context,
+        forceChooser: Boolean,
+    ) {
+        val archivePath = tab.archiveContextPath ?: return
+        val password = archivePasswords[tab.id]
+        viewModelScope.launch {
+            uiState = uiState.copy(busyMessage = context.xmlString(R.string.archive_opening_entry, entry.name))
+            val extractedFile = try {
+                withContext(Dispatchers.IO) {
+                    val backend = router.backendFor(tab.mode, tab.safRootId) ?: return@withContext null
+                    try {
+                        val localArchive = localFileForOpenArchive(tab.id, backend, archivePath)
+                        val previewDir = File(context.cacheDir, "archive_preview_cache").apply { mkdirs() }
+                        val safeName = entry.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(100)
+                        val hash = "${localArchive.absolutePath}|${entry.path}|${entry.size}".hashCode().toUInt().toString(16)
+                        val outFile = File(previewDir, "${hash}_$safeName")
+                        if (!outFile.isFile || (entry.size > 0L && outFile.length() != entry.size)) {
+                            val ok = archiveEngine.extractSingleEntry(
+                                archivePath = localArchive.absolutePath,
+                                internalPath = entry.path,
+                                outFile = outFile,
+                                password = password,
+                            )
+                            if (!ok) return@withContext null
+                        }
+                        outFile
+                    } finally {
+                        backend.close()
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                uiState = uiState.copy(busyMessage = null)
+            }
+            if (extractedFile == null) {
+                showMessage(context.xmlString(R.string.archive_extract_entry_error))
+                return@launch
+            }
+            val target = FileOpener.resolveLocalFileTarget(launchContext, extractedFile, entry.name)
+            if (target == null) {
+                showMessage(context.xmlString(R.string.archive_extract_entry_error))
+                return@launch
+            }
+            openResolvedTarget(launchContext, target, forceChooser)
+        }
+    }
+
+    private suspend fun openViaOpener(
+        ctx: Context,
+        backend: com.dfdx047.liquidfiles.data.backend.FileBackend,
+        entry: BackendEntry,
+        forceChooser: Boolean = false,
+    ) {
+        val target = FileOpener.resolveOpenTarget(ctx, backend, entry)
+        if (target == null) {
             showMessage(
                 tr("Não foi possível abrir este arquivo", "Could not open this file", "No se pudo abrir este archivo"),
             )
             return
         }
-        runCatching { ctx.startActivity(intent) }
-            .onFailure {
-                showMessage(
-                    tr(
-                        "Nenhum app encontrado para abrir este arquivo",
-                        "No app found to open this file",
-                        "No se encontró ninguna app para abrir este archivo",
-                    ),
-                )
+        openResolvedTarget(ctx, target, forceChooser)
+    }
+
+    private fun openResolvedTarget(ctx: Context, target: ResolvedOpenTarget, forceChooser: Boolean) {
+        if (!forceChooser) {
+            if (target.savedDefault != null) {
+                if (FileOpener.tryLaunchSavedDefault(ctx, target)) return
+                // Padrão salvo falhou ou foi removido: abre diálogo limpo para escolher outro.
+                val updated = target.copy(savedDefault = null)
+                if (updated.candidates.isNotEmpty()) {
+                    uiState = uiState.copy(pendingOpenWith = updated)
+                    return
+                }
             }
+            if (target.candidates.size == 1) {
+                val only = target.candidates.first()
+                if (FileOpener.launchInPackage(ctx, target, only.packageName)) return
+            }
+        }
+        if (target.candidates.isNotEmpty()) {
+            uiState = uiState.copy(pendingOpenWith = target)
+            return
+        }
+        if (!FileOpener.launchSystemFallback(ctx, target)) {
+            showMessage(context.xmlString(R.string.open_with_no_apps))
+        }
     }
 
     // ---------------------------------------------------------------- root / shizuku / privilégios
@@ -1760,6 +1911,14 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Cópia local temporária do arquivo aberto, por aba (limpa ao sair/fechar/matar). */
     private val openArchiveCopies = mutableMapOf<Int, File>()
 
+    /** Cache da lista de entradas já lida do arquivo compactado por aba (navegação instantânea em subpastas). */
+    private data class CachedArchiveEntries(
+        val archivePath: String,
+        val password: String?,
+        val entries: List<ArchiveEntryInfo>,
+    )
+    private val archiveEntriesCache = mutableMapOf<Int, CachedArchiveEntries>()
+
     /** Arquivo local entregue ao motor + se é cópia temporária (apagar ao usar). */
     private data class ResolvedLocal(val file: File, val isTempCopy: Boolean)
 
@@ -1791,13 +1950,17 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun openArchive(path: String, password: String? = null) {
         val tab = activeTab ?: return
         if (tab.archiveContextPath != null && tab.archiveContextPath != path) {
-            // Trocando de arquivo: descarta a cópia temporária e a senha do anterior.
+            // Trocando de arquivo: descarta a cópia temporária, cache e senha do anterior.
             if (password == null) archivePasswords.remove(tab.id)
+            archiveEntriesCache.remove(tab.id)
             synchronized(openArchiveCopies) {
                 openArchiveCopies.remove(tab.id)?.let { copy -> runCatching { copy.delete() } }
             }
         }
-        if (password != null) archivePasswords[tab.id] = password
+        if (password != null) {
+            archivePasswords[tab.id] = password
+            archiveEntriesCache.remove(tab.id)
+        }
         updateTab(tab.id) {
             it.copy(
                 archiveContextPath = path,
@@ -1815,7 +1978,10 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun navigateArchiveTo(dir: String) {
         val tab = activeTab ?: return
         if (tab.archiveContextPath == null) return
-        updateTab(tab.id) { it.copy(archiveInternalDir = dir, selectedPaths = emptySet(), error = null, query = "") }
+        val normalized = ArchiveBrowser.normalizeInternalPath(dir)
+        updateTab(tab.id) {
+            it.copy(archiveInternalDir = normalized, selectedPaths = emptySet(), error = null, query = "")
+        }
         loadDirectory(tab.id)
     }
 
@@ -1828,13 +1994,14 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Limpa o contexto de arquivo compactado da aba (senha + cópia temporária)
+     * Limpa o contexto de arquivo compactado da aba (senha + cache + cópia temporária)
      * sem recarregar — a navegação real assume (Voltar na raiz interna,
      * breadcrumbs, fechar aba).
      */
     private fun detachArchiveContext(tab: BrowserTabState) {
         if (tab.archiveContextPath == null) return
         archivePasswords.remove(tab.id)
+        archiveEntriesCache.remove(tab.id)
         synchronized(openArchiveCopies) {
             openArchiveCopies.remove(tab.id)?.let { copy -> runCatching { copy.delete() } }
         }
@@ -1854,6 +2021,14 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val ascending = tab.ascending
         val showHidden = tab.showHidden
         val password = archivePasswords[tabId]
+        val normalizedDir = ArchiveBrowser.normalizeInternalPath(internalDir)
+        val cached = archiveEntriesCache[tabId]?.takeIf {
+            it.archivePath == archivePath && it.password == password
+        }
+        if (cached != null) {
+            applyArchiveEntries(tabId, archivePath, normalizedDir, cached.entries, sortBy, ascending, showHidden)
+            return
+        }
         updateTab(tabId) { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
             val backend = router.backendFor(tab.mode, tab.safRootId)
@@ -1886,30 +2061,9 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             if (current.archiveContextPath != archivePath) return@launch
             result
                 .onSuccess { infos ->
-                    val items = virtualChildren(infos, internalDir)
-                        .filter { showHidden || !it.name.startsWith(".") }
-                        .sortedWith(
-                            compareByDescending<BackendEntry> { it.isDirectory }
-                                .thenComparator { a, b ->
-                                    val cmp = when (sortBy) {
-                                        SortBy.NAME -> a.name.compareTo(b.name, ignoreCase = true)
-                                        SortBy.DATE -> b.lastModified.compareTo(a.lastModified)
-                                        SortBy.SIZE -> b.size.compareTo(a.size)
-                                    }
-                                    if (ascending) cmp else -cmp
-                                }
-                        )
-                    val virtualCounts = items
-                        .filter { it.isDirectory }
-                        .associate { dir ->
-                            val count = virtualChildren(infos, dir.path)
-                                .count { showHidden || !it.name.startsWith(".") }
-                            dir.path to count
-                        }
-                    updateTab(tabId) { t ->
-                        if (t.archiveContextPath != archivePath) t
-                        else t.copy(items = items, folderCounts = virtualCounts, isLoading = false)
-                    }
+                    archiveEntriesCache[tabId] = CachedArchiveEntries(archivePath, password, infos)
+                    val targetDir = ArchiveBrowser.normalizeInternalPath(current.archiveInternalDir)
+                    applyArchiveEntries(tabId, archivePath, targetDir, infos, sortBy, ascending, showHidden)
                 }
                 .onFailure { err ->
                     val message = when {
@@ -1936,6 +2090,41 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun applyArchiveEntries(
+        tabId: Int,
+        archivePath: String,
+        normalizedDir: String,
+        infos: List<ArchiveEntryInfo>,
+        sortBy: SortBy,
+        ascending: Boolean,
+        showHidden: Boolean,
+    ) {
+        val items = ArchiveBrowser.virtualChildren(infos, normalizedDir)
+            .filter { showHidden || !it.name.startsWith(".") }
+            .sortedWith(
+                compareByDescending<BackendEntry> { it.isDirectory }
+                    .thenComparator { a, b ->
+                        val cmp = when (sortBy) {
+                            SortBy.NAME -> a.name.compareTo(b.name, ignoreCase = true)
+                            SortBy.DATE -> b.lastModified.compareTo(a.lastModified)
+                            SortBy.SIZE -> b.size.compareTo(a.size)
+                        }
+                        if (ascending) cmp else -cmp
+                    }
+            )
+        val virtualCounts = ArchiveBrowser.folderItemCounts(infos, items, showHidden)
+        updateTab(tabId) { t ->
+            if (t.archiveContextPath != archivePath) t
+            else t.copy(
+                archiveInternalDir = normalizedDir,
+                items = items,
+                folderCounts = virtualCounts,
+                isLoading = false,
+                error = null,
+            )
+        }
+    }
+
     /** Cópia local do arquivo aberto (reaproveitada entre subpastas virtuais). */
     private suspend fun localFileForOpenArchive(
         tabId: Int,
@@ -1958,39 +2147,6 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         return resolved.file
     }
 
-    /**
-     * Filtra as entradas do arquivo para os filhos diretos de [internalDir]:
-     * pastas (explícitas ou implícitas em caminhos mais profundos) e arquivos.
-     * O [BackendEntry.path] virtual é o caminho completo dentro do arquivo.
-     */
-    private fun virtualChildren(infos: List<ArchiveEntryInfo>, internalDir: String): List<BackendEntry> {
-        val prefix = if (internalDir.isEmpty()) "" else internalDir.trim('/') + "/"
-        val dirs = sortedSetOf<String>()
-        val files = mutableListOf<BackendEntry>()
-        infos.forEach { info ->
-            val path = info.path.trimStart('/')
-            if (!path.startsWith(prefix)) return@forEach
-            val rel = path.removePrefix(prefix)
-            if (rel.isEmpty()) return@forEach
-            val slash = rel.indexOf('/')
-            when {
-                slash >= 0 -> dirs += rel.substring(0, slash) // pasta implícita
-                info.isDirectory -> dirs += rel                // pasta declarada no arquivo
-                else -> files += BackendEntry(
-                    name = info.name,
-                    path = info.path,
-                    isDirectory = false,
-                    size = info.sizeBytes,
-                    lastModified = info.lastModified,
-                )
-            }
-        }
-        val dirEntries = dirs.map { d ->
-            BackendEntry(name = d, path = prefix + d, isDirectory = true, size = -1, lastModified = -1)
-        }
-        return dirEntries + files
-    }
-
     /** Cópia local temporária do pacote inspecionado (limpa ao fechar/sair). */
     private var inspectedPackageTempFile: File? = null
 
@@ -2002,6 +2158,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         loadJobs.values.forEach { it.cancel() }
         loadJobs.clear()
         archivePasswords.clear()
+        archiveEntriesCache.clear()
         synchronized(openArchiveCopies) {
             openArchiveCopies.values.forEach { copy -> runCatching { copy.delete() } }
             openArchiveCopies.clear()
@@ -2259,60 +2416,123 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 /**
- * Migalhas do caminho atual para a breadcrumb:
- *  - SAF: [nomeDaÁrvore(""), segmento1, …]
+ * Segmento da barra de diretório (breadcrumb):
+ *  - [label]: texto curto exibido na barra (ex.: `"Internal"`, `"Download"`, `"plain-ub-main.zip"`).
+ *  - [navPath]: caminho usado ao tocar no segmento para navegar.
+ *  - [copyPath]: caminho completo até aquele segmento copiado ao pressionar e segurar.
+ *  - [isArchiveSegment]: `true` quando representa o arquivo compactado aberto ou uma subpasta interna dele.
+ *  - [archiveInternalDir]: caminho interno no arquivo compactado (`""` = raiz do arquivo).
+ */
+data class BreadcrumbSegment(
+    val label: String,
+    val navPath: String,
+    val copyPath: String,
+    val isArchiveSegment: Boolean = false,
+    val archiveInternalDir: String = "",
+)
+
+/**
+ * Migalhas do caminho atual para a breadcrumb (incluindo arquivos compactados
+ * abertos e suas subpastas virtuais):
+ *  - SAF/SMB: [nomeDaÁrvore(""), segmento1, …]
  *  - Raiz "/" vira ["/"]
  *  - /storage/emulated/0 vira "Interno"
+ *  - Arquivo compactado aberto acrescenta `arquivo.zip > sub1 > sub2`.
  */
 fun crumbsFor(
     tab: BrowserTabState,
     safRootName: String?,
     externalVolumes: List<ExternalVolume> = emptyList(),
-): List<Pair<String, String>> {
-    if (tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB) {
-        val rootLabel = safRootName ?: if (tab.mode == BackendMode.SMB) "SMB" else "SAF"
-        val cur = tab.currentPath
-        if (cur.isEmpty()) return listOf(rootLabel to "")
-        val segs = cur.split("/").filter { it.isNotBlank() }
-        return listOf(rootLabel to "") + segs.mapIndexed { i, s ->
-            s to segs.take(i + 1).joinToString("/")
+): List<BreadcrumbSegment> {
+    val base: List<BreadcrumbSegment> = when {
+        tab.mode == BackendMode.SAF || tab.mode == BackendMode.SMB -> {
+            val rootLabel = safRootName ?: if (tab.mode == BackendMode.SMB) "SMB" else "SAF"
+            val cur = tab.currentPath.trim('/')
+            if (cur.isEmpty()) {
+                listOf(BreadcrumbSegment(rootLabel, "", rootLabel))
+            } else {
+                val segs = cur.split("/").filter { it.isNotBlank() }
+                listOf(BreadcrumbSegment(rootLabel, "", rootLabel)) + segs.mapIndexed { i, s ->
+                    val rel = segs.take(i + 1).joinToString("/")
+                    BreadcrumbSegment(s, rel, "$rootLabel/$rel")
+                }
+            }
+        }
+        tab.mode == BackendMode.FTP || tab.mode == BackendMode.CLOUD -> {
+            val rootLabel = safRootName ?: if (tab.mode == BackendMode.CLOUD) tr("Nuvem", "Cloud", "Nube") else "FTP"
+            val cur = tab.currentPath.trim('/')
+            if (cur.isEmpty()) {
+                listOf(BreadcrumbSegment(rootLabel, "/", "/"))
+            } else {
+                val segs = cur.split("/").filter { it.isNotBlank() }
+                listOf(BreadcrumbSegment(rootLabel, "/", "/")) + segs.mapIndexed { i, s ->
+                    val full = "/" + segs.take(i + 1).joinToString("/")
+                    BreadcrumbSegment(s, full, full)
+                }
+            }
+        }
+        tab.currentPath == "/" -> listOf(BreadcrumbSegment("/", "/", "/"))
+        else -> {
+            val path = tab.currentPath
+            val matchedVolume = externalVolumes.firstOrNull { vol ->
+                val vp = vol.path?.trimEnd('/') ?: return@firstOrNull false
+                path == vp || path.startsWith("$vp/")
+            }
+            if (matchedVolume != null) {
+                val vp = matchedVolume.path!!.trimEnd('/')
+                val suffix = path.removePrefix(vp).trim('/')
+                val restSegs = if (suffix.isEmpty()) emptyList() else suffix.split('/').filter { it.isNotBlank() }
+                val rest = restSegs.mapIndexed { i, seg ->
+                    val full = vp + "/" + restSegs.take(i + 1).joinToString("/")
+                    BreadcrumbSegment(seg, full, full)
+                }
+                listOf(BreadcrumbSegment(matchedVolume.label, vp, vp)) + rest
+            } else {
+                val segments = path.split("/").filter { it.isNotBlank() }
+                if (segments.size >= 3 && segments.take(3) == listOf("storage", "emulated", "0")) {
+                    val rootPath = "/" + segments.take(3).joinToString("/")
+                    val rest = segments.drop(3).mapIndexed { i, seg ->
+                        val full = "/" + segments.take(4 + i).joinToString("/")
+                        BreadcrumbSegment(seg, full, full)
+                    }
+                    listOf(BreadcrumbSegment(tr("Interno", "Internal", "Interno"), rootPath, rootPath)) + rest
+                } else {
+                    segments.mapIndexed { i, seg ->
+                        val full = "/" + segments.take(i + 1).joinToString("/")
+                        BreadcrumbSegment(seg, full, full)
+                    }
+                }
+            }
         }
     }
-    if (tab.mode == BackendMode.FTP || tab.mode == BackendMode.CLOUD) {
-        val rootLabel = safRootName ?: if (tab.mode == BackendMode.CLOUD) tr("Nuvem", "Cloud", "Nube") else "FTP"
-        val cur = tab.currentPath.trim('/')
-        if (cur.isEmpty()) return listOf(rootLabel to "/")
-        val segs = cur.split("/").filter { it.isNotBlank() }
-        return listOf(rootLabel to "/") + segs.mapIndexed { i, s ->
-            s to ("/" + segs.take(i + 1).joinToString("/"))
-        }
+
+    val archivePath = tab.archiveContextPath ?: return base
+    val archiveName = archivePath.trimEnd('/').substringAfterLast('/').ifBlank { archivePath }
+    val archiveCopyBase = if (archivePath.startsWith("/")) {
+        archivePath.trimEnd('/')
+    } else {
+        val parentCopy = base.lastOrNull()?.copyPath?.trimEnd('/').orEmpty()
+        if (parentCopy.isEmpty()) archiveName else "$parentCopy/$archiveName"
     }
-    val path = tab.currentPath
-    if (path == "/") return listOf("/" to "/")
-    val matchedVolume = externalVolumes.firstOrNull { vol ->
-        val vp = vol.path?.trimEnd('/') ?: return@firstOrNull false
-        path == vp || path.startsWith("$vp/")
+    val archiveRootSeg = BreadcrumbSegment(
+        label = archiveName,
+        navPath = archivePath,
+        copyPath = archiveCopyBase,
+        isArchiveSegment = true,
+        archiveInternalDir = "",
+    )
+    val internalSegs = ArchiveBrowser.internalSegments(tab.archiveInternalDir)
+    val internalCrumbs = internalSegs.mapIndexed { i, seg ->
+        val rel = internalSegs.take(i + 1).joinToString("/")
+        BreadcrumbSegment(
+            label = seg,
+            navPath = rel,
+            copyPath = "$archiveCopyBase/$rel",
+            isArchiveSegment = true,
+            archiveInternalDir = rel,
+        )
     }
-    if (matchedVolume != null) {
-        val vp = matchedVolume.path!!.trimEnd('/')
-        val suffix = path.removePrefix(vp).trim('/')
-        val restSegs = if (suffix.isEmpty()) emptyList() else suffix.split('/').filter { it.isNotBlank() }
-        val rest = restSegs.mapIndexed { i, seg ->
-            seg to (vp + "/" + restSegs.take(i + 1).joinToString("/"))
-        }
-        return listOf(matchedVolume.label to vp) + rest
-    }
-    val segments = path.split("/").filter { it.isNotBlank() }
-    if (segments.size >= 3 && segments.take(3) == listOf("storage", "emulated", "0")) {
-        val rootPath = "/" + segments.take(3).joinToString("/")
-        val rest = segments.drop(3).mapIndexed { i, seg ->
-            seg to ("/" + segments.take(4 + i).joinToString("/"))
-        }
-        return listOf(tr("Interno", "Internal", "Interno") to rootPath) + rest
-    }
-    return segments.mapIndexed { i, seg ->
-        seg to ("/" + segments.take(i + 1).joinToString("/"))
-    }
+    return base + archiveRootSeg + internalCrumbs
 }
 
 /** Mantém em [selected] apenas os caminhos ainda presentes em [items]. */

@@ -108,6 +108,13 @@ interface FileBackend {
     /** Resolve symlink para o caminho final (readlink -f). Null se não for symlink. */
     suspend fun resolveSymlink(path: String): String? = null
 
+    /**
+     * Devolve um `content://` [android.net.Uri] direto para [path] quando o backend
+     * já opera sobre URIs compartilháveis (ex.: SAF), evitando cópias de gigabytes
+     * para o cache temporário ao abrir vídeos/arquivos grandes.
+     */
+    suspend fun resolveContentUri(path: String): android.net.Uri? = null
+
     fun close() {}
 }
 

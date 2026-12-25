@@ -196,10 +196,85 @@ class AutomationEngineTest {
         assertNotNull(engine.validate(rule().copy(sourceDir = File(root, "nao-existe").path)))
         assertNotNull(engine.validate(rule().copy(destDir = "")))
         assertNotNull(engine.validate(rule(dest = src)))
+        assertNull("mesma pasta permitida com subpastas para achatar", engine.validate(rule(dest = src, sub = true)))
         assertNotNull(engine.validate(rule(action = RuleAction.RENAME)))
         assertNull(engine.validate(rule(action = RuleAction.RENAME, pattern = "{date}_{name}")))
         val bad = engine.run(rule().copy(destDir = ""), dryRun = false, trigger = "t")
         assertNotNull(bad.error)
         assertTrue(bad.ops.isEmpty())
+    }
+
+    @Test
+    fun subfoldersTraverseDeepTreeWhenDestIsParentOrSameDir() {
+        file(src, "root.txt")
+        file(File(src, "sub1"), "one.txt")
+        file(File(src, "sub1/sub2/sub3"), "deep.txt")
+
+        // Destino é pasta PAI da origem (bug anterior pulava TODAS as subpastas!)
+        val parentDest = root
+        val parentRule = rule(sub = true, dest = parentDest, action = RuleAction.COPY)
+        val found = engine.candidates(parentRule).map { it.name }
+        assertEquals(listOf("root.txt", "one.txt", "deep.txt"), found)
+
+        // Dry-run e execução devem gerar exatamente o mesmo plano
+        val sim = engine.run(parentRule, dryRun = true, trigger = "dry_run")
+        val exec = engine.run(parentRule, dryRun = false, trigger = "manual")
+        assertEquals(sim.ops.map { it.targetPath to it.outcome }, exec.ops.map { it.targetPath to it.outcome })
+        assertEquals(3, exec.done)
+        assertTrue(File(parentDest, "deep.txt").isFile)
+    }
+
+    @Test
+    fun subfoldersFlattenIntoSourceDirAndSkipRootFiles() {
+        file(src, "ja_na_raiz.txt")
+        file(File(src, "sub/deeper"), "filho.txt")
+
+        val flatten = rule(sub = true, dest = src, action = RuleAction.MOVE)
+        val sim = engine.run(flatten, dryRun = true, trigger = "dry_run")
+        assertEquals(listOf(OpOutcome.SKIPPED, OpOutcome.OK), sim.ops.map { it.outcome })
+
+        val exec = engine.run(flatten, dryRun = false, trigger = "manual")
+        assertEquals(1, exec.done)
+        assertEquals(1, exec.skipped)
+        assertTrue(File(src, "filho.txt").isFile)
+        assertFalse(File(src, "sub/deeper/filho.txt").exists())
+    }
+
+    @Test
+    fun subfoldersProtectAgainstSymlinkLoops() {
+        val sub = File(src, "sub").apply { mkdirs() }
+        file(sub, "ok.txt")
+        val loopLink = File(sub, "loop_to_root").toPath()
+        runCatching { Files.createSymbolicLink(loopLink, src.toPath()) }
+
+        val found = engine.candidates(rule(sub = true)).map { it.name }
+        assertEquals(listOf("ok.txt"), found)
+    }
+
+    @Test
+    fun subfoldersTrashAndRenameIgnoreStaleDestDir() {
+        val sub = File(src, "sub").apply { mkdirs() }
+        file(sub, "old.apk")
+        // Simula destDir residual apontando para a pasta pai ou origem
+        val trashRule = rule(action = RuleAction.TRASH, sub = true, dest = root, extensions = listOf("apk"))
+        assertEquals(listOf("old.apk"), engine.candidates(trashRule).map { it.name })
+    }
+
+    @Test
+    fun appOpenTriggerFiresOnEveryReopenWithout15MinBlock() {
+        var fakeNow = 1_000_000L
+        val guard = AppOpenTriggerGuard(debounceMs = 4_000L, clock = { fakeNow })
+
+        // Primeira abertura dispara
+        assertTrue(guard.tryAcquire())
+        // Recomposição/rotação na mesma sessão ativa NÃO dispara novamente
+        assertFalse(guard.tryAcquire())
+        fakeNow += 10_000L
+        assertFalse("mesma sessão ativa não deve re-disparar", guard.tryAcquire())
+
+        // Usuário sai do app (ON_STOP real) e reabre imediatamente (apenas 500 ms depois!)
+        guard.onBackgrounded()
+        fakeNow += 500L
+        assertTrue("reabrir o app deve disparar imediatamente sem bloqueio de 15 min", guard.tryAcquire())
     }
 }

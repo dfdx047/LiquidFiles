@@ -72,8 +72,46 @@ fun mimeForName(name: String): String {
     return when (ext) {
         "apk", "xapk", "apks", "apkm" -> "application/vnd.android.package-archive"
         "zip" -> "application/zip"
+        "7z" -> "application/x-7z-compressed"
+        "rar" -> "application/vnd.rar"
         "pdf" -> "application/pdf"
+        // Vídeo: tabela explícita garante MIME consistente em todos os OEMs/APIs
+        "mp4" -> "video/mp4"
+        "m4v" -> "video/mp4"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "avi" -> "video/x-msvideo"
+        "mov" -> "video/quicktime"
+        "3gp" -> "video/3gpp"
+        "ts", "m2ts" -> "video/mp2t"
+        "flv" -> "video/x-flv"
+        "wmv" -> "video/x-ms-wmv"
+        "mpg", "mpeg" -> "video/mpeg"
+        // Áudio
+        "mp3" -> "audio/mpeg"
+        "m4a", "aac" -> "audio/mp4"
+        "wav" -> "audio/wav"
+        "flac" -> "audio/flac"
+        "ogg", "oga" -> "audio/ogg"
+        "opus" -> "audio/opus"
         else -> android.webkit.MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(ext) ?: "*/*"
+    }
+}
+
+/**
+ * Chave de categoria MIME usada para salvar/aplicar app padrão ("Sempre"):
+ * vídeos compartilham categoria de vídeo, áudios categoria de áudio, imagens
+ * categoria de imagem, mantendo o MIME específico para PDFs/documentos/outros.
+ */
+fun mimeCategoryFor(name: String, mime: String = mimeForName(name)): String = when {
+    mime.startsWith("video/", ignoreCase = true) || kindOfName(name, false) == FileKind.VIDEO -> "video/*"
+    mime.startsWith("audio/", ignoreCase = true) || kindOfName(name, false) == FileKind.AUDIO -> "audio/*"
+    mime.startsWith("image/", ignoreCase = true) || kindOfName(name, false) == FileKind.IMAGE -> "image/*"
+    mime.startsWith("text/", ignoreCase = true) -> "text/*"
+    mime != "*/*" -> mime
+    else -> {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext.isNotEmpty()) "ext:$ext" else "*/*"
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -101,6 +102,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.dfdx047.liquidfiles.R
 import com.dfdx047.liquidfiles.data.FileKind
 import com.dfdx047.liquidfiles.data.apps.AppFilter
 import com.dfdx047.liquidfiles.data.apps.InstalledApp
@@ -111,8 +113,11 @@ import com.dfdx047.liquidfiles.data.apps.LibraryRepository
 import com.dfdx047.liquidfiles.data.apps.LibrarySortBy
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
 import com.dfdx047.liquidfiles.data.backend.BackendMode
+import com.dfdx047.liquidfiles.data.backend.DefaultAppStore
 import com.dfdx047.liquidfiles.data.backend.FileOpener
 import com.dfdx047.liquidfiles.data.backend.LocalFileBackend
+import com.dfdx047.liquidfiles.data.backend.ResolvedOpenTarget
+import com.dfdx047.liquidfiles.data.backend.SavedDefaultApp
 import com.dfdx047.liquidfiles.data.formatDate
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.isEditableTextName
@@ -135,11 +140,13 @@ import com.dfdx047.liquidfiles.ui.dialogs.DeleteDialog
 import com.dfdx047.liquidfiles.ui.dialogs.DetailsDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassDialog
 import com.dfdx047.liquidfiles.ui.dialogs.GlassTextField
+import com.dfdx047.liquidfiles.ui.dialogs.OpenWithDialog
 import com.dfdx047.liquidfiles.ui.i18n.AppLang
 import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
 import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
 import com.dfdx047.liquidfiles.ui.theme.TextSecondary
@@ -200,6 +207,42 @@ fun AppsScreen(
         }
     }
 
+    var pendingOpenWith by remember { mutableStateOf<ResolvedOpenTarget?>(null) }
+
+    fun openExternalItem(item: LibraryItem) {
+        scope.launch {
+            val target = withContext(Dispatchers.IO) {
+                val backend = LocalFileBackend()
+                try {
+                    FileOpener.resolveOpenTarget(context, backend, item.toBackendEntry())
+                } finally {
+                    backend.close()
+                }
+            }
+            if (target == null) {
+                viewModel.showMessage(context.xmlString(R.string.open_with_failed))
+                return@launch
+            }
+            if (target.savedDefault != null) {
+                if (FileOpener.tryLaunchSavedDefault(context, target)) return@launch
+                val cleaned = target.copy(savedDefault = null)
+                if (cleaned.candidates.isNotEmpty()) {
+                    pendingOpenWith = cleaned
+                    return@launch
+                }
+            }
+            if (target.candidates.size == 1) {
+                val only = target.candidates.first()
+                if (FileOpener.launchInPackage(context, target, only.packageName)) return@launch
+            }
+            if (target.candidates.isNotEmpty()) {
+                pendingOpenWith = target
+            } else if (!FileOpener.launchSystemFallback(context, target)) {
+                viewModel.showMessage(context.xmlString(R.string.open_with_no_apps))
+            }
+        }
+    }
+
     fun openMediaItem(item: LibraryItem, index: Int) {
         when (item.category) {
             LibraryCategory.IMAGES -> {
@@ -210,50 +253,10 @@ fun AppsScreen(
                 if (isEditableTextName(item.name)) {
                     onOpenTextEditor(item.toBackendEntry())
                 } else {
-                    scope.launch {
-                        val intent = withContext(Dispatchers.IO) {
-                            val backend = LocalFileBackend()
-                            try {
-                                FileOpener.viewIntentFor(context, backend, item.toBackendEntry())
-                            } finally {
-                                backend.close()
-                            }
-                        }
-                        if (intent != null) {
-                            runCatching { context.startActivity(intent) }
-                                .onFailure {
-                                    viewModel.showMessage(
-                                        tr("Nenhum app encontrado para abrir", "No app found to open file", "Ninguna app para abrir el archivo"),
-                                    )
-                                }
-                        } else {
-                            viewModel.showMessage(
-                                tr("Falha ao abrir ${item.name}", "Failed to open ${item.name}", "Error al abrir ${item.name}"),
-                            )
-                        }
-                    }
+                    openExternalItem(item)
                 }
             }
-            LibraryCategory.VIDEOS -> {
-                scope.launch {
-                    val intent = withContext(Dispatchers.IO) {
-                        val backend = LocalFileBackend()
-                        try {
-                            FileOpener.viewIntentFor(context, backend, item.toBackendEntry())
-                        } finally {
-                            backend.close()
-                        }
-                    }
-                    if (intent != null) {
-                        runCatching { context.startActivity(intent) }
-                            .onFailure {
-                                viewModel.showMessage(
-                                    tr("Nenhum player encontrado", "No video player found", "Ningún reproductor encontrado"),
-                                )
-                            }
-                    }
-                }
-            }
+            LibraryCategory.VIDEOS -> openExternalItem(item)
             LibraryCategory.APPS -> Unit
         }
     }
@@ -272,7 +275,7 @@ fun AppsScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()) {
         // ------------------------------------------------------------ topo
         Row(
             modifier = Modifier
@@ -899,6 +902,36 @@ fun AppsScreen(
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                 }
+            },
+        )
+    }
+
+    pendingOpenWith?.let { target ->
+        OpenWithDialog(
+            target = target,
+            onDismiss = { pendingOpenWith = null },
+            onOpen = { candidate, always ->
+                pendingOpenWith = null
+                if (always) {
+                    DefaultAppStore.setDefault(
+                        target.categoryKey,
+                        SavedDefaultApp(
+                            packageName = candidate.packageName,
+                            activityName = candidate.activityName,
+                            label = candidate.label,
+                        ),
+                    )
+                }
+                val ok = FileOpener.launchInPackage(context, target, candidate.packageName)
+                if (!ok) {
+                    if (always) DefaultAppStore.clearDefault(target.categoryKey)
+                    viewModel.showMessage(context.xmlString(R.string.open_with_failed))
+                }
+            },
+            onClearDefault = {
+                DefaultAppStore.clearDefault(target.categoryKey)
+                pendingOpenWith = target.copy(savedDefault = null)
+                viewModel.showMessage(context.xmlString(R.string.default_apps_cleared))
             },
         )
     }

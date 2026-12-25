@@ -1,8 +1,13 @@
 package com.dfdx047.liquidfiles.ui.i18n
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
 import com.dfdx047.liquidfiles.data.apps.AppFilter
 import com.dfdx047.liquidfiles.data.apps.LibraryCategory
 import com.dfdx047.liquidfiles.data.apps.LibrarySortBy
@@ -72,6 +77,31 @@ fun tr(pt: String, en: String, es: String, lang: AppLang = currentAppLang()): St
 @Composable
 fun s(pt: String, en: String, es: String): String =
     tr(pt, en, es, LocalAppLang.current)
+
+/** Carrega uma string do XML (`values/`, `values-pt/`, `values-es/`) respeitando o idioma ativo no app. */
+@SuppressLint("AppBundleLocaleChanges")
+fun Context.xmlString(@StringRes id: Int, vararg args: Any, lang: AppLang = AppLanguage.resolveLang(this)): String {
+    val locale = when (lang) {
+        AppLang.PT -> Locale("pt", "BR")
+        AppLang.ES -> Locale("es")
+        AppLang.EN -> Locale.ENGLISH
+    }
+    val res = runCatching {
+        val cfg = Configuration(resources.configuration)
+        cfg.setLocale(locale)
+        createConfigurationContext(cfg).resources
+    }.getOrElse { resources }
+    return if (args.isEmpty()) res.getString(id) else res.getString(id, *args)
+}
+
+@Composable
+fun xmlString(@StringRes id: Int, vararg args: Any): String {
+    val context = LocalContext.current
+    val lang = LocalAppLang.current
+    return remember(id, lang, args.contentHashCode()) {
+        context.xmlString(id, *args, lang = lang)
+    }
+}
 
 fun AppThemeMode.localizedLabel(lang: AppLang): String = when (this) {
     AppThemeMode.LIQUID_GLASS -> "Liquid Glass"

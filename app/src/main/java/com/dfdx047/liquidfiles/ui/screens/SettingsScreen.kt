@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,10 +44,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BorderBottom
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
@@ -88,6 +92,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import com.dfdx047.liquidfiles.BuildConfig
+import com.dfdx047.liquidfiles.R
+import com.dfdx047.liquidfiles.data.backend.DefaultAppStore
 import com.dfdx047.liquidfiles.data.settings.AccentColor
 import com.dfdx047.liquidfiles.data.settings.AppThemeMode
 import com.dfdx047.liquidfiles.data.settings.DetailLevel
@@ -112,6 +118,7 @@ import com.dfdx047.liquidfiles.ui.i18n.localizedDescription
 import com.dfdx047.liquidfiles.ui.i18n.localizedLabel
 import com.dfdx047.liquidfiles.ui.i18n.s
 import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import com.dfdx047.liquidfiles.ui.theme.DeepBackground
 import com.dfdx047.liquidfiles.ui.theme.DeepSurface
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
@@ -204,6 +211,8 @@ private fun SettingsBody(
     var checkingUpdates by remember { mutableStateOf(false) }
     var updateFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var pendingUpdateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    val savedDefaultApps by DefaultAppStore.defaults.collectAsState()
+    var defaultsClearedMsg by remember { mutableStateOf<String?>(null) }
     val downloadsPath = remember {
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
     }
@@ -211,7 +220,7 @@ private fun SettingsBody(
     // Paleta e Material You valem para Liquid Glass e Sólido
     val showsAccentPalette = settings.themeMode != AppThemeMode.SYNTHWAVE
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().displayCutoutPadding()) {
         // ------------------------------------------------------------ top bar (auto-ocultável)
         // Recolhe/estende com mola + fade: o conteúdo abaixo desliza sem pulo seco
         AnimatedVisibility(
@@ -1045,6 +1054,118 @@ private fun SettingsBody(
                                     onClick = { SettingsRepository.setAppLanguage(code) },
                                 )
                             }
+                        }
+                    }
+                }
+
+                // ------------------------------------------------ Apps padrão
+                SectionLabel(xmlString(R.string.default_apps_section))
+
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = xmlString(R.string.default_apps_title),
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Text(
+                                    text = xmlString(R.string.default_apps_subtitle),
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+
+                        if (savedDefaultApps.isEmpty()) {
+                            Text(
+                                text = xmlString(R.string.default_apps_empty),
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else {
+                            savedDefaultApps.entries.sortedBy { it.key }.forEach { (categoryKey, app) ->
+                                val categoryLabel = when (categoryKey) {
+                                    "video/*" -> xmlString(R.string.default_apps_category_video)
+                                    "audio/*" -> xmlString(R.string.default_apps_category_audio)
+                                    "image/*" -> xmlString(R.string.default_apps_category_image)
+                                    "application/pdf" -> xmlString(R.string.default_apps_category_pdf)
+                                    "text/*" -> xmlString(R.string.default_apps_category_text)
+                                    else -> categoryKey
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.05f))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = categoryLabel,
+                                            color = TextPrimary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = app.label.ifBlank { app.packageName },
+                                            color = TextSecondary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                DefaultAppStore.clearDefault(categoryKey)
+                                                defaultsClearedMsg = updateContext.xmlString(R.string.default_apps_cleared)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = xmlString(R.string.default_apps_remove_one),
+                                            tint = Color(0xFFFF8A96),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            GlassButton(
+                                text = xmlString(R.string.default_apps_clear_all),
+                                icon = Icons.Rounded.DeleteSweep,
+                                onClick = {
+                                    DefaultAppStore.clearAll()
+                                    defaultsClearedMsg = updateContext.xmlString(R.string.default_apps_cleared)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        defaultsClearedMsg?.let { msg ->
+                            Text(
+                                text = msg,
+                                color = Color(0xFF4ADE80),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
                     }
                 }

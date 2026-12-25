@@ -4,6 +4,58 @@ Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas 
 
 ---
 
+## v0.6.1-beta — 2026-12-25
+
+### English
+- **Archive browsing (`.zip`, `.7z`, `.rar`, `.tar.*`)**:
+  - Fixed tapping folders inside archives duplicating the root folder and then showing "Empty folder": `openEntry` now routes internal folders through the virtual archive navigator (`ArchiveBrowser`) with normalized paths, cached entry listings for instant subfolder navigation, single-entry preview extraction when opening files inside archives, and full archive segments in the top breadcrumb bar.
+- **Background task notification (`FileOperationService`)**:
+  - Fixed extraction notification getting stuck at 100% with the Cancel button visible after completion or cancellation: eliminated the race condition where terminal tasks (`COMPLETED`/`CANCELLED`/`FAILED`) or late progress callbacks reposted the notification, synchronized notification updates with `try / finally`, always calling `stopForeground(STOP_FOREGROUND_REMOVE)` + `NotificationManager.cancel(id)`, and cleaning up partial output when cancelled.
+- **Video opening, "Always" default apps & performance**:
+  - Added a dedicated Liquid Glass **"Open with"** dialog (`Just once` / `Always`), persisted per MIME category (`DefaultAppStore`), using `setDataAndType`, `ClipData`, `FLAG_GRANT_READ_URI_PERMISSION`, explicit `grantUriPermission` for the target package, and automatic MIME fallback (`video/mp4` → `video/*`).
+  - Added a **Default apps** manager in Settings (System & Language) and inside the "Open with" dialog to inspect and clear saved defaults.
+  - Eliminated video playback/scrolling lag and resource exhaustion: bounded video thumbnail decoders (`Semaphore(2)` + `limitedParallelism(2)`), wired real `CancellationSignal` to coroutine cancellation, switched to memory-bounded `LruCache`, enabled zero-copy SAF content URIs, deduplicated/LRU-capped `open_cache`, and moved startup cache cleanup off the Main Thread.
+- **Breadcrumb — Copy path on long-press (new)**:
+  - Long-pressing any folder segment in the top breadcrumb bar (including inside open archives and Dual Panel headers) opens a **Copy path** menu with haptic feedback and copies the full path up to that segment to the clipboard, while single-tap continues navigating normally.
+- **Automation / Rules**:
+  - Fixed **Include subfolders** skipping child folders when the destination was a parent/ancestor folder, equal to the source folder, or left over from a previous action; added canonical path comparison, symlink loop protection, and recursive SAF (`DocumentFile`) + Root traversal with identical Dry-Run and Execute plans.
+  - Fixed **"When the app opens"** trigger being blocked for 15 minutes: removed the 15-minute DataStore lock and replaced it with lifecycle-aware (`ON_START`/`ON_STOP`) in-memory session protection so leaving and reopening the app always triggers automation while rotations/recompositions do not double-fire.
+- **Android 10–17 & i18n**: verified `minSdk 29` through Android 16/17 (`displayCutoutPadding`, `imePadding`, edge-to-edge, Predictive Back, `dataSync` FGS) and added full XML translations (`values`, `values-pt`, `values-es`).
+
+### Português (Brasil)
+- **Navegação em arquivos compactados (`.zip`, `.7z`, `.rar`, `.tar.*`)**:
+  - Corrigido o bug ao tocar em pastas dentro de compactados que duplicava a pasta raiz e depois exibia "Pasta vazia": `openEntry` agora navega corretamente pela árvore virtual (`ArchiveBrowser`) com normalização de caminhos, cache de listagem por aba para navegação instantânea em múltiplos níveis, extração sob demanda ao abrir arquivos internos e segmentos do compactado na barra de diretório.
+- **Notificação de extração (`FileOperationService`)**:
+  - Corrigida a notificação de extração que ficava presa em 100% com o botão Cancelar após concluir ou cancelar: eliminada a condição de corrida que republicava tarefas terminais ou callbacks atrasados, ciclo de vida protegido com `try / finally` + sincronização, encerramento garantido com `stopForeground(STOP_FOREGROUND_REMOVE)` + `NotificationManager.cancel(id)` e remoção de parciais ao cancelar.
+- **Abertura de vídeos, app padrão ("Sempre") e desempenho**:
+  - Novo diálogo Liquid Glass **"Abrir com"** (**Apenas uma vez** / **Sempre**) com persistência por categoria MIME (`DefaultAppStore`), `setDataAndType`, `ClipData`, `FLAG_GRANT_READ_URI_PERMISSION`, `grantUriPermission` explícito para o pacote escolhido e fallback automático de MIME (`video/mp4` → `video/*`).
+  - Adicionada opção **Apps padrão** em Configurações (Sistema & Idioma) e no próprio diálogo "Abrir com" para remover ou **Limpar apps padrão**.
+  - Corrigida a lentidão extrema ao listar/abrir vídeos: limite de concorrência em decoders de miniatura (`Semaphore(2)` + `limitedParallelism(2)`), `CancellationSignal` real conectado ao cancelamento de coroutines, `LruCache` limitado por memória, abertura SAF sem cópia temporária, cache deduplicado com teto LRU e limpeza de cache fora da Main Thread.
+- **Barra de diretório — Copiar caminho ao segurar (novo)**:
+  - Pressionar e segurar (long-press) qualquer segmento na barra de diretório superior (inclusive em compactados abertos e cabeçalhos do Painel Duplo) exibe a opção **Copiar caminho**, copiando o caminho completo até aquele segmento com feedback visual e tátil, mantendo o toque simples para navegar.
+- **Automação / Regras**:
+  - Corrigida a opção **Incluir subpastas**, que pulava subpastas quando o destino era pasta pai/ancestral, igual à origem ou residual de outra ação; adicionada comparação por caminho canônico, proteção contra loops de symlink e varredura recursiva em Local `File`, SAF (`DocumentFile`) e Root com o mesmo plano em Simular e Executar.
+  - Corrigido o gatilho **Ao abrir o app**: removido o bloqueio de 15 minutos e substituído por observação de ciclo de vida (`ON_START`/`ON_STOP`) com guarda em memória, garantindo disparo imediato sempre que o usuário sai e reabre o app sem re-disparar em rotações/recomposições.
+- **Android 10–17 & Traduções**: compatibilidade validada de Android 10 (API 29) até Android 16/17 (`displayCutoutPadding`, `imePadding`, edge-to-edge, Predictive Back, `dataSync` FGS) com chaves XML completas em EN, PT-BR e ES.
+
+### Español
+- **Navegación dentro de archivos comprimidos (`.zip`, `.7z`, `.rar`, `.tar.*`)**:
+  - Corregido el error al tocar carpetas internas que duplicaba la carpeta raíz y luego mostraba "Carpeta vacía": `openEntry` ahora navega por el árbol virtual (`ArchiveBrowser`) con normalización de rutas, caché de listado para navegación instantánea en múltiples niveles, extracción bajo demanda al abrir archivos internos y segmentos del archivo comprimido en la barra de directorio.
+- **Notificación de extracción (`FileOperationService`)**:
+  - Corregida la notificación atascada al 100% con el botón Cancelar tras finalizar o cancelar: eliminada la condición de carrera con callbacks tardíos o tareas terminales, ciclo protegido con `try / finally`, cierre garantizado mediante `stopForeground(STOP_FOREGROUND_REMOVE)` + `NotificationManager.cancel(id)` y limpieza de archivos parciales al cancelar.
+- **Apertura de videos, app predeterminada ("Siempre") y rendimiento**:
+  - Nuevo diálogo Liquid Glass **"Abrir con"** (**Solo una vez** / **Siempre**) con persistencia por categoría MIME (`DefaultAppStore`), `setDataAndType`, `ClipData`, `FLAG_GRANT_READ_URI_PERMISSION`, `grantUriPermission` explícito para el paquete elegido y fallback automático de MIME (`video/mp4` → `video/*`).
+  - Nueva sección **Apps predeterminadas** en Ajustes (Sistema e Idioma) y acceso directo en "Abrir con" para **Borrar apps predeterminadas**.
+  - Eliminada la lentitud extrema al listar/abrir videos: límite de decodificadores concurrentes (`Semaphore(2)` + `limitedParallelism(2)`), `CancellationSignal` real conectado a la cancelación de coroutines, `LruCache` por memoria, URIs SAF sin copia temporal y limpieza de caché fuera del hilo principal.
+- **Barra de directorio — Copiar ruta al mantener pulsado (nuevo)**:
+  - Mantener pulsado cualquier segmento de la barra de directorio superior (incluidos archivos comprimidos y Panel Doble) abre **Copiar ruta**, copiando la ruta completa hasta ese segmento con respuesta táctil y visual, manteniendo el toque simple para navegar.
+- **Automatización / Reglas**:
+  - Corregida la opción **Incluir subcarpetas** (que omitía subcarpetas cuando el destino era carpeta padre, igual al origen o residual de otra acción); añadida comparación por ruta canónica, protección contra bucles de enlaces simbólicos y recorrido recursivo en Local `File`, SAF (`DocumentFile`) y Root con el mismo plan para Simular y Ejecutar.
+  - Corregido el disparador **Al abrir la app**: eliminado el bloqueo de 15 minutos y sustituido por protección de sesión en memoria ligada al ciclo de vida (`ON_START`/`ON_STOP`) para que salir y volver a abrir la app siempre ejecute las reglas sin duplicarse al rotar la pantalla.
+- **Android 10–17 y Traducciones**: compatibilidad verificada desde Android 10 (API 29) hasta Android 16/17 y paridad completa en XML (`values`, `values-pt`, `values-es`).
+
+---
+
 ## v0.6.0-beta — 2026-12-10
 
 ### English

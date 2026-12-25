@@ -832,9 +832,13 @@ class JvmArchiveEngine : ArchiveEngine {
                     extractSingleStream(format, archiveFile, dest, onProgress)
             }
         } catch (t: Throwable) {
-            // Falha logo no início (senha, formato, cancelamento): não deixa
-            // para trás a pasta de destino vazia que esta chamada criou.
-            if (destCreatedHere && dest.list()?.isEmpty() == true) runCatching { dest.delete() }
+            if (t is CancellationException && destCreatedHere && !useJournal) {
+                // Cancelamento em pasta nova sem journal: limpa arquivos parciais gerados.
+                runCatching { deleteRecursively(dest) }
+            } else if (destCreatedHere && dest.list()?.isEmpty() == true) {
+                // Falha logo no início (senha, formato): não deixa pasta vazia.
+                runCatching { dest.delete() }
+            }
             throw t
         } finally {
             journal?.flush()
@@ -849,6 +853,112 @@ class JvmArchiveEngine : ArchiveEngine {
             ArchiveJournal.clear(archiveFile.absolutePath)
         }
         onProgress?.onProgress(ArchiveProgress(null, totalBytes, totalBytes))
+    }
+
+    /**
+     * Extrai uma única entrada ([internalPath]) para [outFile] (usado ao tocar
+     * num arquivo dentro da navegação virtual de `.zip`/`.7z`/`.tar.*`/`.rar`).
+     */
+    suspend fun extractSingleEntry(
+        archivePath: String,
+        internalPath: String,
+        outFile: File,
+        password: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        mapPasswordErrors(archivePath, password) {
+            val format = formatOrThrow(archivePath)
+            val archiveFile = File(archivePath).absoluteFile
+            if (!archiveFile.isFile) return@mapPasswordErrors false
+            val wanted = ArchiveBrowser.normalizeInternalPath(internalPath)
+            outFile.parentFile?.mkdirs()
+            val buf = ByteArray(COPY_BUFFER_SIZE)
+            when (format) {
+                ArchiveFormat.ZIP -> {
+                    openZip(archiveFile, password).use { zip ->
+                        val header = zip.fileHeaders.firstOrNull {
+                            !it.isDirectory && ArchiveBrowser.normalizeInternalPath(it.fileName) == wanted
+                        } ?: return@mapPasswordErrors false
+                        zip.getInputStream(header).use { input ->
+                            BufferedOutputStream(outFile.outputStream(), COPY_BUFFER_SIZE).use { output ->
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    output.write(buf, 0, n)
+                                }
+                            }
+                        }
+                        true
+                    }
+                }
+                ArchiveFormat.SEVEN_Z -> {
+                    val sevenZ = if (password != null) SevenZFile(archiveFile, password.toCharArray()) else SevenZFile(archiveFile)
+                    sevenZ.use { zf ->
+                        var entry = zf.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory && ArchiveBrowser.normalizeInternalPath(entry.name) == wanted) {
+                                if (entry.hasStream()) {
+                                    zf.getInputStream(entry).use { input ->
+                                        BufferedOutputStream(outFile.outputStream(), COPY_BUFFER_SIZE).use { output ->
+                                            while (true) {
+                                                val n = input.read(buf)
+                                                if (n < 0) break
+                                                output.write(buf, 0, n)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    outFile.createNewFile()
+                                }
+                                return@mapPasswordErrors true
+                            }
+                            entry = zf.nextEntry
+                        }
+                        false
+                    }
+                }
+                ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2,
+                ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZ4 -> {
+                    val fileIn = FileInputStream(archiveFile)
+                    val decompressed = try {
+                        decompressStream(format, fileIn)
+                    } catch (e: Exception) {
+                        runCatching { fileIn.close() }
+                        throw e
+                    }
+                    TarArchiveInputStream(decompressed).use { tar ->
+                        while (true) {
+                            val entry = tar.nextEntry as? TarArchiveEntry ?: break
+                            if (!entry.isDirectory && ArchiveBrowser.normalizeInternalPath(entry.name) == wanted) {
+                                BufferedOutputStream(outFile.outputStream(), COPY_BUFFER_SIZE).use { output ->
+                                    while (true) {
+                                        val n = tar.read(buf)
+                                        if (n < 0) break
+                                        output.write(buf, 0, n)
+                                    }
+                                }
+                                return@mapPasswordErrors true
+                            }
+                        }
+                        false
+                    }
+                }
+                ArchiveFormat.GZ, ArchiveFormat.BZ2, ArchiveFormat.XZ -> {
+                    openSingleStream(format, BufferedInputStream(archiveFile.inputStream(), COPY_BUFFER_SIZE)).use { input ->
+                        BufferedOutputStream(outFile.outputStream(), COPY_BUFFER_SIZE).use { output ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                output.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    true
+                }
+                ArchiveFormat.RAR, ArchiveFormat.TAR_ZST -> {
+                    LibArchiveReader.extractSingle(archiveFile, password, wanted, outFile)
+                }
+            }
+        }
     }
 
     /**

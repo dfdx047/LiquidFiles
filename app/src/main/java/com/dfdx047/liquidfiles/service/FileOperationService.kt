@@ -34,10 +34,14 @@ import com.dfdx047.liquidfiles.data.network.SmbFileBackend
 import com.dfdx047.liquidfiles.data.tasks.ConflictInfo
 import com.dfdx047.liquidfiles.data.tasks.ConflictResolution
 import com.dfdx047.liquidfiles.data.tasks.FileTask
+import com.dfdx047.liquidfiles.data.tasks.NotificationDecision
+import com.dfdx047.liquidfiles.data.tasks.TaskNotificationDecider
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.tasks.TaskStatus
 import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,6 +81,8 @@ class FileOperationService : Service() {
     @Volatile
     private var runningTaskId: String? = null
 
+    private val notifLock = Any()
+
     @Volatile
     private var stopping: Boolean = false
 
@@ -96,24 +102,42 @@ class FileOperationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             // Ação "Cancelar" da notificação: aborta todas as tarefas ativas.
-            // O worker encerra o serviço sozinho quando a fila esvazia.
             TaskQueueManager.tasks.value
                 .filter { it.status.isActive }
                 .forEach { TaskQueueManager.cancelTask(it.id) }
-            if (workerJob?.isActive != true && !TaskQueueManager.hasActiveTasks()) {
+            // Se não há worker ativo (ex.: notificação residual), remove imediatamente.
+            if (workerJob?.isActive != true || !TaskQueueManager.hasActiveTasks()) {
                 stopSelfSafely()
+            } else {
+                // Exibe feedback "Cancelando…" enquanto o loop aborta e limpa parciais.
+                synchronized(notifLock) {
+                    if (!stopping) {
+                        val manager = getSystemService(NotificationManager::class.java)
+                        runCatching {
+                            manager?.notify(
+                                NOTIFICATION_ID,
+                                buildCancellingNotification(),
+                            )
+                        }
+                    }
+                }
             }
             return START_NOT_STICKY
         }
 
         // Entra em foreground imediatamente (exigência do startForegroundService)
-        stopping = false
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            buildNotification(null, 0),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
+        synchronized(notifLock) {
+            stopping = false
+            lastNotifAt = 0L
+            lastNotifTaskId = null
+            lastNotifStatus = null
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(null, 0),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        }
 
         if (collectorJob?.isActive != true) {
             collectorJob = scope.launch {
@@ -127,64 +151,73 @@ class FileOperationService : Service() {
     }
 
     override fun onDestroy() {
-        scope.cancel()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        synchronized(notifLock) {
+            stopping = true
+            collectorJob?.cancel()
+            collectorJob = null
+            dismissNotificationLocked()
         }
+        scope.cancel()
         super.onDestroy()
     }
 
     // ---------------------------------------------------------------- worker
 
     private suspend fun workerLoop() {
-        while (currentCoroutineContext().isActive) {
-            val task = TaskQueueManager.nextQueuedTask()
-                ?.takeIf { it.id != runningTaskId }
-            if (task == null) {
+        try {
+            while (currentCoroutineContext().isActive) {
+                val task = TaskQueueManager.nextQueuedTask()
+                    ?.takeIf { it.id != runningTaskId }
+                if (task == null) {
+                    if (!TaskQueueManager.hasActiveTasks()) {
+                        return
+                    }
+                    delay(400)
+                    continue
+                }
+                runTask(task)
                 if (!TaskQueueManager.hasActiveTasks()) {
-                    stopSelfSafely()
                     return
                 }
-                delay(400)
-                continue
             }
-            runTask(task)
-            if (!TaskQueueManager.hasActiveTasks()) {
-                stopSelfSafely()
-                return
-            }
+        } finally {
+            // Garantia absoluta: ao finalizar, falhar ou cancelar a fila,
+            // sempre remove o estado foreground e cancela a notificação.
+            stopSelfSafely()
         }
     }
 
     private suspend fun runTask(task: FileTask) {
         runningTaskId = task.id
         val ctx = TaskContext()
-        TaskQueueManager.updateTask(task.id) {
-            it.copy(status = TaskStatus.RUNNING, error = null)
+        try {
+            TaskQueueManager.updateTask(task.id) {
+                it.copy(status = TaskStatus.RUNNING, error = null)
+            }
+            val error = runCatching { executeTask(task, ctx) }.exceptionOrNull()
+            val current = TaskQueueManager.taskById(task.id)
+            val finalStatus = when {
+                current == null || current.status == TaskStatus.CANCELLED || error is TaskCancelledException || error is CancellationException ->
+                    TaskStatus.CANCELLED
+                error != null -> TaskStatus.FAILED
+                else -> TaskStatus.COMPLETED
+            }
+            // Limpa runningTaskId ANTES de publicar o estado terminal para que
+            // nenhum callback/collector republica a notificação em 100%.
+            runningTaskId = null
+            TaskQueueManager.updateTask(task.id) { t ->
+                t.copy(
+                    status = finalStatus,
+                    error = if (finalStatus == TaskStatus.FAILED) error?.let { it.message ?: it.toString() } else null,
+                    progress = if (finalStatus == TaskStatus.COMPLETED) 1f else t.progress,
+                    speedBytesPerSec = 0L,
+                    currentItemName = if (finalStatus == TaskStatus.COMPLETED || t.bytesProcessed == 0L) "" else t.currentItemName,
+                    conflict = null,
+                )
+            }
+        } finally {
+            runningTaskId = null
         }
-        val error = runCatching { executeTask(task, ctx) }.exceptionOrNull()
-        val current = TaskQueueManager.taskById(task.id)
-        val finalStatus = when {
-            current == null || current.status == TaskStatus.CANCELLED -> TaskStatus.CANCELLED
-            error != null -> TaskStatus.FAILED
-            else -> TaskStatus.COMPLETED
-        }
-        TaskQueueManager.updateTask(task.id) { t ->
-            t.copy(
-                status = finalStatus,
-                error = error?.let { it.message ?: it.toString() },
-                progress = if (finalStatus == TaskStatus.COMPLETED) 1f else t.progress,
-                speedBytesPerSec = 0L,
-                // Sem nenhum byte processado, o nome atual é só um rótulo de
-                // preparo ("Preparando…") — some para o cartão mostrar o destino.
-                currentItemName = if (finalStatus == TaskStatus.COMPLETED || t.bytesProcessed == 0L) "" else t.currentItemName,
-                conflict = null,
-            )
-        }
-        runningTaskId = null
     }
 
     private suspend fun executeTask(task: FileTask, ctx: TaskContext) {
@@ -800,6 +833,7 @@ class FileOperationService : Service() {
         val total = TaskQueueManager.taskById(taskId)?.totalBytes ?: 0L
         if (!ctx.throttle.shouldEmit(ctx.bytesProcessed, total, force)) return
         TaskQueueManager.updateTask(taskId) { t ->
+            if (t.status.isTerminal) return@updateTask t
             val progress = if (t.totalBytes > 0) {
                 (ctx.bytesProcessed.toFloat() / t.totalBytes).coerceIn(0f, 1f)
             } else {
@@ -857,14 +891,21 @@ class FileOperationService : Service() {
             if (dir.isEmpty() || dir == "/") "/$name" else "${dir.trimEnd('/')}/$name"
         }
 
+    private fun dismissNotificationLocked() {
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
+    }
+
     private fun stopSelfSafely() {
-        stopping = true
-        collectorJob?.cancel()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        synchronized(notifLock) {
+            stopping = true
+            collectorJob?.cancel()
+            collectorJob = null
+            dismissNotificationLocked()
         }
         stopSelf()
     }
@@ -888,27 +929,50 @@ class FileOperationService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    /** Collector do estado da fila → notificação persistente atualizada via NotificationManager.notify. */
+    /** Collector do estado da fila → notificação persistente sincronizada via [notifLock]. */
     private fun renderNotification(tasks: List<FileTask>) {
-        if (stopping) return
-        val active = tasks.firstOrNull {
-            it.id == runningTaskId ||
-                it.status == TaskStatus.RUNNING ||
-                it.status == TaskStatus.PAUSED ||
-                it.status == TaskStatus.WAITING_CONFLICT
-        }
-        val now = System.currentTimeMillis()
-        val stateChanged = active?.id != lastNotifTaskId || active?.status != lastNotifStatus
-        if (!stateChanged && now - lastNotifAt < 250L) return
-        lastNotifAt = now
-        lastNotifTaskId = active?.id
-        lastNotifStatus = active?.status
-        val queuedCount = tasks.count { it.status == TaskStatus.QUEUED }
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        runCatching {
-            manager.notify(NOTIFICATION_ID, buildNotification(active, queuedCount))
+        synchronized(notifLock) {
+            val now = System.currentTimeMillis()
+            when (
+                val decision = TaskNotificationDecider.decide(
+                    tasks = tasks,
+                    stopping = stopping,
+                    nowMs = now,
+                    lastNotifAt = lastNotifAt,
+                    lastTaskId = lastNotifTaskId,
+                    lastStatus = lastNotifStatus,
+                )
+            ) {
+                NotificationDecision.Dismiss -> {
+                    dismissNotificationLocked()
+                }
+                NotificationDecision.ThrottleSkip -> Unit
+                is NotificationDecision.Show -> {
+                    lastNotifAt = now
+                    lastNotifTaskId = decision.activeTask?.id
+                    lastNotifStatus = decision.activeTask?.status
+                    val manager = getSystemService(NotificationManager::class.java) ?: return
+                    runCatching {
+                        manager.notify(
+                            NOTIFICATION_ID,
+                            buildNotification(decision.activeTask, decision.queuedCount),
+                        )
+                    }
+                }
+            }
         }
     }
+
+    private fun buildCancellingNotification(): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("LiquidFiles")
+            .setContentText(applicationContext.xmlString(R.string.notif_cancelling))
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
 
     private fun buildNotification(running: FileTask?, queuedCount: Int): Notification {
         val isIndeterminate = running == null || running.isIndeterminate
@@ -983,7 +1047,7 @@ class FileOperationService : Service() {
 
     // ---------------------------------------------------------------- companion
 
-    private class TaskCancelledException : Exception(
+    private class TaskCancelledException : CancellationException(
         tr("Tarefa cancelada", "Task cancelled", "Tarea cancelada"),
     )
 
@@ -1037,6 +1101,8 @@ class FileOperationService : Service() {
             lastUpdateAt = now
             lastFile = progress.currentFile
             TaskQueueManager.updateTask(taskId) { t ->
+                // Nunca sobrescreve uma tarefa já terminal/cancelada com progresso atrasado (100%).
+                if (t.status.isTerminal) return@updateTask t
                 val computedProgress = if (progress.totalBytes > 0L) {
                     progress.fraction
                 } else {

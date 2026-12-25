@@ -1,6 +1,7 @@
 package com.dfdx047.liquidfiles
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -25,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -39,6 +41,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dfdx047.liquidfiles.data.StoragePermission
 import com.dfdx047.liquidfiles.data.backend.BackendEntry
@@ -84,10 +90,12 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        // Motor unificado: Shizuku/ADB + limpeza de cópias de cache > 24h
+        // Motor unificado: Shizuku/ADB + limpeza de cache fora da Main Thread
         ShizukuManager.init(this)
         DirectAdbTcpProvider.init(this)
-        FileOpener.cleanOldCache(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            FileOpener.cleanOldCache(applicationContext)
+        }
         CloudOAuthManager.handleRedirectUri(this, intent?.data)
         setContent {
             val settings by SettingsRepository.settings.collectAsState()
@@ -223,11 +231,32 @@ private fun LiquidRoot() {
 
         if (granted && settings.onboardingCompleted) {
             val viewModel: FileManagerViewModel = viewModel()
-            // Fase 5: regras com gatilho "ao abrir o app" (IO + debounce no
-            // AutomationRunner); recarrega as abas se algo mudou no disco.
-            LaunchedEffect(Unit) {
-                val changed = runCatching { AutomationRunner.runOnAppOpen(context.applicationContext) }.getOrDefault(false)
-                if (changed) viewModel.reloadAllTabs()
+            // Fase 5: regras com gatilho "ao abrir o app" observam o ciclo de vida
+            // real (ON_START / ON_STOP): sair e reabrir o app SEMPRE dispara a
+            // automação, sem bloqueio de 15 min e sem re-disparo em rotação.
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, viewModel) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> {
+                            scope.launch {
+                                val changed = runCatching {
+                                    AutomationRunner.runOnAppOpen(context.applicationContext)
+                                }.getOrDefault(false)
+                                if (changed) viewModel.reloadAllTabs()
+                            }
+                        }
+                        Lifecycle.Event.ON_STOP -> {
+                            val changingConfig = (context as? Activity)?.isChangingConfigurations == true
+                            if (!changingConfig) {
+                                AutomationRunner.onAppBackgrounded()
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
             // Etapa 5B: conector SAF para pastas de outros apps (Termux / emuladores)
             val safFolderLauncher = rememberLauncherForActivityResult(

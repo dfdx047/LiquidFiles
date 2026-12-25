@@ -6,6 +6,7 @@ import com.dfdx047.liquidfiles.ui.i18n.tr
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -27,16 +28,34 @@ class AutomationEngine(
     companion object {
         /** Teto de arquivos por execução (protege contra origem gigante/errada). */
         const val MAX_FILES_PER_RUN = 5_000
+        /** Profundidade máxima de recursão (protege contra árvores patológicas). */
+        const val MAX_DEPTH = 64
         private const val HOUR_MS = 3_600_000L
         private const val CHANNEL_CHUNK = 8L * 1024 * 1024
+
+        internal fun canonicalOrNormalized(file: File): String =
+            runCatching { file.canonicalPath }
+                .getOrElse { file.absoluteFile.normalize().path }
+                .trimEnd('/')
+                .ifEmpty { "/" }
+
+        internal fun isSafUri(path: String): Boolean = path.startsWith("content://")
     }
 
     // ------------------------------------------------------------ validação
 
     /** Mensagem de erro quando a regra não pode rodar; `null` se está ok. */
     fun validate(rule: AutomationRule): String? {
+        if (rule.sourceDir.isBlank()) {
+            return tr(
+                "Escolha a pasta de origem",
+                "Choose the source folder",
+                "Elige la carpeta de origen",
+            )
+        }
+        val isSafSource = isSafUri(rule.sourceDir)
         val src = File(rule.sourceDir)
-        if (rule.sourceDir.isBlank() || !src.isDirectory) {
+        if (!isSafSource && !src.isDirectory) {
             return tr(
                 "Pasta de origem não encontrada: ${rule.sourceDir}",
                 "Source folder not found: ${rule.sourceDir}",
@@ -48,13 +67,17 @@ class AutomationEngine(
                 if (rule.destDir.isBlank()) {
                     return tr("Escolha a pasta de destino", "Choose the destination folder", "Elige la carpeta de destino")
                 }
-                val dest = File(rule.destDir).absoluteFile
-                if (dest.path == src.absoluteFile.path && rule.renamePattern == AutomationRule.DEFAULT_PATTERN) {
-                    return tr(
-                        "Origem e destino são a mesma pasta",
-                        "Source and destination are the same folder",
-                        "Origen y destino son la misma carpeta",
-                    )
+                if (!isSafSource && !isSafUri(rule.destDir)) {
+                    val sameDir = canonicalOrNormalized(File(rule.destDir)) == canonicalOrNormalized(src)
+                    // Origem == destino só é bloqueado sem subpastas e sem padrão de renomeio:
+                    // com subpastas ativas permite achatar arquivos das subpastas na pasta raiz.
+                    if (sameDir && !rule.includeSubfolders && rule.renamePattern == AutomationRule.DEFAULT_PATTERN) {
+                        return tr(
+                            "Origem e destino são a mesma pasta",
+                            "Source and destination are the same folder",
+                            "Origen y destino son la misma carpeta",
+                        )
+                    }
                 }
             }
             RuleAction.RENAME -> if (rule.renamePattern.isBlank() || rule.renamePattern.trim() == AutomationRule.DEFAULT_PATTERN) {
@@ -74,7 +97,11 @@ class AutomationEngine(
     /** `true` quando [file] passa em todos os filtros de [rule]. */
     fun matches(rule: AutomationRule, file: File, now: Long = clock()): Boolean {
         if (!file.isFile) return false
-        val name = file.name
+        return matchesMeta(rule, file.name, file.lastModified(), now)
+    }
+
+    /** Filtro puro por nome e data de modificação (reutilizado por Local, SAF e Root). */
+    fun matchesMeta(rule: AutomationRule, name: String, lastModified: Long, now: Long = clock()): Boolean {
         if (rule.extensions.isNotEmpty()) {
             val lower = name.lowercase(Locale.ROOT)
             val ok = rule.extensions.any { ext ->
@@ -86,7 +113,7 @@ class AutomationEngine(
         if (rule.nameContains.isNotBlank() && !name.contains(rule.nameContains.trim(), ignoreCase = true)) return false
         if (rule.namePrefix.isNotBlank() && !name.startsWith(rule.namePrefix.trim(), ignoreCase = true)) return false
         if (rule.minAgeHours > 0) {
-            val age = now - file.lastModified()
+            val age = now - lastModified
             if (age < rule.minAgeHours * HOUR_MS) return false
         }
         return true
@@ -94,25 +121,51 @@ class AutomationEngine(
 
     /**
      * Arquivos da origem que passam nos filtros (ordem estável por caminho).
-     * Ignora ocultos, a Lixeira do app e — com subpastas — a própria pasta de
-     * destino (evita reprocessar o que a regra acabou de mover/copiar).
+     *
+     * Com `includeSubfolders = true`:
+     *  - faz travessia recursiva real até [MAX_DEPTH];
+     *  - protege contra loops de symlink (ignora symlinks de diretório e rastreia caminhos canônicos visitados);
+     *  - ignora a própria pasta de destino APENAS quando o destino está estritamente
+     *    dentro da origem (e somente em ações MOVE/COPY) — nunca pula subpastas
+     *    quando o destino é pasta pai/externa ou igual à origem.
      */
     fun candidates(rule: AutomationRule, now: Long = clock()): List<File> {
         val root = File(rule.sourceDir).absoluteFile
         if (!root.isDirectory) return emptyList()
-        val destPrefix = rule.destDir.takeIf { it.isNotBlank() }?.let { File(it).absoluteFile.path }
+        val rootCanonical = canonicalOrNormalized(root)
+        val usesDest = rule.action == RuleAction.MOVE || rule.action == RuleAction.COPY
+        val destCanonical = if (usesDest && rule.destDir.isNotBlank() && !isSafUri(rule.destDir)) {
+            canonicalOrNormalized(File(rule.destDir))
+        } else {
+            null
+        }
+        // Só pula uma subpasta por ser o destino quando o destino está ESTRITAMENTE dentro da origem.
+        val destInsideRoot = destCanonical != null && (
+            if (rootCanonical == "/") destCanonical != "/" else destCanonical.startsWith("$rootCanonical/")
+            )
+        val visitedDirs = HashSet<String>().apply { add(rootCanonical) }
         val out = ArrayList<File>()
+
         fun visit(dir: File, depth: Int) {
+            if (depth > MAX_DEPTH || out.size >= MAX_FILES_PER_RUN) return
             val children = dir.listFiles() ?: return
             for (child in children.sortedBy { it.name.lowercase(Locale.ROOT) }) {
                 if (out.size >= MAX_FILES_PER_RUN) return
                 if (child.name.startsWith(".")) continue
+                val isSymlink = runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)
                 if (child.isDirectory) {
                     if (!rule.includeSubfolders) continue
+                    if (isSymlink) continue // proteção contra loops de symlink
                     if (child.name == TrashManager.TRASH_DIR_NAME) continue
-                    if (destPrefix != null && (child.path == destPrefix || child.path.startsWith("$destPrefix/"))) continue
+                    val childCanonical = canonicalOrNormalized(child)
+                    if (destInsideRoot &&
+                        (childCanonical == destCanonical || childCanonical.startsWith("$destCanonical/"))
+                    ) {
+                        continue
+                    }
+                    if (!visitedDirs.add(childCanonical)) continue
                     visit(child, depth + 1)
-                } else if (matches(rule, child, now)) {
+                } else if (!isSymlink && matches(rule, child, now)) {
                     out += child
                 }
             }
@@ -124,10 +177,14 @@ class AutomationEngine(
     // ------------------------------------------------------------ nomes
 
     /** Aplica o padrão de nome a [file] (mantém a extensão quando o padrão não usa `{ext}`). */
-    fun applyPattern(pattern: String, file: File): String {
-        val (base, ext) = FileNames.splitExtension(file.name)
-        if (pattern.isBlank() || pattern.trim() == AutomationRule.DEFAULT_PATTERN) return file.name
-        val modified = Date(file.lastModified().takeIf { it > 0L } ?: clock())
+    fun applyPattern(pattern: String, file: File): String =
+        applyPatternToMeta(pattern, file.name, file.lastModified())
+
+    /** Aplica o padrão de nome a metadados (reutilizado por Local, SAF e Root). */
+    fun applyPatternToMeta(pattern: String, fileName: String, lastModified: Long): String {
+        val (base, ext) = FileNames.splitExtension(fileName)
+        if (pattern.isBlank() || pattern.trim() == AutomationRule.DEFAULT_PATTERN) return fileName
+        val modified = Date(lastModified.takeIf { it > 0L } ?: clock())
         val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(modified)
         val time = SimpleDateFormat("HHmmss", Locale.US).format(modified)
         var out = pattern.trim()
@@ -165,12 +222,15 @@ class AutomationEngine(
         val newName = applyPattern(rule.renamePattern, file)
         FileNames.validate(newName)?.let { return failed(file, FileNames.message(it)) }
         val target = File(targetDir, newName)
-        if (target.absoluteFile.path == file.absoluteFile.path) {
+        val srcCanonical = canonicalOrNormalized(file)
+        val targetCanonical = canonicalOrNormalized(target)
+        if (targetCanonical == srcCanonical) {
             return PlannedOp(file.path, target.path, OpOutcome.SKIPPED, tr("Nada a fazer", "Nothing to do", "Nada que hacer"))
         }
         fun taken(name: String): Boolean {
-            val p = File(targetDir, name).path
-            return p in reserved || (File(targetDir, name).exists() && p !in released)
+            val candidateFile = File(targetDir, name)
+            val p = canonicalOrNormalized(candidateFile)
+            return p in reserved || (candidateFile.exists() && p !in released)
         }
         val op = if (taken(newName)) {
             when (rule.conflict) {
@@ -192,9 +252,9 @@ class AutomationEngine(
             PlannedOp(file.path, target.path, OpOutcome.OK)
         }
         if (op.outcome != OpOutcome.SKIPPED && op.outcome != OpOutcome.FAILED) {
-            reserved += op.targetPath
+            reserved += canonicalOrNormalized(File(op.targetPath))
             // MOVE/RENAME liberam o nome de origem para os próximos da fila.
-            if (rule.action != RuleAction.COPY) released += file.path
+            if (rule.action != RuleAction.COPY) released += srcCanonical
         }
         return op
     }
