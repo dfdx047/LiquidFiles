@@ -59,6 +59,7 @@ import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.update.AppUpdater
 import com.dfdx047.liquidfiles.data.update.UpdateCheckResult
 import com.dfdx047.liquidfiles.data.update.UpdateInfo
+import com.dfdx047.liquidfiles.data.update.UpdateNotifier
 import com.dfdx047.liquidfiles.ui.AppsViewModel
 import com.dfdx047.liquidfiles.ui.FileManagerViewModel
 import com.dfdx047.liquidfiles.ui.i18n.tr
@@ -79,11 +80,16 @@ import com.dfdx047.liquidfiles.ui.screens.WelcomeScreen
 import com.dfdx047.liquidfiles.ui.theme.LiquidFilesTheme
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+
+    /** Disparo reativo quando o usuário toca na notificação de atualização disponível. */
+    private val updateNotificationRequest = MutableStateFlow(0L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -97,10 +103,11 @@ class MainActivity : ComponentActivity() {
             FileOpener.cleanOldCache(applicationContext)
         }
         CloudOAuthManager.handleRedirectUri(this, intent?.data)
+        handleUpdateNotificationIntent(intent)
         setContent {
             val settings by SettingsRepository.settings.collectAsState()
             LiquidFilesTheme(settings = settings) {
-                LiquidRoot()
+                LiquidRoot(updateNotificationRequest = updateNotificationRequest)
             }
         }
     }
@@ -109,6 +116,14 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         CloudOAuthManager.handleRedirectUri(this, intent.data)
+        handleUpdateNotificationIntent(intent)
+    }
+
+    private fun handleUpdateNotificationIntent(intent: Intent?) {
+        if (intent?.action == UpdateNotifier.ACTION_OPEN_UPDATE) {
+            UpdateNotifier.cancel(this)
+            updateNotificationRequest.value = System.currentTimeMillis()
+        }
     }
 }
 
@@ -127,7 +142,9 @@ private data class TextEditorRequest(
 )
 
 @Composable
-private fun LiquidRoot() {
+private fun LiquidRoot(
+    updateNotificationRequest: MutableStateFlow<Long>,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by SettingsRepository.settings.collectAsState()
@@ -162,6 +179,20 @@ private fun LiquidRoot() {
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* recusa é tolerada: a fila continua no painel in-app */ }
+    val updateNotifTick by updateNotificationRequest.collectAsState()
+    LaunchedEffect(updateNotifTick) {
+        if (updateNotifTick <= 0L) return@LaunchedEffect
+        val cached = AppUpdater.lastAvailableUpdate.value
+        if (cached != null) {
+            availableUpdate = cached
+        } else {
+            val res = AppUpdater.checkForUpdates(context.applicationContext, respectIgnored = false)
+            if (res is UpdateCheckResult.Available) {
+                availableUpdate = res.info
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val currentSettings = SettingsRepository.settings.value
         val now = System.currentTimeMillis()
@@ -171,6 +202,7 @@ private fun LiquidRoot() {
             SettingsRepository.setLastUpdateCheckAt(now)
             val res = AppUpdater.checkForUpdates(context.applicationContext, respectIgnored = true)
             if (res is UpdateCheckResult.Available) {
+                UpdateNotifier.notifyUpdateAvailable(context.applicationContext, res.info)
                 availableUpdate = res.info
             }
         }

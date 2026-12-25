@@ -47,8 +47,13 @@ import com.dfdx047.liquidfiles.data.network.NetworkServer
 import com.dfdx047.liquidfiles.data.packages.InspectedPackage
 import com.dfdx047.liquidfiles.data.packages.PackageInspector
 import com.dfdx047.liquidfiles.data.packages.XapkPacker
+import com.dfdx047.liquidfiles.data.settings.PersistedTab
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.settings.StartupBehavior
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
+import com.dfdx047.liquidfiles.data.settings.TabSessionPlanner
+import com.dfdx047.liquidfiles.data.settings.TabsSessionSnapshot
+import com.dfdx047.liquidfiles.data.settings.TabsSessionStore
 import com.dfdx047.liquidfiles.data.tasks.TaskQueueManager
 import com.dfdx047.liquidfiles.data.tasks.TaskType
 import com.dfdx047.liquidfiles.data.trash.TrashManager
@@ -186,16 +191,26 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             )
             refreshShizuku()
         }
-        FileOpener.cleanOldCache(app)
+        TabsSessionStore.init(app)
         val initialSettings = SettingsRepository.settings.value
-        val primary = startupPath()
-        addTab(BackendMode.LOCAL, null, primary)
-        if (initialSettings.multiTabEnabled || initialSettings.dualPanelEnabled) {
-            val secondary = if (primary == downloadsPath()) "/storage/emulated/0" else downloadsPath()
-            addTab(BackendMode.LOCAL, null, secondary)
+        val home = homeStartupPath()
+        val secondaryHome = if (home == downloadsPath()) "/storage/emulated/0" else downloadsPath()
+        val resolvedStartup = TabSessionPlanner.resolveStartupTabs(
+            behavior = initialSettings.startupBehavior,
+            savedSnapshot = TabsSessionStore.loadSnapshot(),
+            homePath = home,
+            secondaryHomePath = secondaryHome,
+            multiTabEnabled = initialSettings.multiTabEnabled,
+            dualPanelEnabled = initialSettings.dualPanelEnabled,
+        )
+        resolvedStartup.tabs.forEach { pt ->
+            addTab(pt.backendMode(), pt.safRootId, pt.path, persist = false)
         }
-        val firstTabId = uiState.tabs.first().id
-        uiState = uiState.copy(activeTabId = firstTabId)
+        val activeIdx = resolvedStartup.activeIndex.coerceIn(0, (uiState.tabs.size - 1).coerceAtLeast(0))
+        uiState.tabs.getOrNull(activeIdx)?.let { active ->
+            uiState = uiState.copy(activeTabId = active.id)
+        }
+        persistTabsSession()
         refreshStorage()
         refreshExternalVolumes()
         refreshSafRoots()
@@ -236,10 +251,11 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             } else {
                                 downloadsPath()
                             }
-                            addTab(BackendMode.LOCAL, null, secondary)
+                            addTab(BackendMode.LOCAL, null, secondary, persist = false)
                             if (currentActiveId > 0) {
                                 uiState = uiState.copy(activeTabId = currentActiveId)
                             }
+                            persistTabsSession()
                         }
                     } else if (uiState.tabs.size > 1) {
                         val keepTab = activeTab ?: uiState.tabs.first()
@@ -255,6 +271,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                         uiState = uiState.copy(tabs = listOf(keepTab), activeTabId = keepTab.id)
+                        persistTabsSession()
                     }
                 }
         }
@@ -284,30 +301,68 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Pasta inicial conforme as preferências (Interno / Downloads / Última aberta). */
-    private fun startupPath(): String {
+    /** Pasta Início padrão (Armazenamento Interno ou Downloads). */
+    private fun homeStartupPath(): String {
         val s = SettingsRepository.settings.value
         return when (s.startupFolder) {
+            StartupFolder.DOWNLOADS -> downloadsPath()
+            else -> "/storage/emulated/0"
+        }
+    }
+
+    /** Pasta inicial conforme as preferências. */
+    private fun startupPath(): String {
+        val s = SettingsRepository.settings.value
+        if (s.startupBehavior == StartupBehavior.OPEN_HOME_FOLDER) return homeStartupPath()
+        return when (s.startupFolder) {
             StartupFolder.INTERNAL -> "/storage/emulated/0"
-            StartupFolder.DOWNLOADS ->
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+            StartupFolder.DOWNLOADS -> downloadsPath()
             StartupFolder.LAST_OPENED ->
                 s.lastOpenedPath?.takeIf { it.isNotBlank() } ?: "/storage/emulated/0"
         }
     }
 
-    /** Registra a última pasta aberta (somente modo LOCAL) para a opção "Última pasta aberta". */
+    /** Persiste imediatamente (commit síncrono) a lista de abas abertas e a aba ativa. */
+    private fun persistTabsSession() {
+        val tabs = uiState.tabs
+        if (tabs.isEmpty()) return
+        val activeIdx = tabs.indexOfFirst { it.id == uiState.activeTabId }.coerceAtLeast(0)
+        val snapshot = TabsSessionSnapshot(
+            tabs = tabs.map { t ->
+                PersistedTab(
+                    mode = t.mode.name,
+                    safRootId = t.safRootId,
+                    path = t.currentPath,
+                )
+            },
+            activeIndex = activeIdx,
+        )
+        TabsSessionStore.saveSnapshotImmediate(snapshot)
+        tabs.getOrNull(activeIdx)?.let { active ->
+            if (active.mode == BackendMode.LOCAL && active.currentPath.isNotBlank()) {
+                SettingsRepository.rememberOpenedPath(active.currentPath)
+            }
+        }
+    }
+
+    /** Registra a última pasta aberta (somente modo LOCAL) e salva a sessão de abas. */
     private fun rememberLocalPath(tab: BrowserTabState, path: String) {
         if (tab.mode == BackendMode.LOCAL && path.isNotBlank()) {
             SettingsRepository.rememberOpenedPath(path)
         }
+        persistTabsSession()
     }
 
     // ---------------------------------------------------------------- abas
 
     val activeTab: BrowserTabState? get() = uiState.tabs.firstOrNull { it.id == uiState.activeTabId }
 
-    fun addTab(mode: BackendMode, safRootId: String?, path: String? = null) {
+    fun addTab(
+        mode: BackendMode,
+        safRootId: String?,
+        path: String? = null,
+        persist: Boolean = true,
+    ) {
         val id = nextTabId++
         val p = path ?: router.defaultPathFor(mode, safRootId)
         val tab = BrowserTabState(
@@ -319,6 +374,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             showHidden = SettingsRepository.settings.value.showHiddenByDefault,
         )
         uiState = uiState.copy(tabs = uiState.tabs + tab, activeTabId = id)
+        if (persist) persistTabsSession()
         loadDirectory(id)
     }
 
@@ -334,6 +390,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun closeTab(id: Int) {
         // Etapa 4: descarta senha, job e cópia temporária do arquivo aberto na aba.
         loadJobs.remove(id)?.cancel()
+        countJobs.remove(id)?.cancel()
         loadVersions.remove(id)
         archivePasswords.remove(id)
         archiveEntriesCache.remove(id)
@@ -343,18 +400,23 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
         val remaining = uiState.tabs.filter { it.id != id }
         if (remaining.isEmpty()) {
             uiState = uiState.copy(tabs = emptyList(), activeTabId = -1)
-            addTab(BackendMode.LOCAL, null, startupPath())
+            addTab(BackendMode.LOCAL, null, homeStartupPath())
             return
         }
         val active = if (uiState.activeTabId == id) remaining.last().id else uiState.activeTabId
         uiState = uiState.copy(tabs = remaining, activeTabId = active)
+        // Persiste imediatamente em disco: matar o app 1s depois não ressuscita a aba fechada.
+        persistTabsSession()
     }
 
     fun switchTab(id: Int) {
         // Etapa 2: o HorizontalPager já sincroniza a aba visível — evitar
         // cópias de estado redundantes quando a aba tocada já está ativa.
         if (id == uiState.activeTabId) return
-        if (id in uiState.tabs.map { it.id }) uiState = uiState.copy(activeTabId = id)
+        if (id in uiState.tabs.map { it.id }) {
+            uiState = uiState.copy(activeTabId = id)
+            persistTabsSession()
+        }
     }
 
     private fun findTab(id: Int): BrowserTabState? = uiState.tabs.firstOrNull { it.id == id }
@@ -1514,9 +1576,12 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
             val remaining = uiState.tabs.filterNot { it in affected }
             uiState = uiState.copy(tabs = remaining)
             if (remaining.isEmpty()) {
-                addTab(BackendMode.LOCAL, null, startupPath())
-            } else if (uiState.activeTabId !in remaining.map { it.id }) {
-                uiState = uiState.copy(activeTabId = remaining.last().id)
+                addTab(BackendMode.LOCAL, null, homeStartupPath())
+            } else {
+                if (uiState.activeTabId !in remaining.map { it.id }) {
+                    uiState = uiState.copy(activeTabId = remaining.last().id)
+                }
+                persistTabsSession()
             }
         }
     }
@@ -1570,6 +1635,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                         archiveInternalDir = "",
                     )
                 }
+                persistTabsSession()
                 loadDirectory(tab.id)
             }
             if (!volume.canWriteDirect) {
@@ -1610,6 +1676,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 archiveInternalDir = "",
             )
         }
+        persistTabsSession()
         loadDirectory(tab.id)
     }
 
@@ -1642,6 +1709,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                 archiveInternalDir = "",
             )
         }
+        persistTabsSession()
         loadDirectory(tab.id)
     }
 
@@ -1688,6 +1756,7 @@ class FileManagerViewModel(app: Application) : AndroidViewModel(app) {
                         archiveInternalDir = "",
                     )
                 }
+                persistTabsSession()
                 loadDirectory(tab.id)
             }
         }

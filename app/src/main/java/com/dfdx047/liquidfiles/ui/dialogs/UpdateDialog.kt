@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,17 +37,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dfdx047.liquidfiles.BuildConfig
+import com.dfdx047.liquidfiles.R
 import com.dfdx047.liquidfiles.data.formatSize
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
 import com.dfdx047.liquidfiles.data.update.AppUpdater
 import com.dfdx047.liquidfiles.data.update.InstallLaunchResult
 import com.dfdx047.liquidfiles.data.update.UpdateDownloadState
 import com.dfdx047.liquidfiles.data.update.UpdateInfo
+import com.dfdx047.liquidfiles.data.update.UpdateNotifier
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
-import com.dfdx047.liquidfiles.ui.i18n.AppLanguage
-import com.dfdx047.liquidfiles.ui.i18n.s
-import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.LocalAppLang
+import com.dfdx047.liquidfiles.ui.i18n.code
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import com.dfdx047.liquidfiles.ui.screens.MarkdownPreview
 import com.dfdx047.liquidfiles.ui.theme.LocalLiquidPalette
 import com.dfdx047.liquidfiles.ui.theme.TextPrimary
@@ -57,8 +58,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Diálogo Liquid Glass de Auto-Update com prévia trilíngue de changelog (`PT` · `EN` · `ES`),
- * barra de progresso em tempo real e ações Atualizar / Depois / Ignorar esta versão.
+ * Diálogo Material 3 / Liquid Glass de Auto-Update com prévia trilíngue de
+ * changelog (`PT` · `EN` · `ES`), barra de progresso em tempo real e ações
+ * Atualizar agora / Mais tarde / Ignorar esta versão.
  */
 @Composable
 fun UpdateDialog(
@@ -68,10 +70,10 @@ fun UpdateDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val palette = LocalLiquidPalette.current
+    val appLang = LocalAppLang.current
     val downloadState by AppUpdater.downloadState.collectAsState()
 
-    val initialLang = remember { AppLanguage.resolve(context) }
-    var selectedLang by remember(info.versionName) { mutableStateOf(initialLang) }
+    var selectedLang by remember(info.versionName, appLang) { mutableStateOf(appLang.code()) }
     var installHint by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
@@ -86,10 +88,22 @@ fun UpdateDialog(
     val readyFile = (downloadState as? UpdateDownloadState.ReadyToInstall)?.apkFile
 
     val confirmLabel = when {
-        readyFile != null -> s("Instalar", "Install", "Instalar")
-        isDownloading -> s("Baixando…", "Downloading…", "Descargando…")
-        downloadState is UpdateDownloadState.Error -> s("Tentar novamente", "Retry", "Reintentar")
-        else -> s("Atualizar", "Update", "Actualizar")
+        readyFile != null -> xmlString(R.string.update_install)
+        isDownloading -> xmlString(R.string.update_downloading)
+        downloadState is UpdateDownloadState.Error -> xmlString(R.string.update_retry)
+        else -> xmlString(R.string.update_now)
+    }
+
+    fun launchInstaller(file: java.io.File) {
+        when (AppUpdater.installApk(context, file)) {
+            InstallLaunchResult.LAUNCHED -> Unit
+            InstallLaunchResult.NEED_UNKNOWN_SOURCES_PERMISSION -> {
+                installHint = context.xmlString(R.string.update_allow_unknown_sources)
+            }
+            InstallLaunchResult.FAILED -> {
+                installHint = context.xmlString(R.string.update_installer_failed)
+            }
+        }
     }
 
     GlassDialog(
@@ -98,53 +112,19 @@ fun UpdateDialog(
             AppUpdater.resetDownloadState()
             onDismiss()
         },
-        title = s("Atualização disponível", "Update available", "Actualización disponible"),
+        title = xmlString(R.string.update_available),
         confirmText = confirmLabel,
         confirmEnabled = !isDownloading,
-        dismissText = s("Depois", "Later", "Después"),
+        dismissText = xmlString(R.string.update_later),
         onConfirm = {
             installHint = null
             if (readyFile != null) {
-                when (AppUpdater.installApk(context, readyFile)) {
-                    InstallLaunchResult.LAUNCHED -> Unit
-                    InstallLaunchResult.NEED_UNKNOWN_SOURCES_PERMISSION -> {
-                        installHint = tr(
-                            "Conceda permissão para instalar apps desconhecidos e toque em Instalar.",
-                            "Allow installing unknown apps, then tap Install.",
-                            "Permite instalar apps desconocidas y toca Instalar.",
-                        )
-                    }
-                    InstallLaunchResult.FAILED -> {
-                        installHint = tr(
-                            "Não foi possível abrir o instalador do sistema.",
-                            "Could not launch the system package installer.",
-                            "No se pudo abrir el instalador del sistema.",
-                        )
-                    }
-                }
+                launchInstaller(readyFile)
             } else {
                 scope.launch {
                     AppUpdater.downloadUpdate(context, info)
                     val ready = (AppUpdater.downloadState.value as? UpdateDownloadState.ReadyToInstall)?.apkFile
-                    if (ready != null) {
-                        when (AppUpdater.installApk(context, ready)) {
-                            InstallLaunchResult.LAUNCHED -> Unit
-                            InstallLaunchResult.NEED_UNKNOWN_SOURCES_PERMISSION -> {
-                                installHint = tr(
-                                    "Conceda permissão para instalar apps desconhecidos e toque em Instalar.",
-                                    "Allow installing unknown apps, then tap Install.",
-                                    "Permite instalar apps desconocidas y toca Instalar.",
-                                )
-                            }
-                            InstallLaunchResult.FAILED -> {
-                                installHint = tr(
-                                    "Não foi possível abrir o instalador do sistema.",
-                                    "Could not launch the system package installer.",
-                                    "No se pudo abrir el instalador del sistema.",
-                                )
-                            }
-                        }
-                    }
+                    if (ready != null) launchInstaller(ready)
                 }
             }
         },
@@ -175,11 +155,7 @@ fun UpdateDialog(
                     )
                     if (info.apkSizeBytes > 0L) {
                         Text(
-                            text = s(
-                                "Tamanho do APK: ${formatSize(info.apkSizeBytes)}",
-                                "APK size: ${formatSize(info.apkSizeBytes)}",
-                                "Tamaño del APK: ${formatSize(info.apkSizeBytes)}",
-                            ),
+                            text = xmlString(R.string.update_apk_size, formatSize(info.apkSizeBytes)),
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -194,7 +170,7 @@ fun UpdateDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = s("NOVIDADES", "WHAT'S NEW", "NOVEDADES"),
+                    text = xmlString(R.string.update_whats_new),
                     color = TextSecondary,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -217,7 +193,7 @@ fun UpdateDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 90.dp, max = 210.dp)
+                    .heightIn(min = 90.dp, max = 220.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color.White.copy(alpha = 0.04f))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
@@ -227,11 +203,7 @@ fun UpdateDialog(
                     Column {
                         if (matchedLang != selectedLang && info.changelogs.isNotEmpty()) {
                             Text(
-                                text = s(
-                                    "Exibindo fallback em ${matchedLang.uppercase()}",
-                                    "Showing fallback in ${matchedLang.uppercase()}",
-                                    "Mostrando respaldo en ${matchedLang.uppercase()}",
-                                ),
+                                text = xmlString(R.string.update_fallback_lang, matchedLang.uppercase()),
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp),
@@ -241,11 +213,7 @@ fun UpdateDialog(
                     }
                 } else {
                     Text(
-                        text = s(
-                            "Nova versão disponível para instalação.",
-                            "New release available for installation.",
-                            "Nueva versión disponible para instalar.",
-                        ),
+                        text = xmlString(R.string.update_no_notes),
                         color = TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(14.dp),
@@ -278,11 +246,7 @@ fun UpdateDialog(
                 }
                 is UpdateDownloadState.ReadyToInstall -> {
                     Text(
-                        text = s(
-                            "Download concluído. Pronto para instalar.",
-                            "Download complete. Ready to install.",
-                            "Descarga completada. Listo para instalar.",
-                        ),
+                        text = xmlString(R.string.update_ready_install),
                         color = Color(0xFF4ADE80),
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -307,10 +271,11 @@ fun UpdateDialog(
 
             if (!isDownloading) {
                 GlassButton(
-                    text = s("Ignorar esta versão", "Ignore this version", "Ignorar esta versión"),
+                    text = xmlString(R.string.update_ignore),
                     icon = Icons.Rounded.Block,
                     onClick = {
                         SettingsRepository.setIgnoredUpdateVersion(info.versionName)
+                        UpdateNotifier.cancel(context)
                         AppUpdater.resetDownloadState()
                         onDismiss()
                     },

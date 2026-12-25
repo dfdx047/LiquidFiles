@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -99,10 +100,12 @@ import com.dfdx047.liquidfiles.data.settings.AppThemeMode
 import com.dfdx047.liquidfiles.data.settings.DetailLevel
 import com.dfdx047.liquidfiles.data.settings.FabStyle
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.settings.StartupBehavior
 import com.dfdx047.liquidfiles.data.settings.StartupFolder
 import com.dfdx047.liquidfiles.data.update.AppUpdater
 import com.dfdx047.liquidfiles.data.update.UpdateCheckResult
 import com.dfdx047.liquidfiles.data.update.UpdateInfo
+import com.dfdx047.liquidfiles.data.update.UpdateNotifier
 import com.dfdx047.liquidfiles.ui.components.GlassButton
 import com.dfdx047.liquidfiles.ui.components.GlassChip
 import com.dfdx047.liquidfiles.ui.components.GlassIconButton
@@ -818,6 +821,37 @@ private fun SettingsBody(
                     onCheckedChange = { SettingsRepository.setDualPanelEnabled(it) },
                 )
 
+                // ------------------------------------------------ Comportamento ao iniciar
+                SectionLabel(xmlString(R.string.startup_behavior_section))
+
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = xmlString(R.string.startup_behavior_title),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        StartupOptionRow(
+                            icon = Icons.Rounded.History,
+                            title = xmlString(R.string.startup_restore_session),
+                            subtitle = xmlString(R.string.startup_restore_session_desc),
+                            selected = settings.startupBehavior == StartupBehavior.RESTORE_LAST_SESSION,
+                            onClick = { SettingsRepository.setStartupBehavior(StartupBehavior.RESTORE_LAST_SESSION) },
+                        )
+                        StartupOptionRow(
+                            icon = Icons.Rounded.Home,
+                            title = xmlString(R.string.startup_open_home),
+                            subtitle = xmlString(R.string.startup_open_home_desc),
+                            selected = settings.startupBehavior == StartupBehavior.OPEN_HOME_FOLDER,
+                            onClick = { SettingsRepository.setStartupBehavior(StartupBehavior.OPEN_HOME_FOLDER) },
+                        )
+                    }
+                }
+
                 // ------------------------------------------------ Arquivos
                 SectionLabel(s("ARQUIVOS", "FILES", "ARCHIVOS"))
 
@@ -827,11 +861,7 @@ private fun SettingsBody(
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         Text(
-                            text = s(
-                                "Pasta inicial ao abrir o app",
-                                "Startup folder on launch",
-                                "Carpeta inicial al abrir la app",
-                            ),
+                            text = xmlString(R.string.startup_home_folder_title),
                             color = TextPrimary,
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -840,7 +870,7 @@ private fun SettingsBody(
                             icon = Icons.Rounded.PhoneAndroid,
                             title = StartupFolder.INTERNAL.localizedLabel(lang),
                             subtitle = "/storage/emulated/0",
-                            selected = settings.startupFolder == StartupFolder.INTERNAL,
+                            selected = settings.startupFolder != StartupFolder.DOWNLOADS,
                             onClick = { SettingsRepository.setStartupFolder(StartupFolder.INTERNAL) },
                         )
                         StartupOptionRow(
@@ -849,17 +879,6 @@ private fun SettingsBody(
                             subtitle = downloadsPath,
                             selected = settings.startupFolder == StartupFolder.DOWNLOADS,
                             onClick = { SettingsRepository.setStartupFolder(StartupFolder.DOWNLOADS) },
-                        )
-                        StartupOptionRow(
-                            icon = Icons.Rounded.History,
-                            title = StartupFolder.LAST_OPENED.localizedLabel(lang),
-                            subtitle = settings.lastOpenedPath ?: s(
-                                "Nenhuma pasta aberta ainda",
-                                "No folder opened yet",
-                                "Ninguna carpeta abierta aún",
-                            ),
-                            selected = settings.startupFolder == StartupFolder.LAST_OPENED,
-                            onClick = { SettingsRepository.setStartupFolder(StartupFolder.LAST_OPENED) },
                         )
                     }
                 }
@@ -1218,7 +1237,7 @@ private fun SettingsBody(
                         }
                         GlassButton(
                             text = if (checkingUpdates) {
-                                s("Verificando…", "Checking…", "Buscando…")
+                                xmlString(R.string.update_checking)
                             } else {
                                 s("Verificar atualizações agora", "Check for updates now", "Buscar actualizaciones ahora")
                             },
@@ -1230,14 +1249,11 @@ private fun SettingsBody(
                                 updateScope.launch {
                                     when (val res = AppUpdater.checkForUpdates(updateContext, respectIgnored = false)) {
                                         is UpdateCheckResult.Available -> {
+                                            UpdateNotifier.notifyUpdateAvailable(updateContext, res.info)
                                             pendingUpdateInfo = res.info
                                         }
                                         UpdateCheckResult.UpToDate -> {
-                                            updateFeedback = true to tr(
-                                                "Você já está na versão mais recente (v${BuildConfig.VERSION_NAME})",
-                                                "You are already on the latest version (v${BuildConfig.VERSION_NAME})",
-                                                "Ya estás en la última versión (v${BuildConfig.VERSION_NAME})",
-                                            )
+                                            updateFeedback = true to "${updateContext.xmlString(R.string.update_up_to_date)} (v${BuildConfig.VERSION_NAME})"
                                         }
                                         is UpdateCheckResult.Error -> {
                                             updateFeedback = false to res.message

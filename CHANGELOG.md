@@ -4,6 +4,47 @@ Release notes for **LiquidFiles** / Notas de versão do **LiquidFiles** / Notas 
 
 ---
 
+## v0.6.2-beta — 2026-12-25
+
+### English
+- **In-app Auto-Updater (fixed HTTP 404 + System Notification + Changelog pop-up)**:
+  - Fixed *"Check for updates"* failing with HTTP 404 on repositories with pre-releases: `AppUpdater` now queries `/repos/dfdx047/LiquidFiles/releases?per_page=10` directly, skips drafts, picks the highest release via a pre-release-aware SemVer comparator (`0.6.2-beta > 0.6.1-beta`, `0.7.0 > 0.6.2-beta`), and extracts the `.apk` asset cleanly.
+  - Enhanced the in-app Material 3 / Liquid Glass update pop-up showing `current → new` version, scrollable changelog in the active app language (with EN/PT/ES selector and full-body fallback), **Update now** (download with progress + `FileProvider` install), **Later**, and **Ignore this version**.
+  - Added a dedicated system notification channel (`liquidfiles_updates`, Android 13+ `POST_NOTIFICATIONS` compliant) when a new release is detected; tapping the notification opens LiquidFiles directly into the update pop-up with changelog.
+- **Persistent Tabs — Closed tabs never come back**:
+  - Added `TabsSessionStore` + `TabSessionPlanner` persisting open tabs and the active tab index synchronously (`commit()`) on every tab open, close, switch, and navigation — closing a tab and immediately force-stopping/removing the app from Recents will never bring the closed tab back.
+- **Settings — Startup behavior (new)**:
+  - Added a clear **Startup behavior** option in *Settings → Tabs & Storage*:
+    - **Restore last session (Where I left off)**: reopens the exact tabs/folders left open when exiting, strictly respecting closed tabs.
+    - **Open on Home folder**: always starts clean in the configured default Home folder (Internal Storage or Downloads) without restoring old tabs.
+- **i18n & Quality**: 100% XML string parity across EN, PT-BR, and ES (`values`, `values-pt`, `values-es`), plus new unit tests (`GitHubUpdaterTest` and `TabPersistenceTest`).
+
+### Português (Brasil)
+- **Auto-Updater no aplicativo (correção do erro 404 + Notificação + Pop-up com Changelog)**:
+  - Corrigido o erro **HTTP 404** ao clicar em *"Verificar atualizações"* em repositórios com pre-releases: `AppUpdater` agora consulta `/repos/dfdx047/LiquidFiles/releases?per_page=10` diretamente, filtra rascunhos (`draft == false`), seleciona a versão mais recente via comparador SemVer com suporte a pre-release (`0.6.2-beta > 0.6.1-beta`, `0.7.0 > 0.6.2-beta`) e identifica o asset `.apk`.
+  - Aprimorado o pop-up de atualização dentro do app exibindo `versão atual → nova versão`, changelog rolável no idioma ativo (com seletor PT/EN/ES e fallback seguro), **Atualizar agora** (download com progresso + instalação via `FileProvider`), **Depois** e **Ignorar esta versão**.
+  - Adicionada notificação dedicada do sistema (`liquidfiles_updates`, respeitando `POST_NOTIFICATIONS` no Android 13+) ao detectar atualização; tocar na notificação abre o LiquidFiles direto no pop-up com o changelog.
+- **Abas persistentes — Abas fechadas não voltam mais**:
+  - Criados `TabsSessionStore` e `TabSessionPlanner` com persistência imediata síncrona (`commit()`) ao fechar, abrir, trocar de aba ou navegar — fechar uma aba e matar o app nos recentes logo em seguida nunca mais faz a aba fechada reaparecer.
+- **Configurações — Comportamento ao iniciar o app (novo)**:
+  - Nova opção em *Configurações → Abas & Armazenamento* permitindo escolher entre:
+    - **Restaurar última sessão (Onde parei)**: reabre nas abas e pastas abertas ao sair, respeitando abas fechadas.
+    - **Abrir na pasta Início**: inicia sempre limpo na pasta inicial padrão (Armazenamento Interno ou Downloads), sem restaurar abas antigas.
+- **Traduções & Qualidade**: paridade completa em XML (EN, PT-BR, ES) e novos testes unitários (`GitHubUpdaterTest` e `TabPersistenceTest`).
+
+### Español
+- **Auto-Updater integrado (corrección del error 404 + Notificación + Pop-up con Changelog)**:
+  - Corregido el error **HTTP 404** al pulsar *"Buscar actualizaciones"* cuando el repositorio tiene pre-releases: `AppUpdater` consulta directamente `/repos/dfdx047/LiquidFiles/releases?per_page=10`, descarta borradores, selecciona la versión más reciente mediante comparador SemVer con soporte pre-release (`0.6.2-beta > 0.6.1-beta`, `0.7.0 > 0.6.2-beta`) y detecta el archivo `.apk`.
+  - Mejorado el diálogo integrado mostrando `versión actual → nueva versión`, changelog desplazable en el idioma activo (con selector PT/EN/ES y respaldo seguro), **Actualizar ahora** (descarga con progreso e instalación vía `FileProvider`), **Después** e **Ignorar esta versión**.
+  - Añadida notificación dedicada del sistema (`liquidfiles_updates`, respetando `POST_NOTIFICATIONS` en Android 13+) al detectar una nueva versión; al tocarla se abre LiquidFiles directamente en el diálogo de actualización con el changelog.
+- **Pestañas persistentes — Las pestañas cerradas no vuelven**:
+  - Añadidos `TabsSessionStore` y `TabSessionPlanner` con persistencia síncrona inmediata (`commit()`) al cerrar, abrir, cambiar de pestaña o navegar: cerrar una pestaña y cerrar la app en recientes jamás la hace reaparecer.
+- **Ajustes — Comportamiento al iniciar la app (nuevo)**:
+  - Nueva opción en *Ajustes → Pestañas y Almacén* para elegir entre **Restaurar última sesión (Donde lo dejé)** y **Abrir en la carpeta Inicio**.
+- **Traducciones y Calidad**: paridad 100% en XML (EN, PT-BR, ES) y nuevas pruebas unitarias (`GitHubUpdaterTest` y `TabPersistenceTest`).
+
+---
+
 ## v0.6.1-beta — 2026-12-25
 
 ### English

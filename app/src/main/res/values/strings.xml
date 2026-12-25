@@ -54,4 +54,33 @@
 
     <!-- Automation -->
     <string name="automation_subfolders_badge">+ subfolders</string>
+
+    <!-- Auto-updater dialog & notification -->
+    <string name="update_now">Update now</string>
+    <string name="update_install">Install</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_whats_new">WHAT\'S NEW</string>
+    <string name="update_apk_size">APK size: %1$s</string>
+    <string name="update_fallback_lang">Showing fallback in %1$s</string>
+    <string name="update_no_notes">New release available for installation.</string>
+    <string name="update_ready_install">Download complete. Ready to install.</string>
+    <string name="update_allow_unknown_sources">Allow installing unknown apps, then tap Install.</string>
+    <string name="update_installer_failed">Could not launch the system package installer.</string>
+    <string name="update_error_generic">Could not check for updates</string>
+    <string name="update_error_rate_limit">GitHub API rate limit reached. Please try again later.</string>
+    <string name="update_download_failed">Failed to download update</string>
+    <string name="update_notif_channel_name">App updates</string>
+    <string name="update_notif_channel_desc">Alerts when a new version of LiquidFiles is available</string>
+    <string name="update_notif_title">Update available: v%1$s</string>
+    <string name="update_notif_text">Tap to view the changelog and update LiquidFiles.</string>
+
+    <!-- Startup behavior -->
+    <string name="startup_behavior_section">STARTUP BEHAVIOR</string>
+    <string name="startup_behavior_title">When opening the app</string>
+    <string name="startup_restore_session">Restore last session (Where I left off)</string>
+    <string name="startup_restore_session_desc">Reopens the tabs and folders that were open when exiting, respecting closed tabs.</string>
+    <string name="startup_open_home">Open on Home folder</string>
+    <string name="startup_open_home_desc">Always starts clean in the default start folder without restoring old tabs.</string>
+    <string name="startup_home_folder_title">Default Home folder</string>
 </resources>

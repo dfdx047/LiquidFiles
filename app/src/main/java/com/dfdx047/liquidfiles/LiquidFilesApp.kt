@@ -7,15 +7,17 @@ import com.dfdx047.liquidfiles.data.backend.shizuku.ShizukuManager
 import com.dfdx047.liquidfiles.data.cloud.CloudAccountStore
 import com.dfdx047.liquidfiles.data.network.NetworkStore
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
+import com.dfdx047.liquidfiles.data.settings.TabsSessionStore
 
 /**
- * Application global: inicializa preferências (SettingsRepository), conexões
- * de rede (NetworkStore) e os provedores ADB/Shizuku assim que o processo sobe.
+ * Application global: inicializa preferências (SettingsRepository), sessão de
+ * abas (TabsSessionStore), conexões de rede (NetworkStore) e provedores ADB/Shizuku.
  */
 class LiquidFilesApp : Application() {
     override fun onCreate() {
         super.onCreate()
         SettingsRepository.init(this)
+        TabsSessionStore.init(this)
         DefaultAppStore.init(this)
         NetworkStore.init(this)
         CloudAccountStore.init(this)

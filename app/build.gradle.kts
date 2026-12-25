@@ -44,8 +44,8 @@ android {
         applicationId = "com.dfdx047.liquidfiles"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.6.1-beta"
+        versionCode = 10
+        versionName = "0.6.2-beta"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

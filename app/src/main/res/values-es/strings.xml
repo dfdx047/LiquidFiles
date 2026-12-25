@@ -54,4 +54,33 @@
 
     <!-- Automatización -->
     <string name="automation_subfolders_badge">+ subcarpetas</string>
+
+    <!-- Auto-updater: diálogo y notificación -->
+    <string name="update_now">Actualizar ahora</string>
+    <string name="update_install">Instalar</string>
+    <string name="update_downloading">Descargando…</string>
+    <string name="update_retry">Reintentar</string>
+    <string name="update_whats_new">NOVEDADES</string>
+    <string name="update_apk_size">Tamaño del APK: %1$s</string>
+    <string name="update_fallback_lang">Mostrando respaldo en %1$s</string>
+    <string name="update_no_notes">Nueva versión disponible para instalar.</string>
+    <string name="update_ready_install">Descarga completada. Listo para instalar.</string>
+    <string name="update_allow_unknown_sources">Permite instalar apps desconocidas y toca Instalar.</string>
+    <string name="update_installer_failed">No se pudo abrir el instalador del sistema.</string>
+    <string name="update_error_generic">No se pudieron buscar actualizaciones</string>
+    <string name="update_error_rate_limit">Límite temporal de la API de GitHub alcanzado. Inténtalo de nuevo más tarde.</string>
+    <string name="update_download_failed">Error al descargar la actualización</string>
+    <string name="update_notif_channel_name">Actualizaciones de la app</string>
+    <string name="update_notif_channel_desc">Avisos cuando haya una nueva versión de LiquidFiles disponible</string>
+    <string name="update_notif_title">Actualización disponible: v%1$s</string>
+    <string name="update_notif_text">Toca para ver las novedades y actualizar LiquidFiles.</string>
+
+    <!-- Comportamiento al iniciar -->
+    <string name="startup_behavior_section">COMPORTAMIENTO AL INICIAR</string>
+    <string name="startup_behavior_title">Al abrir la aplicación</string>
+    <string name="startup_restore_session">Restaurar última sesión (Donde lo dejé)</string>
+    <string name="startup_restore_session_desc">Reabre las pestañas y carpetas que estaban abiertas al salir, respetando pestañas cerradas.</string>
+    <string name="startup_open_home">Abrir en la carpeta Inicio</string>
+    <string name="startup_open_home_desc">Inicia siempre limpio en la carpeta inicial predeterminada sin restaurar pestañas antiguas.</string>
+    <string name="startup_home_folder_title">Carpeta Inicio predeterminada</string>
 </resources>

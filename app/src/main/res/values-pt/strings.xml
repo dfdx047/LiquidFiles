@@ -54,4 +54,33 @@
 
     <!-- Automação -->
     <string name="automation_subfolders_badge">+ subpastas</string>
+
+    <!-- Auto-updater: diálogo e notificação -->
+    <string name="update_now">Atualizar agora</string>
+    <string name="update_install">Instalar</string>
+    <string name="update_downloading">Baixando…</string>
+    <string name="update_retry">Tentar novamente</string>
+    <string name="update_whats_new">NOVIDADES</string>
+    <string name="update_apk_size">Tamanho do APK: %1$s</string>
+    <string name="update_fallback_lang">Exibindo fallback em %1$s</string>
+    <string name="update_no_notes">Nova versão disponível para instalação.</string>
+    <string name="update_ready_install">Download concluído. Pronto para instalar.</string>
+    <string name="update_allow_unknown_sources">Conceda permissão para instalar apps desconhecidos e toque em Instalar.</string>
+    <string name="update_installer_failed">Não foi possível abrir o instalador do sistema.</string>
+    <string name="update_error_generic">Não foi possível verificar atualizações</string>
+    <string name="update_error_rate_limit">Limite temporário da API do GitHub atingido. Tente novamente em instantes.</string>
+    <string name="update_download_failed">Falha ao baixar atualização</string>
+    <string name="update_notif_channel_name">Atualizações do aplicativo</string>
+    <string name="update_notif_channel_desc">Avisos quando uma nova versão do LiquidFiles estiver disponível</string>
+    <string name="update_notif_title">Atualização disponível: v%1$s</string>
+    <string name="update_notif_text">Toque para ver as novidades e atualizar o LiquidFiles.</string>
+
+    <!-- Comportamento ao iniciar -->
+    <string name="startup_behavior_section">COMPORTAMENTO AO INICIAR</string>
+    <string name="startup_behavior_title">Ao abrir o aplicativo</string>
+    <string name="startup_restore_session">Restaurar última sessão (Onde parei)</string>
+    <string name="startup_restore_session_desc">Reabre nas abas e pastas que estavam abertas ao sair, respeitando abas fechadas.</string>
+    <string name="startup_open_home">Abrir na pasta Início</string>
+    <string name="startup_open_home_desc">Inicia sempre limpo na pasta inicial padrão, sem restaurar abas antigas.</string>
+    <string name="startup_home_folder_title">Pasta Início padrão</string>
 </resources>

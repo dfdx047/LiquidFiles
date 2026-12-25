@@ -28,6 +28,15 @@ enum class StartupFolder(val rotulo: String) {
     LAST_OPENED("Última pasta aberta"),
 }
 
+/** Comportamento ao abrir o app após fechá-lo. */
+enum class StartupBehavior {
+    /** Reabre nas abas/pastas abertas ao sair (respeitando abas fechadas). */
+    RESTORE_LAST_SESSION,
+
+    /** Inicia sempre limpo na pasta inicial padrão (sem restaurar abas antigas). */
+    OPEN_HOME_FOLDER,
+}
+
 /** Paleta de cor de destaque (Material You desligado). */
 enum class AccentColor(val rotulo: String, val corHex: Long) {
     CIANO("Ciano", 0xFF22D3EE),
@@ -89,6 +98,7 @@ data class AppSettings(
     val materialYou: Boolean = true,
     val accent: AccentColor = AccentColor.CIANO,
     val startupFolder: StartupFolder = StartupFolder.INTERNAL,
+    val startupBehavior: StartupBehavior = StartupBehavior.RESTORE_LAST_SESSION,
     val showHiddenByDefault: Boolean = false,
     val lastOpenedPath: String? = null,
     // ------------------------------------------------------------ UI/UX (Fase 4)
@@ -163,6 +173,7 @@ object SettingsRepository {
     private const val KEY_MATERIAL_YOU = "material_you"
     private const val KEY_ACCENT = "accent_color"
     private const val KEY_STARTUP_FOLDER = "startup_folder"
+    private const val KEY_STARTUP_BEHAVIOR = "startup_behavior"
     private const val KEY_SHOW_HIDDEN = "show_hidden_default"
     private const val KEY_LAST_PATH = "last_opened_path"
     private const val KEY_BOTTOM_BAR_OPACITY = "bottom_bar_opacity"
@@ -220,6 +231,9 @@ object SettingsRepository {
             startupFolder = enumOr(StartupFolder.INTERNAL) {
                 StartupFolder.valueOf(p.getString(KEY_STARTUP_FOLDER, null) ?: "")
             },
+            startupBehavior = p.getString(KEY_STARTUP_BEHAVIOR, null)?.let { raw ->
+                enumOr(StartupBehavior.RESTORE_LAST_SESSION) { StartupBehavior.valueOf(raw) }
+            } ?: StartupBehavior.RESTORE_LAST_SESSION,
             showHiddenByDefault = p.getBoolean(KEY_SHOW_HIDDEN, false),
             lastOpenedPath = p.getString(KEY_LAST_PATH, null)?.takeIf { it.isNotBlank() },
             bottomBarOpacity = p.getFloat(KEY_BOTTOM_BAR_OPACITY, 0.85f).coerceIn(0f, 1f),
@@ -296,7 +310,17 @@ object SettingsRepository {
 
     fun setAccent(accent: AccentColor) = update { copy(accent = accent) }
 
-    fun setStartupFolder(folder: StartupFolder) = update { copy(startupFolder = folder) }
+    fun setStartupFolder(folder: StartupFolder) {
+        update { copy(startupFolder = folder) }
+        prefs?.edit()?.putString(KEY_STARTUP_FOLDER, folder.name)?.commit()
+    }
+
+    fun setStartupBehavior(behavior: StartupBehavior) {
+        update { copy(startupBehavior = behavior) }
+        // commit() síncrono + espelho em DataStore para efeito imediato mesmo com force-stop logo após.
+        prefs?.edit()?.putString(KEY_STARTUP_BEHAVIOR, behavior.name)?.commit()
+        TabsSessionStore.persistStartupBehaviorInDataStore(behavior)
+    }
 
     fun setShowHiddenByDefault(enabled: Boolean) = update { copy(showHiddenByDefault = enabled) }
 
@@ -452,6 +476,7 @@ object SettingsRepository {
             .putBoolean(KEY_MATERIAL_YOU, next.materialYou)
             .putString(KEY_ACCENT, next.accent.name)
             .putString(KEY_STARTUP_FOLDER, next.startupFolder.name)
+            .putString(KEY_STARTUP_BEHAVIOR, next.startupBehavior.name)
             .putBoolean(KEY_SHOW_HIDDEN, next.showHiddenByDefault)
             .putString(KEY_LAST_PATH, next.lastOpenedPath)
             .putFloat(KEY_BOTTOM_BAR_OPACITY, next.bottomBarOpacity)

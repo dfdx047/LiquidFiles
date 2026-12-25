@@ -2,13 +2,13 @@ package com.dfdx047.liquidfiles.data.update
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import com.dfdx047.liquidfiles.BuildConfig
+import com.dfdx047.liquidfiles.R
 import com.dfdx047.liquidfiles.data.settings.SettingsRepository
-import com.dfdx047.liquidfiles.ui.i18n.AppLanguage
-import com.dfdx047.liquidfiles.ui.i18n.tr
+import com.dfdx047.liquidfiles.ui.i18n.xmlString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +22,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -44,8 +45,9 @@ data class UpdateInfo(
     val apkSizeBytes: Long,
     val releaseUrl: String,
     val changelogs: Map<String, String>,
+    val isPrerelease: Boolean = false,
 ) {
-    /** Retorna `(texto, langUsado)` com fallback garantido para Inglês (`en`). */
+    /** Retorna `(texto, langUsado)` com fallback garantido para Inglês (`en`) ou primeiro bloco não-vazio. */
     fun changelogFor(langCode: String): Pair<String, String> {
         val clean = langCode.lowercase(Locale.ROOT)
         changelogs[clean]?.takeIf { it.isNotBlank() }?.let { return it to clean }
@@ -90,14 +92,19 @@ private data class UpdateJsonPayload(
     val changelog_es: String? = null,
 )
 
-/** Motor de Auto-Update via GitHub Releases API + parser trilíngue + download e instalação via FileProvider. */
+/**
+ * Motor de Auto-Update via GitHub Releases API + comparador SemVer (com suporte
+ * a pre-releases) + parser trilíngue + download e instalação via FileProvider.
+ *
+ * Consulta diretamente `/releases?per_page=10` (evitando HTTP 404 do endpoint
+ * `/releases/latest` quando o repositório possui apenas pre-releases `-beta`).
+ */
 object AppUpdater {
 
     const val REPO_OWNER = "dfdx047"
     const val REPO_NAME = "LiquidFiles"
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
-    const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
-    const val RELEASES_LIST_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=5"
+    const val RELEASES_LIST_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=10"
     const val AUTO_CHECK_COOLDOWN_MS = 24L * 60 * 60 * 1000L
 
     private val json = Json {
@@ -106,6 +113,10 @@ object AppUpdater {
 
     private val _downloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
     val downloadState: StateFlow<UpdateDownloadState> = _downloadState.asStateFlow()
+
+    /** Última atualização válida detectada (reaproveitada ao tocar na notificação). */
+    private val _lastAvailableUpdate = MutableStateFlow<UpdateInfo?>(null)
+    val lastAvailableUpdate: StateFlow<UpdateInfo?> = _lastAvailableUpdate.asStateFlow()
 
     @Volatile
     private var activeDownloadJob: Job? = null
@@ -124,27 +135,91 @@ object AppUpdater {
     suspend fun checkForUpdates(
         context: Context,
         respectIgnored: Boolean = false,
+        currentVersionName: String = BuildConfig.VERSION_NAME,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val lang = AppLanguage.resolveLang(context)
         try {
-            val releaseObj = fetchLatestReleaseJson()
-                ?: return@withContext UpdateCheckResult.UpToDate
+            val rawReleasesJson = fetchReleasesListJson()
+            val candidate = parseBestRelease(
+                rawJson = rawReleasesJson,
+                fetchUpdateJson = { url -> runCatching { httpGetText(url) }.getOrNull() },
+            ) ?: return@withContext UpdateCheckResult.UpToDate
 
-            val rawTag = releaseObj["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-            val htmlUrl = releaseObj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val isNewer = isRemoteVersionNewer(
+                remoteName = candidate.versionName,
+                remoteCode = candidate.versionCode,
+                localName = currentVersionName,
+                localCode = currentVersionCode,
+            )
+            if (!isNewer) {
+                _lastAvailableUpdate.value = null
+                UpdateNotifier.cancel(context)
+                return@withContext UpdateCheckResult.UpToDate
+            }
+
+            val ignored = SettingsRepository.settings.value.ignoredUpdateVersion
+            if (respectIgnored &&
+                !ignored.isNullOrBlank() &&
+                normalizeVersionString(ignored) == normalizeVersionString(candidate.versionName)
+            ) {
+                return@withContext UpdateCheckResult.UpToDate
+            }
+
+            _lastAvailableUpdate.value = candidate
+            UpdateCheckResult.Available(candidate)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: HttpStatusException) {
+            val msg = when (e.statusCode) {
+                403, 429 -> context.xmlString(R.string.update_error_rate_limit)
+                else -> "${context.xmlString(R.string.update_error_generic)} (HTTP ${e.statusCode})"
+            }
+            UpdateCheckResult.Error(msg)
+        } catch (t: Throwable) {
+            val msg = t.message?.takeIf { it.isNotBlank() }
+                ?: context.xmlString(R.string.update_error_generic)
+            UpdateCheckResult.Error(msg)
+        }
+    }
+
+    /**
+     * Faz parsing puro JVM do JSON de `/releases?per_page=10` (ou objeto único),
+     * filtra `draft == false`, exige asset `.apk` (ou `downloadUrl` via `update.json`)
+     * e seleciona a versão mais alta via comparador SemVer com suporte a pre-release.
+     */
+    fun parseBestRelease(
+        rawJson: String,
+        fetchUpdateJson: (String) -> String? = { null },
+    ): UpdateInfo? {
+        val element = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return null
+        val releaseObjects: List<JsonObject> = when (element) {
+            is JsonArray -> element.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+            is JsonObject -> listOf(element)
+            else -> emptyList()
+        }
+
+        val candidates = releaseObjects.mapNotNull { obj ->
+            val isDraft = obj["draft"]?.jsonPrimitive?.booleanOrNull == true ||
+                obj["draft"]?.jsonPrimitive?.contentOrNull.equals("true", ignoreCase = true)
+            if (isDraft) return@mapNotNull null
+
+            val isPrerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true ||
+                obj["prerelease"]?.jsonPrimitive?.contentOrNull.equals("true", ignoreCase = true)
+            val rawTag = obj["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 .ifBlank { "$REPO_URL/releases" }
-            val body = releaseObj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val assets = releaseObj["assets"] as? JsonArray ?: JsonArray(emptyList())
+            val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val assets = obj["assets"] as? JsonArray ?: JsonArray(emptyList())
 
             var apkUrl = ""
             var apkSize = 0L
             var updateJsonUrl = ""
 
             for (el in assets) {
-                val obj = el.jsonObject
-                val assetName = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val dlUrl = obj["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val size = obj["size"]?.jsonPrimitive?.longOrNull ?: 0L
+                val assetObj = runCatching { el.jsonObject }.getOrNull() ?: continue
+                val assetName = assetObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val dlUrl = assetObj["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val size = assetObj["size"]?.jsonPrimitive?.longOrNull ?: 0L
                 when {
                     assetName.equals("update.json", ignoreCase = true) -> updateJsonUrl = dlUrl
                     assetName.lowercase(Locale.ROOT).endsWith(".apk") && apkUrl.isEmpty() -> {
@@ -155,78 +230,47 @@ object AppUpdater {
             }
 
             val jsonPayload = if (updateJsonUrl.isNotBlank()) {
-                runCatching { httpGetText(updateJsonUrl) }.getOrNull()?.let { rawJson ->
-                    runCatching { json.decodeFromString<UpdateJsonPayload>(rawJson) }.getOrNull()
+                fetchUpdateJson(updateJsonUrl)?.let { raw ->
+                    runCatching { json.decodeFromString<UpdateJsonPayload>(raw) }.getOrNull()
                 }
-            } else null
+            } else {
+                null
+            }
 
-            val remoteVersionName = jsonPayload?.versionName?.takeIf { it.isNotBlank() }
+            val versionName = jsonPayload?.versionName?.takeIf { it.isNotBlank() }
                 ?: rawTag.removePrefix("v").removePrefix("V")
-            if (remoteVersionName.isBlank()) {
-                return@withContext UpdateCheckResult.UpToDate
-            }
+            if (versionName.isBlank()) return@mapNotNull null
 
-            val remoteVersionCode = jsonPayload?.versionCode ?: 0
-            val finalDownloadUrl = jsonPayload?.downloadUrl?.takeIf { it.isNotBlank() } ?: apkUrl
-            val finalSize = jsonPayload?.apkSizeBytes?.takeIf { it > 0L } ?: apkSize
+            val downloadUrl = jsonPayload?.downloadUrl?.takeIf { it.isNotBlank() } ?: apkUrl
+            if (downloadUrl.isBlank()) return@mapNotNull null
 
-            if (finalDownloadUrl.isBlank()) {
-                return@withContext UpdateCheckResult.UpToDate
-            }
-
-            val isNewer = isRemoteVersionNewer(
-                remoteName = remoteVersionName,
-                remoteCode = remoteVersionCode,
-                localName = BuildConfig.VERSION_NAME,
-                localCode = BuildConfig.VERSION_CODE,
-            )
-            if (!isNewer) {
-                return@withContext UpdateCheckResult.UpToDate
-            }
-
-            val ignored = SettingsRepository.settings.value.ignoredUpdateVersion
-            if (respectIgnored &&
-                !ignored.isNullOrBlank() &&
-                normalizeVersionString(ignored) == normalizeVersionString(remoteVersionName)
-            ) {
-                return@withContext UpdateCheckResult.UpToDate
-            }
-
+            val apkSizeBytes = jsonPayload?.apkSizeBytes?.takeIf { it > 0L } ?: apkSize
+            val versionCode = jsonPayload?.versionCode ?: 0
             val changelogs = buildMap {
-                val fromBody = parseTrilingualChangelog(body)
-                putAll(fromBody)
+                putAll(parseTrilingualChangelog(body))
                 jsonPayload?.changelog_pt?.takeIf { it.isNotBlank() }?.let { put("pt", it.trim()) }
                 jsonPayload?.changelog_en?.takeIf { it.isNotBlank() }?.let { put("en", it.trim()) }
                 jsonPayload?.changelog_es?.takeIf { it.isNotBlank() }?.let { put("es", it.trim()) }
             }
 
-            UpdateCheckResult.Available(
-                UpdateInfo(
-                    versionName = remoteVersionName,
-                    versionCode = remoteVersionCode,
-                    downloadUrl = finalDownloadUrl,
-                    apkSizeBytes = finalSize,
-                    releaseUrl = htmlUrl,
-                    changelogs = changelogs,
-                ),
+            UpdateInfo(
+                versionName = versionName,
+                versionCode = versionCode,
+                downloadUrl = downloadUrl,
+                apkSizeBytes = apkSizeBytes,
+                releaseUrl = htmlUrl,
+                changelogs = changelogs,
+                isPrerelease = isPrerelease,
             )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            val msg = t.message?.takeIf { it.isNotBlank() } ?: tr(
-                "Não foi possível verificar atualizações",
-                "Could not check for updates",
-                "No se pudieron buscar actualizaciones",
-                lang,
-            )
-            UpdateCheckResult.Error(msg)
         }
+
+        return candidates.maxWithOrNull { a, b -> compareVersions(a.versionName, a.versionCode, b.versionName, b.versionCode) }
     }
 
     suspend fun downloadUpdate(context: Context, info: UpdateInfo) = withContext(Dispatchers.IO) {
-        val lang = AppLanguage.resolveLang(context)
         val job = coroutineContext[Job]
         activeDownloadJob = job
+        UpdateNotifier.cancel(context)
         _downloadState.value = UpdateDownloadState.Downloading(0L, info.apkSizeBytes, 0f)
 
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -277,12 +321,8 @@ object AppUpdater {
             throw ce
         } catch (t: Throwable) {
             runCatching { partFile.delete() }
-            val msg = t.message?.takeIf { it.isNotBlank() } ?: tr(
-                "Falha ao baixar atualização",
-                "Failed to download update",
-                "Error al descargar la actualización",
-                lang,
-            )
+            val msg = t.message?.takeIf { it.isNotBlank() }
+                ?: context.xmlString(R.string.update_download_failed)
             _downloadState.value = UpdateDownloadState.Error(msg)
         } finally {
             runCatching { connection?.disconnect() }
@@ -295,7 +335,7 @@ object AppUpdater {
         if (!context.packageManager.canRequestPackageInstalls()) {
             val permIntent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}"),
+                "package:${context.packageName}".toUri(),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(permIntent) }
             return InstallLaunchResult.NEED_UNKNOWN_SOURCES_PERMISSION
@@ -319,9 +359,9 @@ object AppUpdater {
 
     /**
      * Extrai blocos de changelog em PT, EN e ES do corpo Markdown da Release.
-     * Suporta `[pt]`/`[en]`/`[es]`, `## PT`/`### PT` (ou Português/English/Español)
+     * Suporta `[pt]`/`[en]`/`[es]`, `## PT`/`### Português (Brasil)`/`### English`/`### Español`
      * e `<!-- pt -->`/`<!-- en -->`/`<!-- es -->`. Se não houver marcadores,
-     * retorna o texto completo em `"en"` como fallback.
+     * retorna o texto completo em `"en"` como fallback seguro.
      */
     fun parseTrilingualChangelog(body: String): Map<String, String> {
         val raw = body.replace("\r\n", "\n").trim()
@@ -347,7 +387,6 @@ object AppUpdater {
             if (current != null) {
                 val trimmed = line.trim()
                 if (trimmed == "---" && sections.size >= 2) {
-                    // Rodapé após blocos de idioma (ex.: requisitos / package info)
                     activeLang = null
                 } else {
                     sections[current]?.appendLine(line)
@@ -388,7 +427,7 @@ object AppUpdater {
             lower == "<!-- /en -->" || lower == "<!-- /es -->"
     }
 
-    // ------------------------------------------------------------------ versão
+    // ------------------------------------------------------------------ versão SemVer
 
     private fun normalizeVersionString(version: String): String =
         version.trim().removePrefix("v").removePrefix("V").lowercase(Locale.ROOT)
@@ -398,20 +437,28 @@ object AppUpdater {
         remoteCode: Int,
         localName: String,
         localCode: Int,
-    ): Boolean {
-        if (remoteCode > 0 && localCode > 0 && remoteCode != localCode) {
-            return remoteCode > localCode
+    ): Boolean = compareVersions(remoteName, remoteCode, localName, localCode) > 0
+
+    /** Comparador SemVer com suporte a pre-release (`alpha < beta < rc < estável`). */
+    fun compareVersions(
+        nameA: String,
+        codeA: Int = 0,
+        nameB: String,
+        codeB: Int = 0,
+    ): Int {
+        if (codeA > 0 && codeB > 0 && codeA != codeB) {
+            return codeA.compareTo(codeB)
         }
-        val remote = parseSemVer(remoteName)
-        val local = parseSemVer(localName)
-        val maxLen = maxOf(remote.numbers.size, local.numbers.size)
+        val a = parseSemVer(nameA)
+        val b = parseSemVer(nameB)
+        val maxLen = maxOf(a.numbers.size, b.numbers.size)
         for (i in 0 until maxLen) {
-            val r = remote.numbers.getOrElse(i) { 0 }
-            val l = local.numbers.getOrElse(i) { 0 }
-            if (r != l) return r > l
+            val na = a.numbers.getOrElse(i) { 0 }
+            val nb = b.numbers.getOrElse(i) { 0 }
+            if (na != nb) return na.compareTo(nb)
         }
-        if (remote.preRank != local.preRank) return remote.preRank > local.preRank
-        return remote.preNumber > local.preNumber
+        if (a.preRank != b.preRank) return a.preRank.compareTo(b.preRank)
+        return a.preNumber.compareTo(b.preNumber)
     }
 
     private data class ParsedSemVer(
@@ -438,44 +485,24 @@ object AppUpdater {
 
     // ------------------------------------------------------------------ HTTP
 
-    private fun fetchLatestReleaseJson(): JsonObject? {
-        val latestConn = openConnection(LATEST_RELEASE_API)
-        try {
-            val code = latestConn.responseCode
-            if (code in 200..299) {
-                val text = latestConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                return json.parseToJsonElement(text).jsonObject
-            }
-            if (code != HttpURLConnection.HTTP_NOT_FOUND) {
-                throw IllegalStateException("GitHub API HTTP $code")
-            }
-        } finally {
-            latestConn.disconnect()
-        }
+    private class HttpStatusException(val statusCode: Int) : IllegalStateException("GitHub API HTTP $statusCode")
 
-        // Repositório com apenas prereleases (ex.: v0.3.0-beta): usa /releases
-        val listConn = openConnection(RELEASES_LIST_API)
+    /**
+     * Consulta diretamente `/releases?per_page=10` (suporta pre-releases e releases
+     * estáveis sem nunca gerar HTTP 404 do endpoint `/releases/latest`).
+     */
+    private fun fetchReleasesListJson(): String {
+        val conn = openFollowingRedirects(RELEASES_LIST_API)
         try {
-            val code = listConn.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("GitHub API HTTP $code")
-            }
-            val text = listConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val arr = json.parseToJsonElement(text).jsonArray
-            return arr.map { it.jsonObject }
-                .firstOrNull { obj ->
-                    obj["draft"]?.jsonPrimitive?.contentOrNull != "true"
-                }
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
-            listConn.disconnect()
+            conn.disconnect()
         }
     }
 
     private fun httpGetText(url: String): String {
         val conn = openFollowingRedirects(url)
         try {
-            val code = conn.responseCode
-            if (code !in 200..299) error("HTTP $code")
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
@@ -488,6 +515,7 @@ object AppUpdater {
         conn.readTimeout = 15_000
         conn.instanceFollowRedirects = false
         conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         conn.setRequestProperty("User-Agent", "LiquidFiles/${BuildConfig.VERSION_NAME}")
         return conn
     }
@@ -505,7 +533,7 @@ object AppUpdater {
             } else {
                 if (code !in 200..299) {
                     conn.disconnect()
-                    error("HTTP $code")
+                    throw HttpStatusException(code)
                 }
                 return conn
             }
