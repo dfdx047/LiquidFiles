@@ -148,6 +148,14 @@ keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 20
 - Discord: https://discord.gg/nXSANX9V6k
 - Ko-fi: https://ko-fi.com/dfdx047
 
+## Como dar crédito
+
+Se você fizer fork, redistribuir ou reutilizar código do LiquidFiles, mantenha os arquivos [LICENSE](LICENSE) e [NOTICE](NOTICE) intactos e dê crédito a:
+
+- **DFD (dfdx047)** — [https://github.com/dfdx047/LiquidFiles](https://github.com/dfdx047/LiquidFiles)
+
+Preserve também os avisos originais de copyright e licença dos componentes de terceiros listados em [NOTICE](NOTICE).
+
 ## Licença
 
-Distribuído sob a [Licença MIT](LICENSE). Consulte [CHANGELOG.md](CHANGELOG.md) para o histórico de versões.
+Distribuído sob a [Licença MIT](LICENSE). Consulte [NOTICE](NOTICE) para atribuições de terceiros e [CHANGELOG.md](CHANGELOG.md) para o histórico de versões.

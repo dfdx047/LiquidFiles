@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 DFD (dfdx047)
+
 package com.dfdx047.liquidfiles.ui.screens
 
 import android.content.Context
@@ -223,9 +226,9 @@ fun AboutScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             Text(
                 text = s(
-                    "Desenvolvido por DFD / dfdx047",
-                    "Developed by DFD / dfdx047",
-                    "Desarrollado por DFD / dfdx047",
+                    "Desenvolvido por DFD (dfdx047)",
+                    "Developed by DFD (dfdx047)",
+                    "Desarrollado por DFD (dfdx047)",
                 ),
                 color = palette.accent,
                 style = MaterialTheme.typography.labelLarge,

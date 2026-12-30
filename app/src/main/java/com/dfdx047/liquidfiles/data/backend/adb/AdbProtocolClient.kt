@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 DFD (dfdx047)
+
 package com.dfdx047.liquidfiles.data.backend.adb
 
 import com.dfdx047.liquidfiles.data.backend.ShellResult
