@@ -148,6 +148,14 @@ keytool -genkeypair -v -keystore liquidfiles-release.jks -keyalg RSA -keysize 20
 - Discord: https://discord.gg/nXSANX9V6k
 - Ko-fi: https://ko-fi.com/dfdx047
 
+## How to Credit
+
+If you fork, redistribute, or reuse code from LiquidFiles, please keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files intact and credit:
+
+- **DFD (dfdx047)** — [https://github.com/dfdx047/LiquidFiles](https://github.com/dfdx047/LiquidFiles)
+
+Please also preserve the original copyright and license notices of any third-party components listed in [NOTICE](NOTICE).
+
 ## License
 
-Released under the [MIT License](LICENSE). See [CHANGELOG.md](CHANGELOG.md) for release notes.
+Released under the [MIT License](LICENSE). See [NOTICE](NOTICE) for third-party attributions and [CHANGELOG.md](CHANGELOG.md) for release notes.

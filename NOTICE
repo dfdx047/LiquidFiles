@@ -1,0 +1,39 @@
+LiquidFiles
+Copyright (c) 2026 DFD (dfdx047)
+Repository: https://github.com/dfdx047/LiquidFiles
+
+LiquidFiles is licensed under the MIT License (see LICENSE).
+
+================================================================================
+Third-Party Components and Notices
+================================================================================
+
+Vendored in the source tree:
+
+  Component      License       Provenance
+  libdeflate     MIT           app/src/main/cpp/third_party/libdeflate
+                               (Copyright 2016 Eric Biggers; see COPYING in that directory)
+
+Linked / used as dependencies (see app/build.gradle.kts):
+
+  Component                     License                  Notes
+  Shizuku (api, provider)       Apache-2.0               RikkaApps (dev.rikka.shizuku)
+  Zip4j                         Apache-2.0               Srikanth Reddy Lingala (net.lingala.zip4j)
+  Apache Commons Compress       Apache-2.0               The Apache Software Foundation
+  Apache Commons Net            Apache-2.0               The Apache Software Foundation
+  XZ for Java                   Public Domain / 0BSD     Tukaani Project (org.tukaani:xz)
+  SMBJ                          Apache-2.0               hierynomus (com.hierynomus:smbj)
+  Coil 3                        Apache-2.0               Coil Contributors (io.coil-kt.coil3)
+  OkHttp                        Apache-2.0               Square, Inc. (com.squareup.okhttp3)
+  Android apksig                Apache-2.0               Android Open Source Project
+  libarchive (Android JNI)      Apache-2.0 / BSD-2       Zhang Hai (me.zhanghai.android.libarchive) & libarchive authors
+  AndroidX / Jetpack Compose /  Apache-2.0               Android Open Source Project
+    Material 3 / DataStore /
+    WorkManager / DocumentFile /
+    Browser
+  Kotlin / kotlinx.serialization Apache-2.0              JetBrains s.r.o. and Kotlin contributors
+  Google Play Services Auth     Google APIs ToS          Google LLC (com.google.android.gms:play-services-auth)
+
+Architectural & UX inspirations (no code copied):
+  - HatchZip (reverse-offset in-place ZIP extraction concept)
+  - Solid Explorer & ZArchiver (workflow inspirations)

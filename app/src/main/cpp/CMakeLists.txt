@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 DFD (dfdx047)
+
 cmake_minimum_required(VERSION 3.22.1)
 project(liquidfiles_archive LANGUAGES C CXX)
 
